@@ -47,9 +47,11 @@ On Windows (inside your Expo project):
                                     push [payload.json] | screenshot [file.png]
   devbridge logs [--all]            Stream the app's native logs from the simulator
   devbridge stream-test [--device]  Check the live screen stream without the window
-  devbridge view [--device <name>]  Open the simulator in a window on this PC
+  devbridge view [--device <name>]  Open the simulator in a window on this PC (one window;
+                                    running it again switches the open window's device)
       --quality <q>                 sharp | balanced (default) | light
-      --no-open                     Print the link instead of opening a window
+      --browser                     Use the browser window instead of the native app
+      --no-open                     Print the browser window's link instead of opening it
 `;
 
 export async function main(argv) {
@@ -341,12 +343,39 @@ async function logsCmd(args) {
   await new Promise((resolve) => res.on('end', resolve));
 }
 
+// The native window (desktop/, Rust). DEVBRIDGE_VIEW_EXE overrides where to find it.
+function nativeViewer() {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+  const candidates = [
+    process.env.DEVBRIDGE_VIEW_EXE,
+    path.join(root, 'desktop', 'target', 'release', 'devbridge-view.exe'),
+    path.join(root, 'desktop', 'target', 'debug', 'devbridge-view.exe'),
+  ];
+  return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
+
 async function viewCmd(args) {
   const { values } = parseArgs({
     args,
-    options: { device: { type: 'string', short: 'd' }, port: { type: 'string' }, quality: { type: 'string' }, 'no-open': { type: 'boolean' } },
+    options: {
+      device: { type: 'string', short: 'd' }, port: { type: 'string' }, quality: { type: 'string' },
+      'no-open': { type: 'boolean' }, browser: { type: 'boolean' },
+    },
   });
   const cfg = requireConfig();
+  const exe = process.platform === 'win32' && !values.browser && !values['no-open'] ? nativeViewer() : null;
+  if (exe) {
+    // One window at a time: a second launch hands its device to the open window.
+    const viewerArgs = [];
+    if (values.device) viewerArgs.push('--device', values.device);
+    if (values.quality) viewerArgs.push('--quality', values.quality);
+    spawn(exe, viewerArgs, { detached: true, stdio: 'ignore' }).unref();
+    return console.log(`${color.green('✓')} Opened the simulator window${values.device ? ` (${values.device})` : ''}.`);
+  }
+  if (process.platform === 'win32' && !values.browser && !values['no-open']) {
+    console.log(color.yellow('! The native window isn\'t built yet, so using the browser window. Build it with:'));
+    console.log(color.dim('  cd desktop && cargo build --release'));
+  }
   const { startViewer } = await import('./client/view.js');
   await startViewer(cfg, { device: values.device, quality: values.quality, port: Number(values.port || 0), open: !values['no-open'] });
   await new Promise(() => {}); // keep serving until Ctrl+C

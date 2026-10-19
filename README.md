@@ -133,7 +133,18 @@ devbridge view --device "iPhone 16e"
 devbridge view --quality sharp
 ```
 
-This opens the simulator in its own window on your PC, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, dark mode, screenshots and pasting. It uses Edge (or Chrome) in app mode, so there are no tabs or address bar.
+This opens the simulator in its own window on your PC, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, dark mode, screenshots and pasting.
+
+The window is a native Windows app (`desktop/`, written in Rust). Only one runs at a time: running `devbridge view` again brings it to the front and switches it to the device you asked for. The terminal isn't needed once it's open. It decodes the video with Windows' hardware decoder straight into the GPU and draws with Direct3D, so it uses very little CPU.
+
+Build it once on the PC (needs [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools):
+
+```powershell
+cd desktop
+cargo build --release
+```
+
+Until it's built, `devbridge view` falls back to the older browser window (Edge or Chrome in app mode). `devbridge view --browser` always uses the browser window.
 
 ### How it works
 
@@ -224,4 +235,4 @@ The live view is built on Meta's [idb](https://github.com/facebook/idb) (MIT Lic
 
 ## What's next
 
-Pinch and two-finger gestures, rotation, and a packaged Windows app instead of the browser app window.
+Pinch and two-finger gestures, rotation, and an installer for the native window.
