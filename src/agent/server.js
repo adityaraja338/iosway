@@ -11,6 +11,7 @@ import * as build from './build.js';
 import * as clients from './clients.js';
 import { agentEnv, run } from './exec.js';
 import * as live from './live.js';
+import * as record from './record.js';
 import * as screen from './screen.js';
 import * as sim from './sim.js';
 import { agentHome, loadAgentConfig, loadState, projectPaths, saveState } from './state.js';
@@ -269,6 +270,8 @@ async function simAction(body) {
     case 'show': await sim.showUI(); break;
     case 'dark':
     case 'light': await sim.appearance(dev.udid, action); break;
+    case 'rotate-left':
+    case 'rotate-right': await live.rotate(dev.udid, action.slice('rotate-'.length)); break;
     case 'url':
       if (!value) throw new HttpError(400, 'Missing URL');
       await sim.openUrl(dev.udid, value);
@@ -390,6 +393,29 @@ export function startAgent({ port } = {}) {
           const png = await sim.screenshot(dev.udid);
           res.writeHead(200, { 'content-type': 'image/png' });
           return res.end(png);
+        }
+        case 'GET /pasteboard': {
+          const dev = await sim.resolveDevice(url.searchParams.get('device'));
+          return sendJson(res, 200, { text: await sim.pasteboard(dev.udid) });
+        }
+        case 'POST /pasteboard': {
+          const body = await readJson(req, 1024 * 1024);
+          if (typeof body.text !== 'string') throw new HttpError(400, 'Missing text');
+          const dev = await sim.resolveDevice(body.device);
+          await sim.setPasteboard(dev.udid, body.text);
+          return sendJson(res, 200, { ok: true });
+        }
+        case 'POST /record': {
+          const body = await readJson(req);
+          const dev = await sim.resolveDevice(body.device);
+          if (body.action === 'start') {
+            await record.startRecording(dev.udid);
+            return sendJson(res, 200, { ok: true });
+          }
+          if (body.action !== 'stop') throw new HttpError(400, 'action must be "start" or "stop"');
+          const mp4 = await record.stopRecording(dev.udid);
+          res.writeHead(200, { 'content-type': 'video/mp4' });
+          return res.end(mp4);
         }
         case 'GET /logs': return await streamLogs(req, res, url.searchParams);
         case 'GET /stream': return await streamScreen(req, res, url.searchParams);

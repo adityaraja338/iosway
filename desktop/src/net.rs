@@ -136,6 +136,53 @@ pub async fn get_screenshot(client: &reqwest::Client, cfg: &Config, udid: &str) 
     resp.bytes().await.map(|b| b.to_vec()).map_err(|e| e.to_string())
 }
 
+// Starts a screen recording on the Mac (Ok(None)), or stops it and returns the MP4.
+pub async fn record(client: &reqwest::Client, cfg: &Config, udid: &str, start: bool) -> Result<Option<Vec<u8>>, String> {
+    let body = serde_json::json!({ "action": if start { "start" } else { "stop" }, "device": udid });
+    // Stopping finishes the file on the Mac and brings it over: give it longer.
+    let timeout = if start { REQUEST_TIMEOUT } else { Duration::from_secs(180) };
+    let resp = client.post(format!("{}/record", cfg.base_url())).json(&body).timeout(timeout).send().await.map_err(|e| e.to_string())?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(OLD_AGENT.into());
+    }
+    if !resp.status().is_success() {
+        return Err(error_text(resp).await);
+    }
+    if start {
+        return Ok(None);
+    }
+    resp.bytes().await.map(|b| Some(b.to_vec())).map_err(|e| e.to_string())
+}
+
+// The simulator's pasteboard text. Err(OLD_AGENT) from an agent without it.
+pub async fn get_pasteboard(client: &reqwest::Client, cfg: &Config, udid: &str) -> Result<String, String> {
+    let url = format!("{}/pasteboard?device={}", cfg.base_url(), encode(udid));
+    let resp = client.get(url).timeout(REQUEST_TIMEOUT).send().await.map_err(|e| e.to_string())?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(OLD_AGENT.into());
+    }
+    if !resp.status().is_success() {
+        return Err(error_text(resp).await);
+    }
+    let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(v["text"].as_str().unwrap_or_default().to_string())
+}
+
+pub async fn set_pasteboard(client: &reqwest::Client, cfg: &Config, udid: &str, text: &str) -> Result<(), String> {
+    let body = serde_json::json!({ "device": udid, "text": text });
+    let resp = client.post(format!("{}/pasteboard", cfg.base_url())).json(&body).timeout(REQUEST_TIMEOUT).send().await.map_err(|e| e.to_string())?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(OLD_AGENT.into());
+    }
+    if !resp.status().is_success() {
+        return Err(error_text(resp).await);
+    }
+    Ok(())
+}
+
+// What an agent from before rotation, recording and the shared clipboard says to them, explained.
+pub const OLD_AGENT: &str = "The devbridge agent on the Mac is too old for this. Copy this devbridge folder to the Mac, run npm install -g . there, and restart the agent.";
+
 // ---- WebSockets ----------------------------------------------------------------
 
 type Ws = WebSocketStream<TcpStream>;

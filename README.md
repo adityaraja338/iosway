@@ -133,7 +133,7 @@ devbridge view --device "iPhone 16e"
 devbridge view --quality sharp
 ```
 
-This opens the simulator in its own window on your PC, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, dark mode, screenshots and pasting.
+This opens the simulator in its own window on your PC, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, rotation, dark mode, screenshots and screen recording.
 
 The window is a native Windows app (`desktop/`, written in Rust). Each window shows one simulator, and all windows share one connection to the Mac. The terminal isn't needed once a window is open.
 
@@ -168,13 +168,19 @@ idb_companion handles the differences between Xcode versions itself (it uses the
 | Mouse wheel or touchpad scroll | A short scroll gesture |
 | Typing | Hardware keyboard input, including Shift, Backspace, Enter, Tab and arrows |
 | Ctrl + key | Command + key in iOS (Ctrl+A select all, Ctrl+C copy, Ctrl+Z undo) |
-| Ctrl+V | Types your Windows clipboard text into the simulator |
+| Ctrl+V | Pastes your Windows clipboard text in iOS |
 | Ctrl+Shift+H | Home |
 | Ctrl+S | Screenshot to your Downloads folder |
+| Rotate button | Turns the device left; right-click turns it right |
+| Record button | Records the screen; click again to stop and save an MP4 to your Downloads folder |
 | Left edge of the frame | Volume up and down |
 | Right edge of the frame | Side button (hold for Siri) |
 
-The footer shows the mode (Live or Fallback), the frame rate and the decode time.
+The clipboard works both ways. Ctrl+V puts your Windows clipboard on the simulator's pasteboard and pastes it, so any text works, not just what a US keyboard can type. Text you copy in iOS (Ctrl+C, Ctrl+X, or iOS's own Copy menu) is on the Windows clipboard by the time you switch to another app. Only new iOS copies come across, so whatever you copy in Windows meanwhile isn't overwritten.
+
+A recording is made on the Mac and saved on the PC when you stop it. One left running stops by itself after 15 minutes. Closing the window or switching it to another device stops and saves it, unless it was the last window.
+
+The footer shows the mode (Live or Fallback), the frame rate and the decode time, and the recording time while you record.
 
 Quality presets trade sharpness for bandwidth and Mac load: `sharp` is full resolution at about 14 Mbit/s, `balanced` (the default) is 75% resolution at about 8 Mbit/s, and `light` is half resolution at about 4 Mbit/s for Wi-Fi or a busy Mac.
 

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import grpc from '@grpc/grpc-js';
 import protoLoader from '@grpc/proto-loader';
 import { agentEnv, run } from './exec.js';
+import { discardAllRecordings, discardRecording } from './record.js';
 import * as sim from './sim.js';
 
 // Real-time simulator streaming through Meta's idb_companion
@@ -154,7 +155,42 @@ export async function companionFor(udid) {
   return entry.ready;
 }
 
+// ---- rotation --------------------------------------------------------------------
+
+// Each one a quarter turn to the left of the one before: turning the device
+// left from portrait puts its bottom on the right, which iOS calls landscape left.
+const ORIENTATIONS = ['PORTRAIT', 'LANDSCAPE_LEFT', 'PORTRAIT_UPSIDE_DOWN', 'LANDSCAPE_RIGHT'];
+const lastOrientation = new Map(); // udid -> what we last set, for companions that can't report it
+
+// Turns the simulated device a quarter turn, 'left' (like Simulator's Rotate
+// Left) or 'right'. The picture follows by itself: the video stream changes shape.
+export async function rotate(udid, dir) {
+  if (dir !== 'left' && dir !== 'right') throw new Error('Rotate "left" or "right"');
+  const { client } = await companionFor(udid);
+  let current = lastOrientation.get(udid) || 'PORTRAIT';
+  try {
+    const res = await unary(client, 'get_orientation', {}, 3000);
+    if (ORIENTATIONS.includes(res.orientation)) current = res.orientation;
+  } catch { /* older companion: go by what we last set */ }
+  const next = ORIENTATIONS[(ORIENTATIONS.indexOf(current) + (dir === 'left' ? 1 : 3)) % 4];
+  try {
+    await unary(client, 'set_orientation', { orientation: next }, 5000);
+  } catch (err) {
+    if (err.code !== grpc.status.UNIMPLEMENTED) throw new Error(`Couldn't rotate: ${err.details || err.message}`);
+    // Older companions only take it as a HID event.
+    await new Promise((resolve, reject) => {
+      const call = client.hid((e) => (e ? reject(new Error(`Couldn't rotate: ${e.details || e.message}`)) : resolve()));
+      call.write({ orientation: { orientation: next } });
+      call.end();
+    });
+  }
+  lastOrientation.set(udid, next);
+  log(`rotated ${udid} ${dir} to ${next}`);
+  return next;
+}
+
 export function stopAllCompanions() {
+  discardAllRecordings();
   for (const s of sessions.values()) s.close('agent stopping');
   for (const c of companions.values()) c.proc?.kill('SIGKILL');
   companions.clear();
@@ -447,6 +483,8 @@ class LiveSession {
 
   close(reason) {
     this.closed = true;
+    // Nobody is watching any more, so nobody will collect a recording.
+    discardRecording(this.udid);
     this.stopVideo();
     for (const v of this.viewers) {
       try { v.ws.close(1001, reason); } catch { /* ignore */ }

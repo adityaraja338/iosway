@@ -23,6 +23,7 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 
+use crate::chrome::{color, families, rect, rounded};
 use crate::layout::{Layout, RectF, Rgb, Theme};
 use crate::ui::{UiEvent, UiSink};
 
@@ -87,19 +88,6 @@ pub fn spawn(hwnd: HWND, win: u32, overlay: Arc<Mutex<Overlay>>, stats: Arc<Stat
         })
         .expect("video thread");
     tx
-}
-
-fn color(c: Rgb, a: f32) -> D2D1_COLOR_F {
-    let [r, g, b] = c.f();
-    D2D1_COLOR_F { r, g, b, a }
-}
-
-fn rect(r: RectF) -> D2D_RECT_F {
-    D2D_RECT_F { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
-}
-
-fn rounded(r: RectF, radius: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT { rect: rect(r), radiusX: radius, radiusY: radius }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -267,8 +255,11 @@ struct Processor {
 
 struct Formats {
     scale: f32,
-    body: IDWriteTextFormat,  // centred in a box (placeholder)
-    panel: IDWriteTextFormat, // centred horizontally, from the top (banner, toast)
+    // Centred horizontally, from the top: placeholder, toast, and the banner (semibold).
+    panel: IDWriteTextFormat,
+    banner: IDWriteTextFormat,
+    // The placeholder's phone glyph.
+    icon: IDWriteTextFormat,
 }
 
 struct Renderer {
@@ -560,13 +551,19 @@ impl Renderer {
 
     unsafe fn ensure_formats(&mut self, scale: f32) -> Result<()> {
         if self.formats.as_ref().map(|f| f.scale) != Some(scale) {
-            let make = |para| -> Result<IDWriteTextFormat> {
-                let f = self.dwrite.CreateTextFormat(w!("Segoe UI"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0 * scale, w!("en-us"))?;
+            let (text, icons) = families(&self.dwrite);
+            let make = |family, px: f32, weight| -> Result<IDWriteTextFormat> {
+                let f = self.dwrite.CreateTextFormat(family, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px * scale, w!("en-us"))?;
                 f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-                f.SetParagraphAlignment(para)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
                 Ok(f)
             };
-            self.formats = Some(Formats { scale, body: make(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?, panel: make(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)? });
+            self.formats = Some(Formats {
+                scale,
+                panel: make(text, 13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                banner: make(text, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                icon: make(icons, 40.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+            });
         }
         Ok(())
     }
@@ -679,15 +676,30 @@ impl Renderer {
             let outside = self.d2d_factory.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[Some(bounds), Some(frame)])?;
             brush.SetColor(&color(t.bg, 1.0));
             d2d.FillGeometry(&outside, &brush, None);
+            // A soft shadow under the phone on the light background: rings around the
+            // frame, each a little bigger and lower, that add up towards the edge.
+            if !t.dark {
+                brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.016 });
+                for i in 1..=10 {
+                    let k = i as f32 * 2.0 * s;
+                    let mut r = l.outer.inflate(k, k);
+                    (r.top, r.bottom) = (r.top + k * 0.5, r.bottom + k * 0.5);
+                    let around: ID2D1Geometry = self.d2d_factory.CreateRoundedRectangleGeometry(&rounded(r, l.outer_radius + k))?.cast()?;
+                    let frame: ID2D1Geometry = self.d2d_factory.CreateRoundedRectangleGeometry(&rounded(l.outer, l.outer_radius))?.cast()?;
+                    let ring = self.d2d_factory.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[Some(around), Some(frame)])?;
+                    d2d.FillGeometry(&ring, &brush, None);
+                }
+            }
             // ...and draw the bezel as a ring between the frame and the rounded screen.
             let outer: ID2D1Geometry = self.d2d_factory.CreateRoundedRectangleGeometry(&rounded(l.outer, l.outer_radius))?.cast()?;
             let inner: ID2D1Geometry = self.d2d_factory.CreateRoundedRectangleGeometry(&rounded(l.screen, l.screen_radius))?.cast()?;
             let ring = self.d2d_factory.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[Some(outer), Some(inner)])?;
             brush.SetColor(&color(t.bezel, 1.0));
             d2d.FillGeometry(&ring, &brush, None);
-            brush.SetColor(&color(t.bezel_edge, 1.0));
-            d2d.DrawRoundedRectangle(&rounded(l.outer.inflate(-1.0 * s, -1.0 * s), l.outer_radius), &brush, 2.0 * s, None);
-            brush.SetColor(&color(t.button, 1.0));
+            // The metal band around it, and the side buttons in the same metal.
+            let band = 2.5 * s;
+            brush.SetColor(&color(t.rim, 1.0));
+            d2d.DrawRoundedRectangle(&rounded(l.outer.inflate(-band / 2.0, -band / 2.0), l.outer_radius - band / 2.0), &brush, band, None);
             for b in [l.side, l.vol_up, l.vol_down] {
                 d2d.FillRoundedRectangle(&rounded(b, 2.0 * s), &brush);
             }
@@ -704,46 +716,62 @@ impl Renderer {
                 d2d.FillRectangle(&rect(l.outer.inflate(10.0 * s, 10.0 * s)), &brush);
             }
         }
-        let format = self.formats.as_ref().unwrap().body.clone();
-        let panel_format = self.formats.as_ref().unwrap().panel.clone();
+        let f = self.formats.as_ref().unwrap();
+        let (panel_format, banner_format, icon_format) = (f.panel.clone(), f.banner.clone(), f.icon.clone());
         if !ov.show_phone {
             if let Some(text) = &ov.placeholder {
-                let box_w = (280.0 * s).min(w - 32.0 * s);
-                let r = D2D_RECT_F { left: (w - box_w) / 2.0, top: 0.0, right: (w + box_w) / 2.0, bottom: h };
+                // A phone glyph over the message, the pair centred in the window.
+                let box_w = (280.0 * s).min(w - 32.0 * s).max(1.0);
+                let layout = self.dwrite.CreateTextLayout(&wide(text), &panel_format, box_w, h)?;
+                let mut m = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut m)?;
+                let (icon, gap) = (52.0 * s, 10.0 * s);
+                let top = ((h - icon - gap - m.height) / 2.0).round();
+                brush.SetColor(&color(t.muted, 0.55));
+                let r = D2D_RECT_F { left: 0.0, top, right: w, bottom: top + icon };
+                // Segoe Fluent Icons: CellPhone.
+                d2d.DrawText(&wide("\u{E8EA}"), &icon_format, &r, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
                 brush.SetColor(&color(t.muted, 1.0));
-                d2d.DrawText(&wide(text), &format, &r, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+                d2d.DrawTextLayout(D2D_POINT_2F { x: (w - box_w) / 2.0, y: top + icon + gap }, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
         }
         if let Some(text) = &ov.banner {
-            self.panel(text, &panel_format, w * 0.5, 10.0 * s, false, t.danger, Rgb(255, 255, 255), None, s, w)?;
+            self.panel(text, &banner_format, w * 0.5, 12.0 * s, false, t.danger, Rgb(255, 255, 255), true, s, w)?;
         }
         if let Some(toast) = &ov.toast {
-            let edge = if toast.err { t.danger } else { t.line };
-            self.panel(&toast.text, &panel_format, w * 0.5, h - 14.0 * s, true, t.panel, t.text, Some(edge), s, w)?;
+            let fg = if toast.err { t.danger } else { t.text };
+            self.panel(&toast.text, &panel_format, w * 0.5, h - 16.0 * s, true, t.card, fg, !t.dark, s, w)?;
         }
         d2d.EndDraw(None, None)?;
         self.swapchain.Present(0, DXGI_PRESENT(0)).ok()
     }
 
-    // A rounded box with centred text, anchored at the top or bottom centre.
+    // A capsule with centred text (rounded box when it wraps), anchored at the top
+    // or bottom centre, like an iOS notification or HUD.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn panel(&self, text: &str, format: &IDWriteTextFormat, cx: f32, y: f32, from_bottom: bool, fill: Rgb, fg: Rgb, edge: Option<Rgb>, s: f32, w: f32) -> Result<()> {
+    unsafe fn panel(&self, text: &str, format: &IDWriteTextFormat, cx: f32, y: f32, from_bottom: bool, fill: Rgb, fg: Rgb, shadow: bool, s: f32, w: f32) -> Result<()> {
         let text = wide(text);
-        let max_w = (w * 0.9 - 24.0 * s).max(40.0);
+        let max_w = (w * 0.9 - 32.0 * s).max(40.0);
         let layout = self.dwrite.CreateTextLayout(&text, format, max_w, 400.0 * s)?;
         let mut m = DWRITE_TEXT_METRICS::default();
         layout.GetMetrics(&mut m)?;
-        let (pw, ph) = (m.width + 24.0 * s, m.height + 12.0 * s);
+        let (pw, ph) = (m.width + 32.0 * s, m.height + 16.0 * s);
         let top = if from_bottom { y - ph } else { y };
         let r = RectF::new(cx - pw / 2.0, top, pw, ph);
-        self.brush.SetColor(&color(fill, 0.97));
-        self.d2d.FillRoundedRectangle(&rounded(r, 8.0 * s), &self.brush);
-        if let Some(e) = edge {
-            self.brush.SetColor(&color(e, 1.0));
-            self.d2d.DrawRoundedRectangle(&rounded(r, 8.0 * s), &self.brush, 1.0 * s, None);
+        let radius = (ph / 2.0).min(18.0 * s);
+        if shadow {
+            self.brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.035 });
+            for i in 1..=4 {
+                let k = i as f32 * 1.5 * s;
+                let mut sr = r.inflate(k, k);
+                (sr.top, sr.bottom) = (sr.top + k * 0.6, sr.bottom + k * 0.6);
+                self.d2d.FillRoundedRectangle(&rounded(sr, radius + k), &self.brush);
+            }
         }
+        self.brush.SetColor(&color(fill, 0.98));
+        self.d2d.FillRoundedRectangle(&rounded(r, radius), &self.brush);
         self.brush.SetColor(&color(fg, 1.0));
-        let origin = D2D_POINT_2F { x: cx - max_w / 2.0, y: top + 6.0 * s };
+        let origin = D2D_POINT_2F { x: cx - max_w / 2.0, y: top + 8.0 * s };
         self.d2d.DrawTextLayout(origin, &layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
         Ok(())
     }

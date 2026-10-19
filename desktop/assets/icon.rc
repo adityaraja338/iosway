@@ -1,0 +1,2 @@
+// Resource 1 is the app icon: Explorer, the taskbar, Alt+Tab and the title bar use it.
+1 ICON "icon.ico"

@@ -1,7 +1,8 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { run, runOk } from './exec.js';
+import { agentEnv, run, runOk } from './exec.js';
 
 function runtimeLabel(id) {
   const m = /SimRuntime\.([A-Za-z]+)-(\d+)-(\d+)(?:-(\d+))?$/.exec(id);
@@ -86,6 +87,23 @@ export async function push(udid, bundleId, payload) {
   } finally {
     fs.rmSync(file, { force: true });
   }
+}
+
+// The simulator's pasteboard, as text.
+export async function pasteboard(udid) {
+  const { stdout } = await runOk('xcrun', ['simctl', 'pbpaste', udid], { capture: true });
+  return stdout.toString('utf8');
+}
+
+export function setPasteboard(udid, text) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('xcrun', ['simctl', 'pbcopy', udid], { env: agentEnv(), stdio: ['pipe', 'ignore', 'pipe'] });
+    let err = '';
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`simctl pbcopy failed: ${err.trim() || `code ${code}`}`))));
+    child.stdin.end(text, 'utf8');
+  });
 }
 
 export async function screenshot(udid) {

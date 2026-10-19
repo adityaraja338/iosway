@@ -22,6 +22,11 @@ pub enum UiEvent {
     // `win` is the window it's about; None means whichever window was used last.
     Toast { win: Option<u32>, text: String, err: bool },
     Video { win: u32, ev: VideoEvent },
+    // A window's screen recording didn't start, or ended on the Mac's side.
+    RecordingEnded { win: u32 },
+    // The simulator's pasteboard, read for a window, to go on the Windows clipboard.
+    // `copied`: read because the user just copied in the window.
+    Pasteboard { win: u32, text: String, copied: bool },
 }
 
 // Sends events to the window thread from network tasks and video threads.

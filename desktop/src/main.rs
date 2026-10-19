@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod chrome;
 mod config;
 mod keys;
 mod layout;

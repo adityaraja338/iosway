@@ -7,11 +7,11 @@ use std::sync::mpsc::{channel, Receiver};
 
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
-use windows::core::{Result, PCWSTR};
+use windows::core::{w, Result, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -31,8 +31,8 @@ pub enum Mac {
 
 // Things a window asks the app to do, handled once the window's own code returns.
 pub enum Out {
-    // The user picked another device in a window's device list.
-    ChooseDevice { win: u32, udid: String },
+    // The device picker was clicked: show its menu.
+    ShowDevices { win: u32 },
     Activated,
     DeviceChanged,
 }
@@ -96,6 +96,8 @@ struct App {
     // `devbridge view --device …` requests waiting for the device list.
     pending: Vec<Request>,
     asks: Vec<Ask>,
+    // Windows whose device menu is waiting to be shown.
+    menus: Vec<u32>,
 }
 
 thread_local! {
@@ -113,6 +115,17 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+// Lets popup menus follow the Windows light/dark setting. Windows has no public
+// call for this; uxtheme's SetPreferredAppMode (ordinal 135, "allow dark") is
+// what Explorer and Notepad use. Where it's missing, menus just stay light.
+unsafe fn allow_dark_menus() {
+    let Ok(uxtheme) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+    if let Some(f) = GetProcAddress(uxtheme, PCSTR(135 as *const u8)) {
+        let set_preferred_app_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+        set_preferred_app_mode(1);
+    }
+}
+
 pub fn run(cfg: Config, req: Request) -> Result<()> {
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -120,19 +133,28 @@ pub fn run(cfg: Config, req: Request) -> Result<()> {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
             dwICC: ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES,
         });
+        allow_dark_menus();
         let cursor = LoadCursorW(None, IDC_ARROW)?;
-        let icon = LoadIconW(None, IDI_APPLICATION)?;
-        for (class, proc, icon) in [
-            (MAIN_CLASS, Some(main_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), Some(icon)),
-            (VIDEO_CLASS, Some(video_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), None),
-            (HOST_CLASS, Some(host_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), None),
+        // The embedded app icon (resource 1), loaded at the large and small sizes
+        // Windows asks for, so the title bar gets the 16 px design rather than a shrunk one.
+        let load_icon = |w: SYSTEM_METRICS_INDEX, h: SYSTEM_METRICS_INDEX| {
+            LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(h), LR_DEFAULTCOLOR)
+                .map(|h| HICON(h.0))
+                .unwrap_or_default()
+        };
+        let (icon, icon_small) = (load_icon(SM_CXICON, SM_CYICON), load_icon(SM_CXSMICON, SM_CYSMICON));
+        for (class, proc, with_icon) in [
+            (MAIN_CLASS, Some(main_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), true),
+            (VIDEO_CLASS, Some(video_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), false),
+            (HOST_CLASS, Some(host_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), false),
         ] {
             RegisterClassExW(&WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: proc,
                 hInstance: hinst,
                 hCursor: cursor,
-                hIcon: icon.unwrap_or_default(),
+                hIcon: if with_icon { icon } else { HICON::default() },
+                hIconSm: if with_icon { icon_small } else { HICON::default() },
                 lpszClassName: class,
                 ..Default::default()
             });
@@ -167,6 +189,7 @@ pub fn run(cfg: Config, req: Request) -> Result<()> {
             started: false,
             pending: Vec::new(),
             asks: Vec::new(),
+            menus: Vec::new(),
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         with_app(|a| {
@@ -220,7 +243,10 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             LRESULT(1)
         }
         WM_APP_DEFERRED => {
-            unsafe { run_asks() };
+            unsafe {
+                run_menus();
+                run_asks();
+            }
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -252,6 +278,38 @@ extern "system" fn video_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
         return LRESULT(0);
     }
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+// The device picker's menu. Like the popup below, it runs its own message loop,
+// so it's shown with the app free.
+unsafe fn run_menus() {
+    while let Some((win, (hwnd, at, items))) = with_app(|a| {
+        let win = a.menus.pop()?;
+        Some((win, a.viewers.iter().find(|v| v.id == win)?.picker_menu()))
+    }) {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        if items.is_empty() {
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("No simulators on the Mac"));
+        }
+        for (i, (_, label, current)) in items.iter().enumerate() {
+            let text = wide(label);
+            let flags = MF_STRING | if *current { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(text.as_ptr()));
+        }
+        let picked = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN).0, at.x, at.y, hwnd, None).0 as usize;
+        let _ = DestroyMenu(menu);
+        with_app(|a| {
+            let v = a.viewers.iter().find(|v| v.id == win)?;
+            v.focus_video();
+            let (udid, _, current) = items.get(picked.checked_sub(1)?)?;
+            if !current {
+                // One device per window: the app decides (popup, or the window that already shows it).
+                a.choose_device(win, udid.clone());
+                a.write_state();
+            }
+            Some(())
+        });
+    }
 }
 
 // The "this window or a new one" popup. It runs its own message loop, so it's
@@ -335,6 +393,8 @@ impl App {
     unsafe fn window_destroyed(&mut self, hwnd: HWND) -> Option<()> {
         let i = self.index_of(hwnd, false)?;
         let mut v = self.viewers.remove(i);
+        // Saved by a background task, which finishes if other windows keep the app running.
+        v.finish_recording(&self.sh);
         v.shut_down();
         if self.viewers.is_empty() {
             PostQuitMessage(0);
@@ -354,9 +414,9 @@ impl App {
                     self.refresh_lists();
                     self.write_state();
                 }
-                Out::ChooseDevice { win, udid } => {
-                    self.choose_device(win, udid);
-                    self.write_state();
+                Out::ShowDevices { win } => {
+                    self.menus.push(win);
+                    let _ = PostMessageW(self.host, WM_APP_DEFERRED, WPARAM(0), LPARAM(0));
                 }
             }
         }
@@ -366,7 +426,7 @@ impl App {
     unsafe fn refresh_lists(&mut self) {
         for i in 0..self.viewers.len() {
             let taken = self.taken_except(self.viewers[i].id);
-            self.viewers[i].fill_combo(&self.sh, &taken);
+            self.viewers[i].fill_picker(&self.sh, &taken);
         }
     }
 
@@ -376,7 +436,7 @@ impl App {
             // Already open: go to that window instead.
             other.bring_to_front();
             if let Some(v) = self.viewers.iter().find(|v| v.id == win) {
-                v.select_in_combo(v.udid.as_deref());
+                v.sync_picker();
             }
             return;
         }
@@ -398,7 +458,7 @@ impl App {
         if let Some(other) = self.viewers.iter().find(|v| v.udid.as_deref() == Some(ask.udid.as_str())) {
             other.bring_to_front();
             let v = &self.viewers[i];
-            v.select_in_combo(v.udid.as_deref());
+            v.sync_picker();
             return;
         }
         match choice {
@@ -409,14 +469,14 @@ impl App {
             }
             Choice::NewWindow => {
                 let v = &self.viewers[i];
-                v.select_in_combo(v.udid.as_deref());
+                v.sync_picker();
                 let near = v.hwnd;
                 let quality = None;
                 self.open_window(Some(ask.udid), quality, Some(near));
             }
             Choice::Cancel => {
                 let v = &self.viewers[i];
-                v.select_in_combo(v.udid.as_deref());
+                v.sync_picker();
             }
         }
         self.process_outbox();
@@ -565,6 +625,16 @@ impl App {
                 let sh = &self.sh;
                 if let Some(v) = self.viewers.iter_mut().find(|v| v.id == win) {
                     v.on_video(sh, ev);
+                }
+            }
+            UiEvent::RecordingEnded { win } => {
+                if let Some(v) = self.by_id(win) {
+                    v.recording_ended();
+                }
+            }
+            UiEvent::Pasteboard { win, text, copied } => {
+                if let Some(v) = self.by_id(win) {
+                    v.on_pasteboard(text, copied);
                 }
             }
         }

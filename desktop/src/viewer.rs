@@ -10,24 +10,27 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use windows::core::{w, Result, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Downloads, KF_FLAG_DEFAULT};
+use windows::Win32::UI::Shell::{DefSubclassProc, SHGetKnownFolderPath, SetWindowSubclass, FOLDERID_Downloads, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app::{Mac, Out, Shared};
+use crate::chrome::{Align, Chrome, Font};
 use crate::keys;
-use crate::layout::{HwButton, Layout, Rgb, Theme};
+use crate::layout::sizing;
+use crate::layout::{HwButton, Layout, RectF, Rgb, Theme};
 use crate::net::{self, Device, LiveEvent, LiveHandle, TaskHandle};
+use crate::ui::UiEvent;
 use crate::video::{self, Overlay, Stats, Toast, VideoCmd, VideoEvent};
 use crate::MAIN_CLASS;
 
@@ -36,13 +39,17 @@ const ID_DEVICE: i32 = 100;
 const ID_HOME: i32 = 101;
 const ID_DARK: i32 = 102;
 const ID_SHOT: i32 = 103;
-const ID_PASTE: i32 = 104;
+const ID_ROTATE: i32 = 104;
+const ID_RECORD: i32 = 105;
+// WM_COMMAND notification for a right-click on a toolbar button (Rotate: the other way).
+const BN_RIGHT_CLICK: u32 = 0x8001;
 const T_STATS: usize = 1;
 const T_MOVE: usize = 2;
 const T_WHEEL: usize = 3;
 const T_LIVE_RETRY: usize = 4;
 const T_TYPED: usize = 5;
 const T_HOME_AGAIN: usize = 6;
+const T_PASTEBOARD: usize = 7;
 const CF_UNICODETEXT: u32 = 13;
 // Drag moves go out at most this often (a mouse can report at 1000 Hz).
 const MOVE_INTERVAL: Duration = Duration::from_millis(8);
@@ -82,30 +89,35 @@ struct Wheel {
     at: Option<(f32, f32)>,
 }
 
-struct Fonts {
-    ui: HFONT,
-    icons: HFONT,
+// A device as the picker lists it.
+struct PickerItem {
+    udid: String,
+    name: String,
+    runtime: String,
+    booted: bool,
+    // Shown in another window.
+    taken: bool,
 }
 
 pub struct Viewer {
     pub id: u32,
     pub hwnd: HWND,
     video: HWND,
-    combo: HWND,
-    buttons: [HWND; 4],
+    // The device picker: a button that opens a menu of devices.
+    picker: HWND,
+    buttons: [HWND; 5],
     video_tx: Sender<VideoCmd>,
     overlay: Arc<Mutex<Overlay>>,
     stats: Arc<Stats>,
     scale: f32,
     theme: Theme,
-    fonts: Fonts,
-    list_brush: HBRUSH,
+    chrome: Chrome,
     // The one device this window shows.
     pub udid: Option<String>,
     // What it was opened for, until the device list arrives and it's resolved.
     want: Option<String>,
-    // udids in the order the device picker lists them.
-    combo_udids: Vec<String>,
+    // In the order the device picker lists them.
+    devices: Vec<PickerItem>,
     restart_on_refresh: bool,
     quality: String,
     mode: Mode,
@@ -117,6 +129,9 @@ pub struct Viewer {
     points: Option<(f64, f64)>,
     frame: (u32, u32),
     landscape: Option<bool>,
+    // The screen shape the window was last sized for (width / height), and
+    // whether that was with the iPad bezel.
+    fitted: Option<(f32, bool)>,
     has_picture: bool,
     press: Option<Press>,
     pending_move: Option<(f32, f32)>,
@@ -125,6 +140,10 @@ pub struct Viewer {
     typed: String,
     side_down: Option<Instant>,
     sim_dark: bool,
+    // When the screen recording started, while one runs on the Mac.
+    recording: Option<Instant>,
+    // The simulator's pasteboard as last seen, so only new copies reach Windows.
+    pasteboard_seen: Option<String>,
     status: String,
     dot: Dot,
     mode_label: String,
@@ -142,8 +161,29 @@ fn xy(lp: LPARAM) -> (f32, f32) {
     ((lp.0 & 0xffff) as u16 as i16 as f32, ((lp.0 >> 16) & 0xffff) as u16 as i16 as f32)
 }
 
-fn colorref(c: Rgb) -> COLORREF {
-    COLORREF(c.colorref())
+// Toolbar buttons: notes when the mouse is over one (in GWLP_USERDATA) so it
+// can draw its hover state, and skips the gray background erase.
+unsafe extern "system" fn hover_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_MOUSEMOVE if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 => {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 1);
+            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut tme);
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+        WM_MOUSELEAVE => {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+        WM_RBUTTONUP => {
+            let id = GetDlgCtrlID(hwnd) as usize;
+            let _ = PostMessageW(GetParent(hwnd).unwrap_or_default(), WM_COMMAND, WPARAM(id | (BN_RIGHT_CLICK as usize) << 16), LPARAM(hwnd.0 as isize));
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
 }
 
 pub fn system_dark() -> bool {
@@ -200,28 +240,6 @@ fn clipboard_text(hwnd: HWND) -> Option<String> {
     }
 }
 
-unsafe fn create_fonts(scale: f32) -> Fonts {
-    let font = |px: f32, face: PCWSTR| {
-        CreateFontW(
-            -(px * scale).round() as i32,
-            0,
-            0,
-            0,
-            FW_NORMAL.0 as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET.0 as u32,
-            OUT_DEFAULT_PRECIS.0 as u32,
-            CLIP_DEFAULT_PRECIS.0 as u32,
-            CLEARTYPE_QUALITY.0 as u32,
-            0,
-            face,
-        )
-    };
-    Fonts { ui: font(12.0, w!("Segoe UI")), icons: font(15.0, w!("Segoe MDL2 Assets")) }
-}
-
 impl Viewer {
     // Opens a window. `near` is a window to place it beside, so a new one doesn't
     // land exactly on top of the last.
@@ -264,18 +282,23 @@ impl Viewer {
         let child = |class: PCWSTR, style: WINDOW_STYLE, cid: i32| {
             CreateWindowExW(WINDOW_EX_STYLE(0), class, None, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, hwnd, HMENU(cid as isize as *mut c_void), sh.hinst, None)
         };
-        let combo = child(w!("COMBOBOX"), WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32), ID_DEVICE)?;
         let button = |cid| child(w!("BUTTON"), WINDOW_STYLE(BS_OWNERDRAW as u32), cid);
-        let buttons = [button(ID_HOME)?, button(ID_DARK)?, button(ID_SHOT)?, button(ID_PASTE)?];
+        let picker = button(ID_DEVICE)?;
+        let buttons = [button(ID_HOME)?, button(ID_ROTATE)?, button(ID_DARK)?, button(ID_SHOT)?, button(ID_RECORD)?];
         let video = child(VIDEO_CLASS, WS_CLIPSIBLINGS, 0)?;
+        for b in std::iter::once(picker).chain(buttons) {
+            let _ = SetWindowSubclass(b, Some(hover_proc), 1, 0);
+        }
 
-        // Tooltips for the icon buttons.
+        // Tooltips for the toolbar.
         let tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP), CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd, None, sh.hinst, None)?;
-        for (b, text) in buttons.iter().zip([
+        for (b, text) in std::iter::once(picker).chain(buttons).zip([
+            "Choose a simulator",
             "Home (Ctrl+Shift+H, or swipe up from the bottom of the frame). App Switcher: Ctrl+Shift+A, or swipe up and hold",
+            "Rotate left (right-click to rotate right)",
             "Toggle dark mode",
             "Screenshot (Ctrl+S)",
-            "Paste text from Windows (Ctrl+V)",
+            "Record the screen (saved to Downloads)",
         ]) {
             let mut text = wide(text);
             let ti = TTTOOLINFOW {
@@ -308,18 +331,17 @@ impl Viewer {
             id,
             hwnd,
             video,
-            combo,
+            picker,
             buttons,
             video_tx,
             overlay,
             stats,
             scale,
             theme,
-            fonts: create_fonts(scale),
-            list_brush: HBRUSH::default(),
+            chrome: Chrome::new()?,
             udid: None,
             want,
-            combo_udids: Vec::new(),
+            devices: Vec::new(),
             restart_on_refresh: false,
             quality,
             mode: Mode::None,
@@ -331,6 +353,7 @@ impl Viewer {
             points: None,
             frame: (0, 0),
             landscape: None,
+            fitted: None,
             has_picture: false,
             press: None,
             pending_move: None,
@@ -339,6 +362,8 @@ impl Viewer {
             typed: String::new(),
             side_down: None,
             sim_dark: theme.dark,
+            recording: None,
+            pasteboard_seen: None,
             status: "Connecting to the Mac…".into(),
             dot: Dot::Idle,
             mode_label: String::new(),
@@ -346,7 +371,6 @@ impl Viewer {
             video_size: (0, 0),
             last_active: std::cell::Cell::new(std::time::SystemTime::now()),
         };
-        v.apply_fonts();
         v.apply_theme();
         v.layout();
         SetTimer(hwnd, T_STATS, 1000, None);
@@ -360,14 +384,6 @@ impl Viewer {
         self.live = None;
         self.fallback = None;
         let _ = self.video_tx.send(VideoCmd::Quit);
-        unsafe {
-            for f in [self.fonts.ui, self.fonts.icons] {
-                let _ = DeleteObject(f);
-            }
-            if !self.list_brush.is_invalid() {
-                let _ = DeleteObject(self.list_brush);
-            }
-        }
     }
 
     pub fn is_video(&self, hwnd: HWND) -> bool {
@@ -377,11 +393,11 @@ impl Viewer {
     // ---- window ---------------------------------------------------------------
 
     fn toolbar_h(&self) -> i32 {
-        (46.0 * self.scale).round() as i32
+        (54.0 * self.scale).round() as i32
     }
 
     fn footer_h(&self) -> i32 {
-        (28.0 * self.scale).round() as i32
+        (30.0 * self.scale).round() as i32
     }
 
     fn client(&self) -> (i32, i32) {
@@ -392,23 +408,116 @@ impl Viewer {
         (rc.right, rc.bottom)
     }
 
+    // ---- window shape ----------------------------------------------------------
+    // Like Simulator.app, the window takes the device's shape: it resizes when the
+    // picture's shape changes (another device, rotation) and keeps that ratio while
+    // it's dragged, so there are no empty bands around the device.
+
+    fn aspect(&self) -> Option<f32> {
+        (self.frame.0 > 0 && self.frame.1 > 0).then(|| self.frame.0 as f32 / self.frame.1 as f32)
+    }
+
+    // Window size minus the device screen's size: borders, toolbar, footer, bezel.
+    fn extra(&self) -> (f32, f32) {
+        let (mut wr, mut cr) = (RECT::default(), RECT::default());
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut wr);
+            let _ = GetClientRect(self.hwnd, &mut cr);
+        }
+        let (nx, ny) = ((wr.right - wr.left - cr.right) as f32, (wr.bottom - wr.top - cr.bottom) as f32);
+        let (cx, cy) = Layout::chrome(self.overlay.lock().unwrap().is_pad, self.scale);
+        (nx + cx, ny + cy + (self.toolbar_h() + self.footer_h()) as f32)
+    }
+
+    fn window_for(&self, sw: f32, sh: f32) -> (i32, i32) {
+        let (ex, ey) = self.extra();
+        ((sw + ex).ceil() as i32, (sh + ey).ceil() as i32)
+    }
+
+    // The smallest screen that still leaves room for the toolbar.
+    fn min_screen(&self, a: f32) -> (f32, f32) {
+        let s = self.scale;
+        let (ex, _) = self.extra();
+        let mut sw = (300.0 * s - ex).max(1.0);
+        let mut sh = sw / a;
+        let short = 180.0 * s;
+        if sw.min(sh) < short {
+            let k = short / sw.min(sh);
+            (sw, sh) = (sw * k, sh * k);
+        }
+        (sw, sh)
+    }
+
+    unsafe fn work_area(&self) -> RECT {
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
+        mi.rcWork
+    }
+
+    // Resizes the window around the device when the picture's shape changes. The
+    // screen's long side stays the same, so rotating and rotating back is a no-op.
+    unsafe fn fit_window(&mut self) {
+        let Some(a) = self.aspect() else { return };
+        if self.fitted.is_some_and(|(f, _)| (f - a).abs() < 0.01) || IsIconic(self.hwnd).as_bool() || IsZoomed(self.hwnd).as_bool() {
+            return;
+        }
+        // How big the screen is now, in the shape the window was last sized for.
+        // A new window starts out phone-shaped.
+        let (before, was_pad) = self.fitted.unwrap_or((1206.0 / 2622.0, false));
+        let is_pad = self.overlay.lock().unwrap().is_pad;
+        let (cx, cy) = Layout::chrome(was_pad, self.scale);
+        let (aw, ah) = ((self.video_size.0 as f32 - cx).max(1.0), (self.video_size.1 as f32 - cy).max(1.0));
+        let sw0 = aw.min(ah * before);
+        let long = sw0.max(sw0 / before);
+        self.fitted = Some((a, is_pad));
+
+        let (mut sw, mut sh) = if a <= 1.0 { (long * a, long) } else { (long, long / a) };
+        // Stay inside the monitor the window is on, and above the minimum.
+        let work = self.work_area();
+        let (ex, ey) = self.extra();
+        let max_w = (work.right - work.left) as f32 * 0.95 - ex;
+        let max_h = (work.bottom - work.top) as f32 * 0.95 - ey;
+        let k = (max_w / sw).min(max_h / sh).min(1.0);
+        (sw, sh) = (sw * k, sh * k);
+        let (mw, mh) = self.min_screen(a);
+        if sw < mw || sh < mh {
+            (sw, sh) = (mw, mh);
+        }
+        let (w, h) = self.window_for(sw, sh);
+        // Keep the top-left corner unless that would push the window off screen.
+        let mut r = RECT::default();
+        let _ = GetWindowRect(self.hwnd, &mut r);
+        let x = r.left.min(work.right - w).max(work.left);
+        let y = r.top.min(work.bottom - h).max(work.top);
+        let _ = SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        // The WM_SIZE that sends arrives while the app is busy with this event and
+        // is dropped, so lay out here (as WM_DPICHANGED does).
+        self.layout();
+        self.redraw();
+    }
+
+    // WM_SIZING: follow the dragged edge and size the other side to match.
+    fn keep_aspect(&self, edge: u32, r: &mut RECT, a: f32) {
+        let [left, top, right, bottom] = sizing::keep_aspect(edge, [r.left, r.top, r.right, r.bottom], a, self.extra(), self.min_screen(a));
+        *r = RECT { left, top, right, bottom };
+    }
+
     unsafe fn layout(&mut self) {
         let (cw, ch) = self.client();
         let s = self.scale;
         let (tb, ft) = (self.toolbar_h(), self.footer_h());
-        let pad = (8.0 * s) as i32;
-        let bh = (30.0 * s) as i32;
-        let bw = (34.0 * s) as i32;
-        let gap = (6.0 * s) as i32;
+        let pad = (12.0 * s) as i32;
+        // Round buttons, and the picker as a pill of the same height.
+        let bh = (34.0 * s) as i32;
+        let gap = (8.0 * s) as i32;
         let y = (tb - bh) / 2;
         let mut x = cw - pad;
         for b in self.buttons.iter().rev() {
-            x -= bw;
-            let _ = MoveWindow(*b, x, y, bw, bh, true);
+            x -= bh;
+            let _ = MoveWindow(*b, x, y, bh, bh, true);
             x -= gap;
         }
-        let _ = MoveWindow(self.combo, pad, y, (x - pad).max(60), (320.0 * s) as i32, true);
-        SendMessageW(self.combo, CB_SETITEMHEIGHT, WPARAM(usize::MAX), LPARAM((bh - (8.0 * s) as i32) as isize));
+        let _ = MoveWindow(self.picker, pad, y, (x - pad).max(60), bh, true);
         let vh = (ch - tb - ft).max(1);
         let _ = MoveWindow(self.video, 0, tb, cw, vh, true);
         if (cw, vh) != self.video_size {
@@ -418,30 +527,23 @@ impl Viewer {
         let _ = InvalidateRect(self.hwnd, None, false);
     }
 
-    unsafe fn apply_fonts(&mut self) {
-        for f in [self.fonts.ui, self.fonts.icons] {
-            let _ = DeleteObject(f);
-        }
-        self.fonts = create_fonts(self.scale);
-        SendMessageW(self.combo, WM_SETFONT, WPARAM(self.fonts.ui.0 as usize), LPARAM(1));
-    }
-
     pub unsafe fn apply_theme(&mut self) {
         self.theme = Theme::new(system_dark());
-        let dark = BOOL::from(self.theme.dark);
+        let t = self.theme;
+        let dark = BOOL::from(t.dark);
         let _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const BOOL as *const c_void, std::mem::size_of::<BOOL>() as u32);
-        let _ = SetWindowTheme(self.combo, if self.theme.dark { w!("DarkMode_CFD") } else { w!("CFD") }, None);
-        if !self.list_brush.is_invalid() {
-            let _ = DeleteObject(self.list_brush);
+        // The title bar takes the toolbar's color so the two read as one bar
+        // (Windows 11; earlier versions ignore it).
+        for (attr, c) in [(DWMWA_CAPTION_COLOR, t.bar), (DWMWA_TEXT_COLOR, t.text)] {
+            let c = COLORREF(c.colorref());
+            let _ = DwmSetWindowAttribute(self.hwnd, attr, &c as *const COLORREF as *const c_void, std::mem::size_of::<COLORREF>() as u32);
         }
-        self.list_brush = CreateSolidBrush(colorref(self.theme.panel));
-        self.overlay.lock().unwrap().theme = self.theme;
+        self.overlay.lock().unwrap().theme = t;
         self.redraw();
-        let _ = InvalidateRect(self.hwnd, None, true);
-        for b in self.buttons {
-            let _ = InvalidateRect(b, None, true);
+        let _ = InvalidateRect(self.hwnd, None, false);
+        for b in std::iter::once(self.picker).chain(self.buttons) {
+            let _ = InvalidateRect(b, None, false);
         }
-        let _ = InvalidateRect(self.combo, None, true);
     }
 
     fn redraw(&self) {
@@ -496,110 +598,134 @@ impl Viewer {
             None => "devbridge".to_string(),
         };
         let _ = SetWindowTextW(self.hwnd, &HSTRING::from(title));
+        self.sync_picker();
     }
 
-    unsafe fn paint(&self) {
+    // The toolbar and footer backgrounds, and the footer's status line.
+    unsafe fn paint(&mut self) {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(self.hwnd, &mut ps);
         let (cw, ch) = self.client();
-        let t = self.theme;
-        let (tb, ft) = (self.toolbar_h(), self.footer_h());
-        let fill = |r: RECT, c: Rgb| {
-            let b = CreateSolidBrush(colorref(c));
-            FillRect(hdc, &r, b);
-            let _ = DeleteObject(b);
-        };
-        fill(RECT { left: 0, top: 0, right: cw, bottom: tb }, t.panel);
-        fill(RECT { left: 0, top: tb - 1, right: cw, bottom: tb }, t.line);
-        fill(RECT { left: 0, top: ch - ft, right: cw, bottom: ch }, t.panel);
-        fill(RECT { left: 0, top: ch - ft, right: cw, bottom: ch - ft + 1 }, t.line);
-
-        let s = self.scale;
-        let old_font = SelectObject(hdc, self.fonts.ui);
-        SetBkMode(hdc, TRANSPARENT);
-        let pad = (10.0 * s) as i32;
-        let mid = ch - ft / 2;
-        let d = (8.0 * s) as i32;
+        let (t, s) = (self.theme, self.scale);
+        let (w, h) = (cw as f32, ch as f32);
+        let (tb, ft) = (self.toolbar_h() as f32, self.footer_h() as f32);
         let dot = match self.dot {
             Dot::Live => t.ok,
             Dot::Err => t.danger,
             Dot::Idle => t.muted,
         };
-        let brush = CreateSolidBrush(colorref(dot));
-        let old_brush = SelectObject(hdc, brush);
-        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
-        let _ = Ellipse(hdc, pad, mid - d / 2, pad + d + 1, mid + d / 2 + 1);
-        SelectObject(hdc, old_brush);
-        let _ = DeleteObject(brush);
+        let (status, mode, fps) = (&self.status, &self.mode_label, &self.fps_label);
+        let rec = self.recording.map(|at| {
+            let secs = at.elapsed().as_secs();
+            format!("REC {}:{:02}", secs / 60, secs % 60)
+        });
+        self.chrome.paint(hdc, &RECT { left: 0, top: 0, right: cw, bottom: ch }, s, |c| {
+            let top = h - ft;
+            c.rect(RectF::new(0.0, 0.0, w, tb), t.bar, 1.0);
+            c.rect(RectF::new(0.0, tb - 1.0, w, 1.0), t.line, 1.0);
+            c.rect(RectF::new(0.0, top, w, ft), t.bar, 1.0);
+            c.rect(RectF::new(0.0, top, w, 1.0), t.line, 1.0);
 
-        // Right side: fps, then the mode badge to its left.
-        SetTextColor(hdc, colorref(t.muted));
-        let mut right = cw - pad;
-        if !self.fps_label.is_empty() {
-            let mut text = wide(&self.fps_label);
-            let mut r = RECT { left: 0, top: ch - ft, right, bottom: ch };
-            DrawTextW(hdc, &mut text, &mut r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            let mut size = SIZE::default();
-            let _ = GetTextExtentPoint32W(hdc, &text[..text.len() - 1], &mut size);
-            right -= size.cx + pad;
-        }
-        if !self.mode_label.is_empty() {
-            let text16 = wide(&self.mode_label);
-            let mut size = SIZE::default();
-            let _ = GetTextExtentPoint32W(hdc, &text16[..text16.len() - 1], &mut size);
-            let (bw, bh) = (size.cx + (12.0 * s) as i32, size.cy + (2.0 * s) as i32);
-            let badge = RECT { left: right - bw, top: mid - bh / 2, right, bottom: mid + bh / 2 };
-            let pen = CreatePen(PS_SOLID, 1, colorref(t.line));
-            SelectObject(hdc, pen);
-            SelectObject(hdc, GetStockObject(NULL_BRUSH));
-            let rr = (6.0 * s) as i32;
-            let _ = RoundRect(hdc, badge.left, badge.top, badge.right, badge.bottom, rr, rr);
-            SelectObject(hdc, GetStockObject(NULL_PEN));
-            let _ = DeleteObject(pen);
-            let mut text = text16;
-            let mut r = badge;
-            DrawTextW(hdc, &mut text, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            right = badge.left - pad;
-        }
-        let mut text = wide(&self.status);
-        let mut r = RECT { left: pad + d + (8.0 * s) as i32, top: ch - ft, right, bottom: ch };
-        DrawTextW(hdc, &mut text, &mut r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-
-        SelectObject(hdc, old_pen);
-        SelectObject(hdc, old_font);
+            let pad = 14.0 * s;
+            let mid = top + ft / 2.0;
+            let d = 7.0 * s;
+            c.round(RectF::new(pad, mid - d / 2.0, d, d), d / 2.0, dot, 1.0);
+            // Right side: fps, then the mode capsule to its left.
+            let mut right = w - pad;
+            if !fps.is_empty() {
+                let fw = c.measure(fps, Font::Small);
+                c.text(fps, Font::Small, RectF::new(right - fw, top, fw, ft), t.muted, 1.0, Align::Right);
+                right -= fw + 10.0 * s;
+            }
+            if !mode.is_empty() {
+                let label = mode.to_uppercase();
+                let (bw, bh) = (c.measure(&label, Font::Badge) + 14.0 * s, 18.0 * s);
+                let r = RectF::new(right - bw, (mid - bh / 2.0).round(), bw, bh);
+                let tint = if mode == "Live" { t.ok } else { t.warn };
+                c.round(r, bh / 2.0, tint, if t.dark { 0.22 } else { 0.15 });
+                c.text(&label, Font::Badge, r, tint, 1.0, Align::Center);
+                right = r.left - 8.0 * s;
+            }
+            // While recording: a red capsule with a dot and the running time.
+            if let Some(label) = &rec {
+                let (dot_d, bh) = (6.0 * s, 18.0 * s);
+                let bw = c.measure(label, Font::Badge) + dot_d + 19.0 * s;
+                let r = RectF::new(right - bw, (mid - bh / 2.0).round(), bw, bh);
+                c.round(r, bh / 2.0, t.danger, 1.0);
+                c.round(RectF::new(r.left + 8.0 * s, mid - dot_d / 2.0, dot_d, dot_d), dot_d / 2.0, Rgb(255, 255, 255), 1.0);
+                c.text(label, Font::Badge, RectF::new(r.left + dot_d + 12.0 * s, r.top, bw - dot_d - 19.0 * s, bh), Rgb(255, 255, 255), 1.0, Align::Left);
+                right = r.left - 8.0 * s;
+            }
+            let left = pad + d + 8.0 * s;
+            c.text(status, Font::Small, RectF::new(left, top, (right - left).max(0.0), ft), t.text, 0.8, Align::Left);
+        });
         let _ = EndPaint(self.hwnd, &ps);
     }
 
-    unsafe fn draw_button(&self, di: &DRAWITEMSTRUCT) {
-        let t = self.theme;
-        let hdc = di.hDC;
+    // The picker's two parts: the device's name and its iOS version.
+    fn picker_labels(&self) -> (String, String) {
+        match self.udid.as_ref().and_then(|u| self.devices.iter().find(|d| &d.udid == u)) {
+            Some(d) => (d.name.clone(), d.runtime.clone()),
+            None => ("Choose a simulator".into(), String::new()),
+        }
+    }
+
+    // Toolbar buttons: a filled circle with an icon, and the picker as a pill.
+    unsafe fn draw_button(&mut self, di: &DRAWITEMSTRUCT) {
+        let (t, s) = (self.theme, self.scale);
         let pressed = di.itemState.0 & ODS_SELECTED.0 != 0;
-        let bg = CreateSolidBrush(colorref(if pressed { t.bg } else { t.panel }));
-        FillRect(hdc, &di.rcItem, bg);
-        let _ = DeleteObject(bg);
-        let pen = CreatePen(PS_SOLID, 1, colorref(t.line));
-        let old_pen = SelectObject(hdc, pen);
-        let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-        let r = (12.0 * self.scale) as i32;
+        let hot = GetWindowLongPtrW(di.hwndItem, GWLP_USERDATA) != 0;
         let rc = di.rcItem;
-        let _ = RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, r, r);
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(pen);
-        // Segoe MDL2 Assets glyphs: Home, QuietHours (moon), Camera, Paste.
-        let glyph = match di.CtlID as i32 {
-            ID_HOME => "\u{E80F}",
-            ID_DARK => "\u{E708}",
-            ID_SHOT => "\u{E722}",
-            _ => "\u{E77F}",
-        };
-        let old_font = SelectObject(hdc, self.fonts.icons);
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, colorref(if pressed { t.accent } else { t.text }));
-        let mut text = wide(glyph);
-        let mut rc = di.rcItem;
-        DrawTextW(hdc, &mut text, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        SelectObject(hdc, old_font);
+        let r = RectF::new(0.0, 0.0, (rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32);
+        let id = di.CtlID as i32;
+        // The record button turns red while recording, like iOS's Screen Recording control.
+        let recording = id == ID_RECORD && self.recording.is_some();
+        let fill = if recording { t.danger } else if pressed || hot { t.fill_hover } else { t.fill };
+        let labels = (id == ID_DEVICE).then(|| self.picker_labels());
+        self.chrome.paint(di.hDC, &rc, s, |c| {
+            c.rect(r, t.bar, 1.0);
+            c.round(r, r.height() / 2.0, fill, if recording && (pressed || hot) { 0.85 } else { 1.0 });
+            if pressed && !recording {
+                c.round(r, r.height() / 2.0, t.accent, 0.14);
+            }
+            match &labels {
+                Some((name, runtime)) => {
+                    let pad = 12.0 * s;
+                    let icon = 18.0 * s;
+                    let chevron = 12.0 * s;
+                    // Segoe Fluent Icons: CellPhone, ChevronDown.
+                    c.text("\u{E8EA}", Font::Icon, RectF::new(pad, 0.0, icon, r.height()), t.accent, 1.0, Align::Center);
+                    c.text("\u{E70D}", Font::IconSmall, RectF::new(r.width() - pad - chevron, 0.0, chevron, r.height()), t.muted, 1.0, Align::Center);
+                    let left = pad + icon + 8.0 * s;
+                    let right = r.width() - pad - chevron - 8.0 * s;
+                    let nw = c.measure(name, Font::Strong).min((right - left).max(0.0));
+                    c.text(name, Font::Strong, RectF::new(left, 0.0, nw, r.height()), t.text, 1.0, Align::Left);
+                    let x = left + nw + 6.0 * s;
+                    c.text(runtime, Font::Body, RectF::new(x, 0.0, (right - x).max(0.0), r.height()), t.muted, 1.0, Align::Left);
+                }
+                None if id == ID_RECORD => {
+                    // A red dot to start; a white stop square while recording.
+                    let (cx, cy) = (r.width() / 2.0, r.height() / 2.0);
+                    if recording {
+                        let k = 11.0 * s;
+                        c.round(RectF::new(cx - k / 2.0, cy - k / 2.0, k, k), 2.5 * s, Rgb(255, 255, 255), 1.0);
+                    } else {
+                        let k = 14.0 * s;
+                        c.round(RectF::new(cx - k / 2.0, cy - k / 2.0, k, k), k / 2.0, t.danger, 1.0);
+                    }
+                }
+                None => {
+                    // Segoe Fluent Icons: Home, Rotate, QuietHours (moon), Camera.
+                    let glyph = match id {
+                        ID_HOME => "\u{E80F}",
+                        ID_ROTATE => "\u{E7AD}",
+                        ID_DARK => "\u{E708}",
+                        _ => "\u{E722}",
+                    };
+                    c.text(glyph, Font::Icon, r, t.accent, 1.0, Align::Center);
+                }
+            }
+        });
     }
 
     pub unsafe fn on_main(&mut self, sh: &Shared, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
@@ -617,43 +743,44 @@ impl Viewer {
                 self.draw_button(&*(lp.0 as *const DRAWITEMSTRUCT));
                 Some(LRESULT(1))
             }
-            WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
-                let hdc = HDC(wp.0 as *mut c_void);
-                SetTextColor(hdc, colorref(self.theme.text));
-                SetBkColor(hdc, colorref(self.theme.panel));
-                Some(LRESULT(self.list_brush.0 as isize))
-            }
             WM_ACTIVATE => {
                 if (wp.0 & 0xffff) as u32 != WA_INACTIVE {
                     self.last_active.set(std::time::SystemTime::now());
                     sh.out(Out::Activated);
+                } else {
+                    // Leaving for another app: bring along anything copied in iOS
+                    // (from its Copy menu too, which no key press shows us).
+                    self.pull_pasteboard(sh, false);
                 }
                 None
             }
             WM_COMMAND => {
                 let id = (wp.0 & 0xffff) as i32;
                 let code = ((wp.0 >> 16) & 0xffff) as u32;
-                match (id, code) {
-                    (ID_DEVICE, CBN_SELCHANGE) => {
-                        let i = SendMessageW(self.combo, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0;
-                        if let Some(udid) = self.combo_udids.get(i as usize).cloned() {
-                            if Some(&udid) != self.udid.as_ref() {
-                                // One device per window: the app decides (popup, or the window
-                                // that already shows it).
-                                sh.out(Out::ChooseDevice { win: self.id, udid });
-                            }
-                        }
-                        let _ = SetFocus(self.video);
+                if code == BN_RIGHT_CLICK {
+                    if id != ID_ROTATE {
+                        return None;
                     }
-                    (ID_HOME, _) => self.press_button(sh, "HOME"),
-                    (ID_DARK, _) => self.toggle_appearance(sh),
-                    (ID_SHOT, _) => self.screenshot(sh),
-                    (ID_PASTE, _) => self.paste(sh),
+                    self.rotate(sh, "right");
+                    let _ = SetFocus(self.video);
+                    return Some(LRESULT(0));
+                }
+                // A quick second click arrives as a double click; it's still a press
+                // (but not a second menu, or a recording stopped as soon as it started).
+                if code != BN_CLICKED && !(code == BN_DOUBLECLICKED && id != ID_DEVICE && id != ID_RECORD) {
+                    return None;
+                }
+                match id {
+                    // The menu runs its own message loop, so the app shows it once this returns.
+                    ID_DEVICE => sh.out(Out::ShowDevices { win: self.id }),
+                    ID_HOME => self.press_button(sh, "HOME"),
+                    ID_ROTATE => self.rotate(sh, "left"),
+                    ID_DARK => self.toggle_appearance(sh),
+                    ID_SHOT => self.screenshot(sh),
+                    ID_RECORD => self.toggle_recording(sh),
                     _ => return None,
                 }
-                if id != ID_DEVICE {
-                    let _ = SetFocus(self.video);
-                }
+                let _ = SetFocus(self.video);
                 Some(LRESULT(0))
             }
             WM_TIMER => {
@@ -675,7 +802,6 @@ impl Viewer {
                 self.scale = ((wp.0 >> 16) & 0xffff) as f32 / 96.0;
                 let r = &*(lp.0 as *const RECT);
                 let _ = SetWindowPos(self.hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-                self.apply_fonts();
                 self.overlay.lock().unwrap().scale = self.scale;
                 self.layout();
                 self.redraw();
@@ -683,8 +809,20 @@ impl Viewer {
             }
             WM_GETMINMAXINFO => {
                 let mmi = &mut *(lp.0 as *mut MINMAXINFO);
-                mmi.ptMinTrackSize = POINT { x: (320.0 * self.scale) as i32, y: (520.0 * self.scale) as i32 };
+                mmi.ptMinTrackSize = match self.aspect() {
+                    Some(a) => {
+                        let (w, h) = self.min_screen(a);
+                        let (w, h) = self.window_for(w, h);
+                        POINT { x: w, y: h }
+                    }
+                    None => POINT { x: (320.0 * self.scale) as i32, y: (520.0 * self.scale) as i32 },
+                };
                 Some(LRESULT(0))
+            }
+            WM_SIZING => {
+                let a = self.aspect()?;
+                self.keep_aspect(wp.0 as u32, &mut *(lp.0 as *mut RECT), a);
+                Some(LRESULT(1))
             }
             _ => None,
         }
@@ -770,6 +908,11 @@ impl Viewer {
             ov.banner = Some(if refused { msg.to_string() } else { format!("{msg} Reconnecting…") });
         }
         self.set_status(if refused { "Not allowed by the Mac" } else { "Mac disconnected · reconnecting…" }, Dot::Err);
+        if self.recording.is_some() {
+            // The Mac drops a recording when its viewers go.
+            self.recording_ended();
+            self.toast("Recording stopped: the Mac disconnected", true);
+        }
         if !self.has_picture {
             self.placeholder(if refused { msg.to_string() } else { "Waiting for the Mac…".into() });
         }
@@ -781,33 +924,59 @@ impl Viewer {
         self.set_status(format!("Couldn't list simulators: {e}"), Dot::Err);
     }
 
-    pub unsafe fn select_in_combo(&self, udid: Option<&str>) {
-        let i = udid.and_then(|u| self.combo_udids.iter().position(|c| c == u));
-        SendMessageW(self.combo, CB_SETCURSEL, WPARAM(i.unwrap_or(usize::MAX)), LPARAM(0));
+    // Redraws the picker to show this window's device.
+    pub unsafe fn sync_picker(&self) {
+        let _ = InvalidateRect(self.picker, None, false);
     }
 
     // Fills the device picker. `taken` are devices shown in other windows.
-    pub unsafe fn fill_combo(&mut self, sh: &Shared, taken: &[String]) {
-        SendMessageW(self.combo, CB_RESETCONTENT, WPARAM(0), LPARAM(0));
-        self.combo_udids.clear();
-        for d in &sh.devices {
-            let mut label = format!("{} · {}", d.name, d.runtime);
-            if taken.contains(&d.udid) {
-                label.push_str(" · open in another window");
-            } else if d.state == "Booted" {
-                label.push_str(" · running");
-            }
-            let text = wide(&label);
-            SendMessageW(self.combo, CB_ADDSTRING, WPARAM(0), LPARAM(text.as_ptr() as isize));
-            self.combo_udids.push(d.udid.clone());
-        }
-        self.select_in_combo(self.udid.clone().as_deref());
+    pub unsafe fn fill_picker(&mut self, sh: &Shared, taken: &[String]) {
+        self.devices = sh
+            .devices
+            .iter()
+            .map(|d| PickerItem {
+                udid: d.udid.clone(),
+                name: d.name.clone(),
+                runtime: d.runtime.clone(),
+                booted: d.state == "Booted",
+                taken: taken.contains(&d.udid),
+            })
+            .collect();
+        self.sync_picker();
+    }
+
+    // What the device menu needs: where to open it (screen coordinates, under the
+    // picker) and each device's udid, label and whether it's this window's.
+    pub unsafe fn picker_menu(&self) -> (HWND, POINT, Vec<(String, String, bool)>) {
+        let mut r = RECT::default();
+        let _ = GetWindowRect(self.picker, &mut r);
+        let items = self
+            .devices
+            .iter()
+            .map(|d| {
+                let note = if d.taken {
+                    " · open in another window"
+                } else if d.booted && self.udid.as_ref() != Some(&d.udid) {
+                    " · running"
+                } else {
+                    ""
+                };
+                // "&" marks a mnemonic in menus; a tab right-aligns the iOS version.
+                let label = format!("{}{}\t{}", d.name, note, d.runtime).replace('&', "&&");
+                (d.udid.clone(), label, self.udid.as_ref() == Some(&d.udid))
+            })
+            .collect();
+        (self.hwnd, POINT { x: r.left, y: r.bottom + (4.0 * self.scale) as i32 }, items)
+    }
+
+    pub unsafe fn focus_video(&self) {
+        let _ = SetFocus(self.video);
     }
 
     // The device list arrived or was refreshed: pick this window's device if it has
     // none, and (re)start its stream if needed.
     pub unsafe fn on_devices(&mut self, sh: &Shared, taken: &[String]) {
-        self.fill_combo(sh, taken);
+        self.fill_picker(sh, taken);
         let free = |d: &&Device| !taken.contains(&d.udid);
         let keep = self.udid.clone().filter(|u| sh.devices.iter().any(|d| &d.udid == u));
         let pick = keep
@@ -818,7 +987,6 @@ impl Viewer {
         self.want = None;
         match pick {
             Some(udid) => {
-                self.select_in_combo(Some(&udid));
                 let restart = std::mem::take(&mut self.restart_on_refresh);
                 if self.udid.as_deref() != Some(udid.as_str()) {
                     self.connect(sh, udid);
@@ -859,14 +1027,18 @@ impl Viewer {
             });
         }
         self.connect(sh, udid);
-        self.select_in_combo(self.udid.clone().as_deref());
         self.update_title(sh);
     }
 
     unsafe fn connect(&mut self, sh: &Shared, udid: String) {
         self.stop_streams();
         self.cancel_press();
+        self.finish_recording(sh);
         self.udid = Some(udid);
+        // Note what's on the new device's pasteboard, so switching away later only
+        // brings over what was copied since.
+        self.pasteboard_seen = None;
+        self.pull_pasteboard(sh, false);
         self.gen = sh.next_gen();
         let _ = self.video_tx.send(VideoCmd::Reset { gen: self.gen });
         self.frame = (0, 0);
@@ -982,6 +1154,7 @@ impl Viewer {
             VideoEvent::FrameSize { gen, width, height } if gen == self.gen => {
                 if (width, height) != self.frame {
                     self.frame = (width, height);
+                    self.fit_window();
                     let landscape = width > height;
                     if self.landscape != Some(landscape) {
                         self.landscape = Some(landscape);
@@ -1031,7 +1204,8 @@ impl Viewer {
                 } else {
                     format!("{fps} fps")
                 };
-                if label != self.fps_label {
+                // The recording time ticks every second too.
+                if label != self.fps_label || self.recording.is_some() {
                     self.fps_label = label;
                     let r = self.footer_rect();
                     let _ = InvalidateRect(self.hwnd, Some(&r), false);
@@ -1054,6 +1228,10 @@ impl Viewer {
             T_TYPED => {
                 let _ = KillTimer(self.hwnd, T_TYPED);
                 self.flush_typed(sh);
+            }
+            T_PASTEBOARD => {
+                let _ = KillTimer(self.hwnd, T_PASTEBOARD);
+                self.pull_pasteboard(sh, true);
             }
             T_HOME_AGAIN => {
                 let _ = KillTimer(self.hwnd, T_HOME_AGAIN);
@@ -1282,6 +1460,10 @@ impl Viewer {
                 // Ctrl acts as Command, so Ctrl+A/C/Z work like on a Mac keyboard.
                 self.send_live(json!({ "t": "key", "code": code, "shift": shift, "meta": ctrl, "alt": alt }));
             }
+            if ctrl && !alt && (vk == b'C' as u16 || vk == b'X' as u16) {
+                // Copied in iOS: once the app has put it on the pasteboard, bring it to Windows.
+                SetTimer(self.hwnd, T_PASTEBOARD, 400, None);
+            }
             return Some(LRESULT(0));
         }
         if ctrl || alt {
@@ -1377,16 +1559,152 @@ impl Viewer {
         });
     }
 
+    // Ctrl+V: puts the Windows clipboard on the simulator's pasteboard and presses
+    // ⌘V, so any text pastes as it is. Against an agent without the pasteboard, or
+    // in the fallback view, the text is typed instead (US keyboard characters only).
     fn paste(&mut self, sh: &Shared) {
         let Some(text) = clipboard_text(self.hwnd).filter(|t| !t.is_empty()) else {
             return self.toast("The Windows clipboard has no text", false);
         };
-        let text: String = text.chars().take(2000).collect();
-        if self.mode == Mode::Live {
-            self.send_live(json!({ "t": "text", "text": text }));
-        } else {
+        let live = self.live.as_ref().filter(|_| self.mode == Mode::Live).map(|l| l.tx.clone());
+        let (Some(udid), Some(tx)) = (self.udid.clone(), live) else {
+            let text: String = text.chars().take(2000).collect();
             self.flush_typed(sh);
-            self.fallback_input(sh, json!({ "kind": "text", "text": text }));
+            return self.fallback_input(sh, json!({ "kind": "text", "text": text }));
+        };
+        // It's on the pasteboard now; don't hand it back to Windows as a new copy.
+        self.pasteboard_seen = Some(text.clone());
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            let msg = match net::set_pasteboard(&client, &cfg, &udid, &text).await {
+                // V is USB HID usage 25.
+                Ok(()) => json!({ "t": "key", "code": 25, "shift": false, "meta": true, "alt": false }),
+                Err(e) if e == net::OLD_AGENT => json!({ "t": "text", "text": text.chars().take(2000).collect::<String>() }),
+                Err(e) => return ui.toast(Some(win), format!("Paste failed: {e}"), true),
+            };
+            let _ = tx.send(msg.to_string());
+        });
+    }
+
+    // Reads the simulator's pasteboard for the Windows clipboard; `copied` when the
+    // user just copied in the window.
+    fn pull_pasteboard(&self, sh: &Shared, copied: bool) {
+        let Some(udid) = self.udid.clone().filter(|_| sh.mac == Mac::Online) else { return };
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            match net::get_pasteboard(&client, &cfg, &udid).await {
+                Ok(text) => ui.send(UiEvent::Pasteboard { win, text, copied }),
+                // Background checks stay quiet; an old agent just means no sharing.
+                Err(e) if copied && e != net::OLD_AGENT => ui.toast(Some(win), format!("Couldn't read the iOS clipboard: {e}"), true),
+                Err(_) => {}
+            }
+        });
+    }
+
+    // Puts new iOS pasteboard text on the Windows clipboard. A background check
+    // only passes on a change since the last look, so it never replaces something
+    // copied in Windows meanwhile with an old iOS copy; the first look only notes it.
+    pub unsafe fn on_pasteboard(&mut self, text: String, copied: bool) {
+        let first = self.pasteboard_seen.is_none();
+        let changed = self.pasteboard_seen.as_deref() != Some(text.as_str());
+        self.pasteboard_seen = Some(text.clone());
+        if text.is_empty() || !(copied || (changed && !first)) {
+            return;
         }
+        if set_clipboard_text(self.hwnd, &text) {
+            if copied {
+                self.toast("Copied to the Windows clipboard", false);
+            }
+        } else {
+            self.toast("Couldn't put the iOS copy on the Windows clipboard", true);
+        }
+    }
+
+    // Rotate left (the button) or right (right-click).
+    fn rotate(&mut self, sh: &Shared, dir: &'static str) {
+        let Some(udid) = self.udid.clone() else { return };
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": format!("rotate-{dir}"), "device": udid })).await {
+                let e = if e.starts_with("Unknown action") { net::OLD_AGENT.to_string() } else { e };
+                ui.toast(Some(win), e, true);
+            }
+        });
+    }
+
+    fn toggle_recording(&mut self, sh: &Shared) {
+        if self.recording.is_some() {
+            return self.finish_recording(sh);
+        }
+        let Some(udid) = self.udid.clone() else { return };
+        self.recording = Some(Instant::now());
+        self.recording_changed();
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            if let Err(e) = net::record(&client, &cfg, &udid, true).await {
+                ui.send(UiEvent::RecordingEnded { win });
+                ui.toast(Some(win), format!("Couldn't start recording: {e}"), true);
+            }
+        });
+    }
+
+    // Stops a running recording and saves it to Downloads (also when the window
+    // switches device or closes, so a recording isn't lost).
+    pub fn finish_recording(&mut self, sh: &Shared) {
+        let (Some(_), Some(udid)) = (self.recording.take(), self.udid.clone()) else { return };
+        self.recording_changed();
+        self.toast("Saving the recording…", false);
+        let file = downloads_dir().join(format!("Simulator Recording {}.mp4", timestamp()));
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            let r = net::record(&client, &cfg, &udid, false).await.and_then(|mp4| std::fs::write(&file, mp4.unwrap_or_default()).map_err(|e| e.to_string()));
+            match r {
+                Ok(()) => ui.toast(Some(win), "Recording saved to Downloads", false),
+                Err(e) => ui.toast(Some(win), format!("Recording failed: {e}"), true),
+            }
+        });
+    }
+
+    pub fn recording_ended(&mut self) {
+        self.recording = None;
+        self.recording_changed();
+    }
+
+    fn recording_changed(&self) {
+        let r = self.footer_rect();
+        unsafe {
+            let _ = InvalidateRect(self.buttons[4], None, false);
+            let _ = InvalidateRect(self.hwnd, Some(&r), false);
+        }
+    }
+}
+
+// Puts text on the Windows clipboard, owned by `hwnd`.
+fn set_clipboard_text(hwnd: HWND, text: &str) -> bool {
+    let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        if OpenClipboard(hwnd).is_err() {
+            return false;
+        }
+        let ok = (|| {
+            EmptyClipboard().ok()?;
+            let g = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2).ok()?;
+            let p = GlobalLock(g) as *mut u16;
+            if p.is_null() {
+                let _ = GlobalFree(g);
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
+            let _ = GlobalUnlock(g);
+            // The clipboard owns the memory once this succeeds.
+            if SetClipboardData(CF_UNICODETEXT, HANDLE(g.0)).is_err() {
+                let _ = GlobalFree(g);
+                return None;
+            }
+            Some(())
+        })()
+        .is_some();
+        let _ = CloseClipboard();
+        ok
     }
 }
