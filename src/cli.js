@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { parseArgs } from 'node:util';
 import { DEFAULT_METRO_PORT, DEFAULT_PORT, VERSION, color } from './common.js';
-import { loadConfig, newClientId, requireConfig, saveConfig } from './client/config.js';
+import { configDir, loadConfig, newClientId, requireConfig, saveConfig } from './client/config.js';
 import { localAddressTo, readBody, request, requestJson } from './client/http.js';
 import { holdSession } from './client/session.js';
 import { detectCng, findProjectRoot, projectId, syncProject } from './client/sync.js';
@@ -47,8 +47,13 @@ On Windows (inside your Expo project):
                                     push [payload.json] | screenshot [file.png]
   devbridge logs [--all]            Stream the app's native logs from the simulator
   devbridge stream-test [--device]  Check the live screen stream without the window
-  devbridge view [--device <name>]  Open the simulator in a window on this PC (one window;
-                                    running it again switches the open window's device)
+  devbridge view [--device <name>]  Open a simulator window on this PC (one device per window).
+                                    No device: brings the most recent window forward.
+                                    A device that's open: brings its window forward.
+                                    Otherwise asks: switch the most recent window, or a new one
+      --new-window                  Open the device in a new window without asking
+      --replace                     Switch the most recent window to it without asking
+                                    (shuts down that window's simulator on the Mac)
       --quality <q>                 sharp | balanced (default) | light
       --browser                     Use the browser window instead of the native app
       --no-open                     Print the browser window's link instead of opening it
@@ -354,23 +359,79 @@ function nativeViewer() {
   return candidates.find((p) => p && fs.existsSync(p)) || null;
 }
 
+// Windows the native app has open: [{ udid, name, lastActive }], written by the app.
+function openWindows() {
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(configDir, 'windows.json'), 'utf8'));
+    process.kill(state.pid, 0); // throws if the app isn't running any more
+    return (state.windows || []).filter((w) => w.udid);
+  } catch {
+    return [];
+  }
+}
+
+function matchDevice(devices, query) {
+  const q = query.toLowerCase();
+  return devices.find((d) => d.udid.toLowerCase() === q)
+    || devices.find((d) => d.name.toLowerCase() === q)
+    || devices.find((d) => d.name.toLowerCase().includes(q));
+}
+
+// Returns 'replace', 'new', or null to cancel.
+async function askWhere(newName, currentName) {
+  console.log(`${color.bold(newName)} isn't open. Your most recent window shows ${currentName}.`);
+  console.log(`  1  Open in that window ${color.dim(`(shuts down ${currentName} on the Mac)`)}`);
+  console.log(`  2  Open in a new window ${color.dim(`(${currentName} stays open)`)}`);
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await new Promise((resolve) => rl.question('Choose 1 or 2 (Enter for 2; anything else cancels): ', resolve));
+  rl.close();
+  const a = answer.trim();
+  if (a === '1') return 'replace';
+  if (a === '' || a === '2') return 'new';
+  return null;
+}
+
 async function viewCmd(args) {
   const { values } = parseArgs({
     args,
     options: {
       device: { type: 'string', short: 'd' }, port: { type: 'string' }, quality: { type: 'string' },
       'no-open': { type: 'boolean' }, browser: { type: 'boolean' },
+      'new-window': { type: 'boolean' }, replace: { type: 'boolean' },
     },
   });
   const cfg = requireConfig();
   const exe = process.platform === 'win32' && !values.browser && !values['no-open'] ? nativeViewer() : null;
   if (exe) {
-    // One window at a time: a second launch hands its device to the open window.
+    // One device per window. A device that's already open comes to the front;
+    // otherwise, if windows are open, ask whether to switch the most recent one
+    // (shutting its simulator down) or open another window.
+    let device = values.device;
+    let action = values['new-window'] ? 'new' : values.replace ? 'replace' : null;
+    let label = device;
+    const open = device ? openWindows() : [];
+    if (open.length) {
+      const devices = await requestJson(cfg, 'GET', '/devices', { timeout: 5000 }).then((r) => r.devices).catch(() => null);
+      if (devices) {
+        const dev = matchDevice(devices, device);
+        if (!dev) throw new Error(`No simulator matches "${device}". Run "devbridge devices" to list them.`);
+        device = dev.udid;
+        label = dev.name;
+        if (!action && !open.some((w) => w.udid === dev.udid) && process.stdin.isTTY) {
+          const recent = [...open].sort((a, b) => b.lastActive - a.lastActive)[0];
+          action = await askWhere(dev.name, recent.name);
+          if (!action) return console.log('Cancelled.');
+        }
+      }
+      // Without an answer here (no terminal to ask in, or the Mac is unreachable),
+      // the app asks in a popup.
+    }
     const viewerArgs = [];
-    if (values.device) viewerArgs.push('--device', values.device);
+    if (device) viewerArgs.push('--device', device);
     if (values.quality) viewerArgs.push('--quality', values.quality);
+    if (action) viewerArgs.push('--action', action);
     spawn(exe, viewerArgs, { detached: true, stdio: 'ignore' }).unref();
-    return console.log(`${color.green('✓')} Opened the simulator window${values.device ? ` (${values.device})` : ''}.`);
+    return console.log(`${color.green('✓')} Opened the simulator window${label ? ` (${label})` : ''}.`);
   }
   if (process.platform === 'win32' && !values.browser && !values['no-open']) {
     console.log(color.yellow('! The native window isn\'t built yet, so using the browser window. Build it with:'));

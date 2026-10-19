@@ -28,12 +28,20 @@ impl Config {
     }
 }
 
-fn config_file() -> PathBuf {
-    let dir = std::env::var_os("DEVBRIDGE_CLIENT_HOME")
+fn config_dir() -> PathBuf {
+    std::env::var_os("DEVBRIDGE_CLIENT_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("devbridge")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    dir.join("config.json")
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn config_file() -> PathBuf {
+    config_dir().join("config.json")
+}
+
+// Which windows are open and on which device, for `devbridge view` to read.
+pub fn windows_file() -> PathBuf {
+    config_dir().join("windows.json")
 }
 
 fn new_client_id() -> String {

@@ -6,20 +6,25 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use crate::net::{Device, LiveEvent, MacState};
 use crate::video::VideoEvent;
 
-// Posted to the main window whenever a UiEvent is queued.
+// Posted to the host window whenever a UiEvent is queued.
 pub const WM_APP_EVENT: u32 = WM_APP + 1;
+// Posted to the host window to run work that must happen outside message
+// handling, such as showing a modal popup.
+pub const WM_APP_DEFERRED: u32 = WM_APP + 2;
 
 #[derive(Debug)]
 pub enum UiEvent {
     Mac(MacState),
     Devices(Result<Vec<Device>, String>),
+    // Live and fallback streams are told apart by their generation, unique per process.
     Live { gen: u64, ev: LiveEvent },
     FallbackError { gen: u64, msg: String },
-    Toast(String, bool),
-    Video(VideoEvent),
+    // `win` is the window it's about; None means whichever window was used last.
+    Toast { win: Option<u32>, text: String, err: bool },
+    Video { win: u32, ev: VideoEvent },
 }
 
-// Sends events to the window thread from network tasks and the video thread.
+// Sends events to the window thread from network tasks and video threads.
 #[derive(Clone)]
 pub struct UiSink {
     tx: Sender<UiEvent>,
@@ -37,5 +42,9 @@ impl UiSink {
                 let _ = PostMessageW(HWND(self.hwnd as *mut _), WM_APP_EVENT, WPARAM(0), LPARAM(0));
             }
         }
+    }
+
+    pub fn toast(&self, win: Option<u32>, text: impl Into<String>, err: bool) {
+        self.send(UiEvent::Toast { win, text: text.into(), err });
     }
 }

@@ -135,7 +135,11 @@ devbridge view --quality sharp
 
 This opens the simulator in its own window on your PC, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, dark mode, screenshots and pasting.
 
-The window is a native Windows app (`desktop/`, written in Rust). Only one runs at a time: running `devbridge view` again brings it to the front and switches it to the device you asked for. The terminal isn't needed once it's open. It decodes the video with Windows' hardware decoder straight into the GPU and draws with Direct3D, so it uses very little CPU.
+The window is a native Windows app (`desktop/`, written in Rust). Each window shows one simulator, and all windows share one connection to the Mac. The terminal isn't needed once a window is open.
+
+- `devbridge view` brings your most recently used window to the front, or opens one.
+- `devbridge view --device "iPhone 16e"` brings that device's window to the front if it's open. If not, it asks whether to switch your most recent window to it (which shuts that window's simulator down on the Mac) or open a new window. `--new-window` and `--replace` answer for you.
+- Picking a different device in a window's device list asks the same question in a popup. Picking one that's already open in another window brings that window forward. It decodes the video with Windows' hardware decoder straight into the GPU and draws with Direct3D, so it uses very little CPU.
 
 Build it once on the PC (needs [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools):
 

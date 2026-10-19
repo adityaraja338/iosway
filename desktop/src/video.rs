@@ -72,7 +72,7 @@ pub struct Stats {
     pub decode_us: AtomicU32,
 }
 
-pub fn spawn(hwnd: HWND, overlay: Arc<Mutex<Overlay>>, stats: Arc<Stats>, ui: UiSink) -> Sender<VideoCmd> {
+pub fn spawn(hwnd: HWND, win: u32, overlay: Arc<Mutex<Overlay>>, stats: Arc<Stats>, ui: UiSink) -> Sender<VideoCmd> {
     let (tx, rx) = channel();
     let raw = hwnd.0 as isize;
     std::thread::Builder::new()
@@ -81,8 +81,8 @@ pub fn spawn(hwnd: HWND, overlay: Arc<Mutex<Overlay>>, stats: Arc<Stats>, ui: Ui
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let _ = MFStartup(MF_VERSION, MFSTARTUP_FULL);
             match Renderer::new(HWND(raw as *mut _)) {
-                Ok(mut r) => r.run(rx, &overlay, &stats, &ui),
-                Err(e) => ui.send(UiEvent::Video(VideoEvent::InitFailed(e.message().to_string()))),
+                Ok(mut r) => r.run(rx, win, &overlay, &stats, &ui),
+                Err(e) => ui.send(UiEvent::Video { win, ev: VideoEvent::InitFailed(e.message().to_string()) }),
             }
         })
         .expect("video thread");
@@ -368,7 +368,7 @@ impl Renderer {
         })
     }
 
-    fn run(&mut self, rx: Receiver<VideoCmd>, overlay: &Mutex<Overlay>, stats: &Stats, ui: &UiSink) {
+    fn run(&mut self, rx: Receiver<VideoCmd>, win: u32, overlay: &Mutex<Overlay>, stats: &Stats, ui: &UiSink) {
         let mut waiting_key = true;
         let mut errors = 0;
         let mut shown_first = false;
@@ -426,7 +426,7 @@ impl Renderer {
                                 waiting_key = true;
                                 self.decoder = None;
                                 if errors >= 3 {
-                                    ui.send(UiEvent::Video(VideoEvent::DecodeFailed { gen, msg: e.message().to_string() }));
+                                    ui.send(UiEvent::Video { win, ev: VideoEvent::DecodeFailed { gen, msg: e.message().to_string() } });
                                 }
                             }
                         }
@@ -449,11 +449,11 @@ impl Renderer {
                 stats.presented.fetch_add(1, Ordering::Relaxed);
                 if let Some(p) = &self.picture {
                     let (width, height) = p.size();
-                    ui.send(UiEvent::Video(VideoEvent::FrameSize { gen: self.gen, width, height }));
+                    ui.send(UiEvent::Video { win, ev: VideoEvent::FrameSize { gen: self.gen, width, height } });
                 }
                 if !shown_first {
                     shown_first = true;
-                    ui.send(UiEvent::Video(VideoEvent::FirstFrame { gen: self.gen }));
+                    ui.send(UiEvent::Video { win, ev: VideoEvent::FirstFrame { gen: self.gen } });
                 }
             }
             if dirty || new_frame {

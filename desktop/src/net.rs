@@ -407,7 +407,7 @@ pub fn spawn_input_poster(rt: &tokio::runtime::Handle, cfg: Config, client: reqw
     rt.spawn(async move {
         while let Some(ev) = rx.recv().await {
             if let Err(e) = post_json(&client, &cfg, "/input", ev).await {
-                ui.send(UiEvent::Toast(e, true));
+                ui.toast(None, e, true);
             }
         }
     });

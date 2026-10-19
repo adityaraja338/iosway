@@ -87,11 +87,48 @@ impl Layout {
         }
     }
 
-    // Window pixels to 0..1 screen coordinates.
+    // Window pixels to screen coordinates, kept just inside the screen. A touch
+    // at exactly 1.0 is one point past the last row, which iOS ignores, so a
+    // swipe up from the bottom edge (home, app switcher) would never start.
     pub fn normalize(&self, x: f32, y: f32) -> (f32, f32) {
-        let nx = ((x - self.screen.left) / self.screen.width()).clamp(0.0, 1.0);
-        let ny = ((y - self.screen.top) / self.screen.height()).clamp(0.0, 1.0);
+        const INSIDE: f32 = 0.999;
+        let nx = ((x - self.screen.left) / self.screen.width()).clamp(0.0, INSIDE);
+        let ny = ((y - self.screen.top) / self.screen.height()).clamp(0.0, INSIDE);
         (nx, ny)
+    }
+
+    // Presses on the bezel count as touches at the nearest screen edge; presses
+    // on the background around the phone don't.
+    pub fn accepts_touch(&self, x: f32, y: f32, scale: f32) -> bool {
+        self.outer.inflate(8.0 * scale, 8.0 * scale).contains(x, y)
+    }
+
+    // The frame below the screen, where a swipe up means Home or App Switcher.
+    pub fn in_bottom_bezel(&self, x: f32, y: f32, scale: f32) -> bool {
+        let pad = 8.0 * scale;
+        y >= self.screen.bottom && y < self.outer.bottom + pad && x >= self.outer.left - pad && x < self.outer.right + pad
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edge_touches_stay_on_screen() {
+        let l = Layout::compute(560.0, 1060.0, (1206, 2622), false, 1.25);
+        // Pressing on the bottom bezel lands on the screen's last row, not past it.
+        let (_, y) = l.normalize(l.screen.left + 50.0, l.outer.bottom - 2.0);
+        assert!(y < 1.0 && y * 874.0 < 874.0 && y * 874.0 > 872.0);
+        assert!(l.accepts_touch(l.screen.left + 50.0, l.outer.bottom - 2.0, 1.25));
+        // The top-left corner is still exactly 0.
+        assert_eq!(l.normalize(l.outer.left, l.outer.top), (0.0, 0.0));
+        // The background well outside the phone doesn't touch.
+        assert!(!l.accepts_touch(2.0, 2.0, 1.25));
+        // The bottom bezel is the Home / App Switcher zone; the screen isn't.
+        let cx = (l.screen.left + l.screen.right) / 2.0;
+        assert!(l.in_bottom_bezel(cx, l.outer.bottom - 2.0, 1.25));
+        assert!(!l.in_bottom_bezel(cx, l.screen.bottom - 2.0, 1.25));
     }
 }
 
