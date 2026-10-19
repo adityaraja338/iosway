@@ -271,7 +271,7 @@ async function simAction(body) {
     case 'dark':
     case 'light': await sim.appearance(dev.udid, action); break;
     case 'rotate-left':
-    case 'rotate-right': await live.rotate(dev.udid, action.slice('rotate-'.length)); break;
+    case 'rotate-right': return { ok: true, device: dev, rotation: await live.rotate(dev.udid, action.slice('rotate-'.length)) };
     case 'url':
       if (!value) throw new HttpError(400, 'Missing URL');
       await sim.openUrl(dev.udid, value);

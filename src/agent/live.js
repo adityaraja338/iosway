@@ -162,31 +162,50 @@ export async function companionFor(udid) {
 const ORIENTATIONS = ['PORTRAIT', 'LANDSCAPE_LEFT', 'PORTRAIT_UPSIDE_DOWN', 'LANDSCAPE_RIGHT'];
 const lastOrientation = new Map(); // udid -> what we last set, for companions that can't report it
 
+async function reportedOrientation(client) {
+  try {
+    const res = await unary(client, 'get_orientation', {}, 3000);
+    return ORIENTATIONS.includes(res.orientation) ? res.orientation : null;
+  } catch {
+    return null; // older companion
+  }
+}
+
 // Turns the simulated device a quarter turn, 'left' (like Simulator's Rotate
 // Left) or 'right'. The picture follows by itself: the video stream changes shape.
+// Returns what was asked and what the companion reports afterwards.
 export async function rotate(udid, dir) {
   if (dir !== 'left' && dir !== 'right') throw new Error('Rotate "left" or "right"');
   const { client } = await companionFor(udid);
-  let current = lastOrientation.get(udid) || 'PORTRAIT';
-  try {
-    const res = await unary(client, 'get_orientation', {}, 3000);
-    if (ORIENTATIONS.includes(res.orientation)) current = res.orientation;
-  } catch { /* older companion: go by what we last set */ }
+  const before = await reportedOrientation(client);
+  const current = before || lastOrientation.get(udid) || 'PORTRAIT';
   const next = ORIENTATIONS[(ORIENTATIONS.indexOf(current) + (dir === 'left' ? 1 : 3)) % 4];
+  // Two routes: the set_orientation RPC, and the older HID orientation event.
+  // Some companions accept the RPC without turning the device, so both are sent;
+  // each names the target orientation, so doing both is harmless.
+  const via = [];
+  const errors = [];
   try {
     await unary(client, 'set_orientation', { orientation: next }, 5000);
+    via.push('set_orientation');
   } catch (err) {
-    if (err.code !== grpc.status.UNIMPLEMENTED) throw new Error(`Couldn't rotate: ${err.details || err.message}`);
-    // Older companions only take it as a HID event.
+    if (err.code !== grpc.status.UNIMPLEMENTED) errors.push(`set_orientation: ${err.details || err.message}`);
+  }
+  try {
     await new Promise((resolve, reject) => {
-      const call = client.hid((e) => (e ? reject(new Error(`Couldn't rotate: ${e.details || e.message}`)) : resolve()));
+      const call = client.hid((e) => (e ? reject(e) : resolve()));
       call.write({ orientation: { orientation: next } });
       call.end();
     });
+    via.push('hid');
+  } catch (err) {
+    errors.push(`hid: ${err.details || err.message}`);
   }
+  if (!via.length) throw new Error(`Couldn't rotate (${errors.join('; ')})`);
   lastOrientation.set(udid, next);
-  log(`rotated ${udid} ${dir} to ${next}`);
-  return next;
+  const after = await reportedOrientation(client);
+  log(`rotate ${udid} ${dir}: ${before || '?'} -> ${next} via ${via.join('+')}; companion now reports ${after || '?'}${errors.length ? ` (${errors.join('; ')})` : ''}`);
+  return { from: before, to: next, reported: after, via, errors };
 }
 
 export function stopAllCompanions() {
