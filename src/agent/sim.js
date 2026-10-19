@@ -1,0 +1,99 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { run, runOk } from './exec.js';
+
+function runtimeLabel(id) {
+  const m = /SimRuntime\.([A-Za-z]+)-(\d+)-(\d+)(?:-(\d+))?$/.exec(id);
+  return m ? `${m[1]} ${m[2]}.${m[3]}${m[4] ? `.${m[4]}` : ''}` : id;
+}
+
+function runtimeRank(id) {
+  const m = /-(\d+)-(\d+)(?:-(\d+))?$/.exec(id);
+  return m ? Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3] || 0) : 0;
+}
+
+export async function listDevices({ all = false } = {}) {
+  const { stdout } = await runOk('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], { capture: true });
+  const data = JSON.parse(stdout.toString());
+  const devices = [];
+  for (const [runtime, list] of Object.entries(data.devices || {})) {
+    if (!all && !/SimRuntime\.iOS-/.test(runtime)) continue;
+    for (const d of list) {
+      if (d.isAvailable === false) continue;
+      devices.push({ udid: d.udid, name: d.name, state: d.state, runtime: runtimeLabel(runtime), rank: runtimeRank(runtime) });
+    }
+  }
+  devices.sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name));
+  return devices;
+}
+
+// Accepts a UDID, an exact name, or part of a name. Defaults to a booted
+// device, then the newest iPhone.
+export async function resolveDevice(query) {
+  const devices = await listDevices();
+  if (!devices.length) {
+    throw new Error('No iOS simulators are available. Add an iOS runtime in Xcode > Settings > Components.');
+  }
+  if (query) {
+    const q = query.toLowerCase();
+    const hit = devices.find((d) => d.udid.toLowerCase() === q)
+      || devices.find((d) => d.name.toLowerCase() === q)
+      || devices.find((d) => d.name.toLowerCase().includes(q));
+    if (!hit) throw new Error(`No simulator matches "${query}". Run "devbridge devices" to list them.`);
+    return hit;
+  }
+  return devices.find((d) => d.state === 'Booted') || devices.find((d) => /^iPhone/.test(d.name)) || devices[0];
+}
+
+export async function boot(udid) {
+  const res = await run('xcrun', ['simctl', 'boot', udid]);
+  if (res.code !== 0 && !res.tail.join('\n').includes('Booted')) {
+    const err = new Error(`Could not boot simulator ${udid}`);
+    err.tail = res.tail;
+    throw err;
+  }
+  await runOk('xcrun', ['simctl', 'bootstatus', udid, '-b']);
+}
+
+// Xcode 27 replaced Simulator.app with Device Hub (com.apple.dt.Devices).
+export async function showUI() {
+  for (const args of [['-b', 'com.apple.dt.Devices'], ['-a', 'Simulator']]) {
+    const res = await run('open', args);
+    if (res.code === 0) return true;
+  }
+  return false;
+}
+
+export const shutdown = (udid) => run('xcrun', ['simctl', 'shutdown', udid]);
+export async function erase(udid) {
+  await shutdown(udid);
+  await runOk('xcrun', ['simctl', 'erase', udid]);
+}
+export const install = (udid, appPath) => runOk('xcrun', ['simctl', 'install', udid, appPath]);
+export const terminate = (udid, bundleId) => run('xcrun', ['simctl', 'terminate', udid, bundleId]);
+export const launch = (udid, bundleId) => runOk('xcrun', ['simctl', 'launch', udid, bundleId]);
+export const openUrl = (udid, url) => runOk('xcrun', ['simctl', 'openurl', udid, url]);
+export const appearance = (udid, mode) => runOk('xcrun', ['simctl', 'ui', udid, 'appearance', mode]);
+export const setLocation = (udid, latLon) => runOk('xcrun', ['simctl', 'location', udid, 'set', latLon]);
+export const clearLocation = (udid) => runOk('xcrun', ['simctl', 'location', udid, 'clear']);
+
+export async function push(udid, bundleId, payload) {
+  const file = path.join(os.tmpdir(), `devbridge-push-${Date.now()}.json`);
+  fs.writeFileSync(file, JSON.stringify(payload));
+  try {
+    await runOk('xcrun', ['simctl', 'push', udid, bundleId, file]);
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+}
+
+export async function screenshot(udid) {
+  const file = path.join(os.tmpdir(), `devbridge-shot-${Date.now()}.png`);
+  try {
+    await runOk('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file]);
+    return fs.readFileSync(file);
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+}

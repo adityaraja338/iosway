@@ -1,0 +1,99 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+
+export const VERSION = '0.4.0';
+export const DEFAULT_PORT = 7878;
+export const DEFAULT_METRO_PORT = 8081;
+
+// Never synced, at any depth.
+export const IGNORE_ANYWHERE = new Set([
+  'node_modules', '.git', '.expo', '.devbridge', '.turbo', '.next',
+  'coverage', 'Pods', '.DS_Store', 'Thumbs.db', '.gradle', '.idea',
+]);
+// Never synced when they sit at the project root. ("ios" is added in prebuild mode.)
+export const IGNORE_AT_ROOT = new Set(['android', 'dist', 'web-build']);
+
+export const LOCKFILES = [
+  ['bun.lock', ['bun', 'install', '--frozen-lockfile']],
+  ['bun.lockb', ['bun', 'install', '--frozen-lockfile']],
+  ['pnpm-lock.yaml', ['pnpm', 'install', '--frozen-lockfile']],
+  ['yarn.lock', ['yarn', 'install', '--frozen-lockfile']],
+  ['package-lock.json', ['npm', 'ci']],
+];
+
+export function sha1(data) {
+  return crypto.createHash('sha1').update(data).digest('hex');
+}
+
+export function sha1File(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha1');
+    fs.createReadStream(file)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('end', () => resolve(hash.digest('hex')))
+      .on('error', reject);
+  });
+}
+
+export function globToRegExp(glob) {
+  const body = glob
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '\u0000')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\?/g, '[^/]')
+    .replace(/\u0000/g, '.*');
+  return new RegExp(`^${body}$`);
+}
+
+export function isValidProjectId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9._-]{1,120}$/.test(id) && id !== '.' && id !== '..';
+}
+
+// Relative POSIX path that cannot escape the project folder.
+export function isSafeRelPath(p) {
+  if (typeof p !== 'string' || !p || p.includes('\0') || p.includes('\\')) return false;
+  if (p.startsWith('/') || /^[A-Za-z]:/.test(p)) return false;
+  return !p.split('/').some((seg) => seg === '..' || seg === '' || seg === '.');
+}
+
+const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
+const paint = (code) => (s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : String(s));
+export const color = {
+  bold: paint('1'), dim: paint('2'), red: paint('31'),
+  green: paint('32'), yellow: paint('33'), cyan: paint('36'),
+};
+
+// Pings a WebSocket and ends it when the other side stops answering, so a pulled
+// cable, a dropped Wi-Fi link or a sleeping machine is noticed in seconds rather
+// than when TCP gives up minutes later. Any incoming data also counts as a sign of life.
+export const HEARTBEAT_MS = 1000;
+export const HEARTBEAT_TIMEOUT_MS = 3000;
+export function heartbeat(ws, { onDead } = {}) {
+  let lastSeen = Date.now();
+  const alive = () => { lastSeen = Date.now(); };
+  ws.on('pong', alive);
+  ws.on('message', alive);
+  const timer = setInterval(() => {
+    if (ws.readyState !== 1) return;
+    if (Date.now() - lastSeen > HEARTBEAT_TIMEOUT_MS) {
+      clearInterval(timer);
+      onDead?.();
+      ws.terminate();
+      return;
+    }
+    try { ws.ping(); } catch { /* closing */ }
+  }, HEARTBEAT_MS);
+  ws.on('close', () => clearInterval(timer));
+  return { lastSeen: () => lastSeen };
+}
+
+export async function mapLimit(items, limit, fn) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const idx = i++;
+      await fn(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+}

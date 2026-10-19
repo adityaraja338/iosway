@@ -1,0 +1,45 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DEFAULT_PORT } from '../common.js';
+
+export const agentHome = process.env.DEVBRIDGE_HOME || path.join(os.homedir(), '.devbridge');
+
+export function loadAgentConfig() {
+  const file = path.join(agentHome, 'agent.json');
+  fs.mkdirSync(agentHome, { recursive: true });
+  if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
+  const cfg = { token: crypto.randomBytes(24).toString('base64url'), port: DEFAULT_PORT };
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  return cfg;
+}
+
+export function projectPaths(id) {
+  const base = path.join(agentHome, 'projects', id);
+  return {
+    base,
+    src: path.join(base, 'src'),
+    derived: path.join(base, 'DerivedData'),
+    builds: path.join(base, 'builds'),
+    logs: path.join(base, 'logs'),
+    state: path.join(base, 'state.json'),
+  };
+}
+
+export function loadState(id) {
+  const p = projectPaths(id);
+  try {
+    return JSON.parse(fs.readFileSync(p.state, 'utf8'));
+  } catch {
+    return { manifest: {}, pending: [], lockHash: null, lastRun: null };
+  }
+}
+
+export function saveState(id, state) {
+  const p = projectPaths(id);
+  fs.mkdirSync(p.base, { recursive: true });
+  const tmp = `${p.state}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  fs.renameSync(tmp, p.state);
+}

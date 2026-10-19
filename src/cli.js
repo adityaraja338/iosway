@@ -1,0 +1,403 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { parseArgs } from 'node:util';
+import { DEFAULT_METRO_PORT, DEFAULT_PORT, VERSION, color } from './common.js';
+import { loadConfig, newClientId, requireConfig, saveConfig } from './client/config.js';
+import { localAddressTo, readBody, request, requestJson } from './client/http.js';
+import { holdSession } from './client/session.js';
+import { detectCng, findProjectRoot, projectId, syncProject } from './client/sync.js';
+
+// Keeps a control connection open for the command's lifetime and stops the
+// command as soon as the Mac stops answering, instead of hanging.
+async function stayConnected(cfg, whenLost) {
+  return holdSession(cfg, (msg) => {
+    console.log(color.red(`\n✗ ${msg}`));
+    if (whenLost) console.log(color.dim(`  ${whenLost}`));
+    process.exit(1);
+  });
+}
+
+const HELP = `devbridge ${VERSION} — use your Mac's iOS Simulator from Windows
+
+On the Mac:
+  devbridge agent [--port 7878]     Run the agent in this terminal
+  devbridge install-agent           Run the agent in the background at login
+  devbridge uninstall-agent         Remove the background agent
+  devbridge token                   Show the pairing command again
+
+On Windows (inside your Expo project):
+  devbridge pair <mac-ip> <token>   Connect this PC to the Mac (the Mac works with one PC)
+      --force                       Take the Mac over even if another PC is using it
+  devbridge doctor                  Check the Mac, Metro and the network
+  devbridge devices                 List iOS simulators on the Mac
+  devbridge sync                    Copy changed project files to the Mac
+  devbridge run ios                 Sync, build if native code changed, install, launch
+      --device <name|udid>          Pick a simulator ("iPhone 17 Pro", "iPad")
+      --rebuild                     Force a native build
+      --clean                       Clean prebuild and Xcode build folders
+      --metro-port <port>           Metro port on this PC (default 8081)
+      --metro-host <ip>             Override the IP the Mac uses to reach Metro
+      --verbose                     Show the full build output
+      --show-mac                    Also open Device Hub/Simulator on the Mac
+  devbridge run android             Run "npx expo run:android" on this PC
+  devbridge sim <action> [value]    boot | shutdown | erase | show | dark | light |
+                                    url <link> | location <lat,lon|clear> |
+                                    push [payload.json] | screenshot [file.png]
+  devbridge logs [--all]            Stream the app's native logs from the simulator
+  devbridge stream-test [--device]  Check the live screen stream without the window
+  devbridge view [--device <name>]  Open the simulator in a window on this PC
+      --quality <q>                 sharp | balanced (default) | light
+      --no-open                     Print the link instead of opening a window
+`;
+
+export async function main(argv) {
+  const [cmd, ...rest] = argv;
+  switch (cmd) {
+    case 'agent': return agentCmd(rest);
+    case 'install-agent': return installAgentCmd();
+    case 'uninstall-agent': return uninstallAgentCmd();
+    case 'token': return tokenCmd();
+    case 'pair': return pairCmd(rest);
+    case 'doctor': return doctorCmd(rest);
+    case 'devices': return devicesCmd(rest);
+    case 'sync': return syncCmd();
+    case 'run': return runCmd(rest);
+    case 'sim': return simCmd(rest);
+    case 'logs': return logsCmd(rest);
+    case 'view': return viewCmd(rest);
+    case 'stream-test': return streamTestCmd(rest);
+    case '-v': case '--version': return console.log(VERSION);
+    default: console.log(HELP);
+  }
+}
+
+// ---- Mac side -------------------------------------------------------------
+
+async function agentCmd(args) {
+  const { values } = parseArgs({ args, options: { port: { type: 'string' } } });
+  const { startAgent } = await import('./agent/server.js');
+  startAgent({ port: values.port });
+}
+
+async function installAgentCmd() {
+  const { installLaunchAgent } = await import('./agent/launchd.js');
+  const { plistPath, logPath } = await installLaunchAgent();
+  console.log(color.green('Agent installed and started.'));
+  console.log(`  LaunchAgent: ${plistPath}\n  Log: ${logPath}`);
+  await tokenCmd();
+}
+
+async function uninstallAgentCmd() {
+  const { uninstallLaunchAgent } = await import('./agent/launchd.js');
+  const { plistPath } = await uninstallLaunchAgent();
+  console.log(`Removed ${plistPath}`);
+}
+
+async function tokenCmd() {
+  const os = await import('node:os');
+  const { loadAgentConfig } = await import('./agent/state.js');
+  const { pairedClient } = await import('./agent/clients.js');
+  const cfg = loadAgentConfig();
+  const addrs = Object.values(os.networkInterfaces()).flat()
+    .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
+  const paired = pairedClient();
+  if (paired) console.log(`\nPaired PC: ${paired.name} (since ${paired.pairedAt}). Pairing another PC replaces it.`);
+  console.log('\nPair from your Windows PC with:');
+  for (const a of addrs.length ? addrs : ['<mac-ip>']) {
+    console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${cfg.port !== DEFAULT_PORT ? ` --port ${cfg.port}` : ''}`));
+  }
+}
+
+// ---- Windows side ---------------------------------------------------------
+
+async function pairCmd(args) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { port: { type: 'string' }, force: { type: 'boolean' } } });
+  const [host, token] = positionals;
+  if (!host || !token) throw new Error('Usage: devbridge pair <mac-ip> <token> [--port 7878] [--force]');
+  const cfg = { host, port: Number(values.port || DEFAULT_PORT), token, clientId: loadConfig()?.clientId || newClientId() };
+  const health = await requestJson(cfg, 'GET', '/health');
+  let paired;
+  try {
+    paired = await requestJson(cfg, 'POST', '/pair', { json: { force: !!values.force } });
+  } catch (err) {
+    if (/No route POST \/pair/.test(err.message)) throw new Error(`The Mac runs devbridge ${health.version}. Update it to ${VERSION} and restart the agent.`);
+    throw err;
+  }
+  const info = await requestJson(cfg, 'GET', '/info');
+  const file = saveConfig(cfg);
+  console.log(color.green(`Paired with ${host} (agent ${health.version}).`));
+  if (paired.previous) console.log(color.yellow(`  The Mac was paired with ${paired.previous}, which is now disconnected.`));
+  console.log(`  macOS ${info.macos}, ${info.xcode || 'Xcode not found'}, ${info.memoryGB} GB RAM`);
+  console.log(color.dim(`  Saved to ${file}`));
+}
+
+async function doctorCmd(args) {
+  const { values } = parseArgs({ args, options: { 'metro-port': { type: 'string' } } });
+  const metroPort = Number(values['metro-port'] || DEFAULT_METRO_PORT);
+  const ok = (m) => console.log(`${color.green('✓')} ${m}`);
+  const bad = (m) => console.log(`${color.red('✗')} ${m}`);
+  const warn = (m) => console.log(`${color.yellow('!')} ${m}`);
+
+  if (!loadConfig()) return bad('Not paired. Run "devbridge pair <mac-ip> <token>" (the Mac prints this command).');
+  const cfg = requireConfig();
+  ok(`Paired with ${cfg.host}:${cfg.port}`);
+
+  let info;
+  try {
+    info = await requestJson(cfg, 'GET', '/info');
+    ok(`Agent ${info.version} on macOS ${info.macos} (${info.arch})`);
+  } catch (err) {
+    return bad(err.message);
+  }
+  if (info.xcode) ok(`${info.xcode}${info.deviceHub ? ', Device Hub present' : ''}`);
+  else bad('Xcode not found. Install it and run: sudo xcode-select -s /Applications/Xcode.app');
+  if (info.cocoapods) ok(`CocoaPods ${info.cocoapods}`);
+  else bad('CocoaPods not found on the Mac. Install it with: brew install cocoapods');
+  if (info.idbCompanion) ok(`idb_companion found (real-time video and live touch)`);
+  else warn('idb_companion is not installed on the Mac, so "devbridge view" uses the slower AXe mode. Install it with: brew install facebook/fb/idb-companion');
+  if (info.axe) ok(`AXe ${info.axe} (fallback mode)`);
+  else if (!info.idbCompanion) warn('AXe is not installed either, so the window is view-only. Install one of the two.');
+  if (info.hostApp) warn(`${info.hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`);
+  ok(`Node ${info.node} on the Mac`);
+  const mem = `${info.memoryGB} GB RAM, ${info.freeMemoryGB} GB free right now`;
+  if (info.memoryGB <= 8) warn(`${mem}. Keep Xcode's window closed and run one simulator at a time.`);
+  else ok(mem);
+  if (info.freeDiskGB !== null) {
+    if (info.freeDiskGB < 25) warn(`Only ${info.freeDiskGB} GB free on the Mac. Low disk makes macOS swap badly and freeze. Try: xcrun simctl delete unavailable`);
+    else ok(`${info.freeDiskGB} GB free disk on the Mac`);
+  }
+
+  const local = await fetch(`http://127.0.0.1:${metroPort}/status`, { signal: AbortSignal.timeout(2000) })
+    .then((r) => r.text()).catch(() => '');
+  if (!local.includes('running')) {
+    warn(`Metro isn't running on this PC (port ${metroPort}). Start it in your project: npx expo start --dev-client`);
+  } else {
+    ok(`Metro is running on this PC (port ${metroPort})`);
+    const myIp = await localAddressTo(cfg);
+    const remote = await requestJson(cfg, 'GET', `/probe?url=${encodeURIComponent(`http://${myIp}:${metroPort}/status`)}`);
+    if (remote.ok) ok(`The Mac can reach Metro at http://${myIp}:${metroPort}`);
+    else {
+      bad(`The Mac can't reach Metro at http://${myIp}:${metroPort} (${remote.error || remote.status}).`);
+      console.log(color.dim('  Allow it in Windows Firewall (PowerShell as admin):'));
+      console.log(color.dim(`  New-NetFirewallRule -DisplayName "Metro ${metroPort}" -Direction Inbound -Protocol TCP -LocalPort ${metroPort} -Action Allow -Profile Private`));
+    }
+  }
+
+  try {
+    const root = findProjectRoot();
+    ok(`Project: ${root} (${detectCng(root) ? 'prebuild mode, ios/ is generated on the Mac' : 'ios/ folder is synced from this PC'})`);
+  } catch {
+    warn('Not inside a project folder, so project checks were skipped.');
+  }
+}
+
+async function devicesCmd(args) {
+  const cfg = requireConfig();
+  const all = args.includes('--all');
+  const { devices } = await requestJson(cfg, 'GET', `/devices${all ? '?all=1' : ''}`);
+  if (!devices.length) return console.log('No simulators found.');
+  const w = Math.max(...devices.map((d) => d.name.length));
+  for (const d of devices) {
+    const state = d.state === 'Booted' ? color.green('Booted ') : color.dim('Shutdown');
+    console.log(`${d.name.padEnd(w)}  ${d.runtime.padEnd(10)}  ${state}  ${color.dim(d.udid)}`);
+  }
+}
+
+async function doSync(cfg, root) {
+  const cng = detectCng(root);
+  const t = Date.now();
+  const r = await syncProject(cfg, root, { cng, log: (m) => console.log(color.dim(`  ${m}`)) });
+  console.log(`${color.green('✓')} Synced ${r.total} files (${r.uploaded} uploaded, ${r.deleted} removed) in ${((Date.now() - t) / 1000).toFixed(1)}s`);
+  return { ...r, cng };
+}
+
+async function syncCmd() {
+  const cfg = requireConfig();
+  await doSync(cfg, findProjectRoot());
+}
+
+const IMPORTANT = /\berror\b|\*\* BUILD|\[!\]|fatal|❌/i;
+
+async function runCmd(args) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      device: { type: 'string', short: 'd' },
+      rebuild: { type: 'boolean' },
+      clean: { type: 'boolean' },
+      'metro-port': { type: 'string' },
+      'metro-host': { type: 'string' },
+      verbose: { type: 'boolean', short: 'v' },
+      'skip-sync': { type: 'boolean' },
+      'show-mac': { type: 'boolean' },
+    },
+  });
+  const platform = positionals[0] || 'ios';
+  const root = findProjectRoot();
+
+  if (platform === 'android') {
+    const child = spawn('npx', ['expo', 'run:android', ...positionals.slice(1)], { cwd: root, stdio: 'inherit', shell: true });
+    return new Promise((resolve) => child.on('close', (code) => { process.exitCode = code; resolve(); }));
+  }
+  if (platform !== 'ios') throw new Error(`Unknown platform "${platform}". Use ios or android.`);
+
+  const cfg = requireConfig();
+  const metroPort = Number(values['metro-port'] || DEFAULT_METRO_PORT);
+  const metroHost = values['metro-host'] || await localAddressTo(cfg);
+  const metroUrl = `http://${metroHost}:${metroPort}`;
+
+  const local = await fetch(`http://127.0.0.1:${metroPort}/status`, { signal: AbortSignal.timeout(2000) })
+    .then((r) => r.text()).catch(() => '');
+  if (!local.includes('running')) {
+    console.log(color.yellow(`! Metro isn't running on port ${metroPort}. Start it in another terminal: npx expo start --dev-client`));
+  }
+
+  const session = await stayConnected(cfg, 'If a build was running, it keeps going on the Mac; run "devbridge run ios" again to pick it up.');
+  const { id, cng } = values['skip-sync'] ? { id: projectId(root), cng: detectCng(root) } : await doSync(cfg, root);
+
+  const res = await request(cfg, 'POST', '/run', {
+    json: { project: id, device: values.device, metroUrl, rebuild: !!values.rebuild, clean: !!values.clean, cng, showUI: !!values['show-mac'] },
+  });
+  if (res.statusCode >= 400) {
+    const body = JSON.parse((await readBody(res)).toString() || '{}');
+    throw new Error(body.error || `HTTP ${res.statusCode}`);
+  }
+
+  const recent = [];
+  let result = null;
+  for await (const line of readline.createInterface({ input: res })) {
+    if (!line.trim()) continue;
+    const ev = JSON.parse(line);
+    if (ev.t === 'step') console.log(color.cyan(`▸ ${ev.msg}`));
+    else if (ev.t === 'info') console.log(color.dim(`  ${ev.msg}`));
+    else if (ev.t === 'warn') console.log(color.yellow(`  ! ${ev.msg}`));
+    else if (ev.t === 'log') {
+      recent.push(ev.line);
+      if (recent.length > 40) recent.shift();
+      if (values.verbose) console.log(color.dim(`    ${ev.line}`));
+      else if (IMPORTANT.test(ev.line)) console.log(`    ${ev.line}`);
+    } else if (ev.t === 'done') result = ev;
+  }
+
+  session.close();
+  if (!result) throw new Error('The connection to the Mac closed before the run finished.');
+  const secs = (result.ms / 1000).toFixed(1);
+  if (result.ok) {
+    console.log(color.green(`✓ Running on the simulator (${secs}s). Edit on this PC and Fast Refresh will update it.`));
+  } else {
+    console.log(color.red(`✗ ${result.error}`));
+    const tail = result.tail?.length ? result.tail : recent.slice(-25);
+    if (!values.verbose) for (const l of tail) console.log(color.dim(`    ${l}`));
+    console.log(color.dim(`  Full log on the Mac: ${result.logFile}`));
+    process.exitCode = 1;
+  }
+}
+
+async function simCmd(args) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { device: { type: 'string', short: 'd' }, bundle: { type: 'string' } },
+  });
+  const [action, value] = positionals;
+  if (!action) throw new Error('Usage: devbridge sim <boot|shutdown|erase|show|dark|light|url|location|push|screenshot> [value]');
+  const cfg = requireConfig();
+  let project = null;
+  try {
+    project = projectId(findProjectRoot());
+  } catch {
+    // not in a project; fine for most actions
+  }
+
+  if (action === 'screenshot') {
+    const q = values.device ? `?device=${encodeURIComponent(values.device)}` : '';
+    const res = await request(cfg, 'GET', `/screenshot${q}`);
+    const buf = await readBody(res);
+    if (res.statusCode >= 400) throw new Error(JSON.parse(buf.toString()).error);
+    const file = path.resolve(value || `screenshot-${new Date().toISOString().replace(/[:.]/g, '-')}.png`);
+    fs.writeFileSync(file, buf);
+    return console.log(`${color.green('✓')} Saved ${file}`);
+  }
+
+  let payload = value;
+  if (action === 'push' && value) payload = JSON.parse(fs.readFileSync(value, 'utf8'));
+  const r = await requestJson(cfg, 'POST', '/sim', { json: { action, value: payload, device: values.device, bundleId: values.bundle, project } });
+  console.log(`${color.green('✓')} ${action} on ${r.device.name}`);
+}
+
+async function logsCmd(args) {
+  const { values } = parseArgs({ args, options: { device: { type: 'string', short: 'd' }, all: { type: 'boolean' } } });
+  const cfg = requireConfig();
+  const q = new URLSearchParams({ project: projectId(findProjectRoot()) });
+  if (values.device) q.set('device', values.device);
+  if (values.all) q.set('all', '1');
+  await stayConnected(cfg);
+  const res = await request(cfg, 'GET', `/logs?${q}`);
+  if (res.statusCode >= 400) throw new Error(JSON.parse((await readBody(res)).toString()).error);
+  res.pipe(process.stdout);
+  await new Promise((resolve) => res.on('end', resolve));
+}
+
+async function viewCmd(args) {
+  const { values } = parseArgs({
+    args,
+    options: { device: { type: 'string', short: 'd' }, port: { type: 'string' }, quality: { type: 'string' }, 'no-open': { type: 'boolean' } },
+  });
+  const cfg = requireConfig();
+  const { startViewer } = await import('./client/view.js');
+  await startViewer(cfg, { device: values.device, quality: values.quality, port: Number(values.port || 0), open: !values['no-open'] });
+  await new Promise(() => {}); // keep serving until Ctrl+C
+}
+
+async function streamTestCmd(args) {
+  const { values } = parseArgs({ args, options: { device: { type: 'string', short: 'd' }, seconds: { type: 'string' } } });
+  const cfg = requireConfig();
+  const seconds = Number(values.seconds || 10);
+  const q = values.device ? `device=${encodeURIComponent(values.device)}` : '';
+  const ok = (m) => console.log(`${color.green('✓')} ${m}`);
+  const bad = (m) => console.log(`${color.red('✗')} ${m}`);
+
+  const session = await stayConnected(cfg);
+  const before = await requestJson(cfg, 'GET', `/screen?${q}`);
+  ok(`Device: ${before.device.name} (${before.device.runtime}, ${before.device.state})`);
+  if (before.axe) ok(`AXe ${before.axe} found on the Mac`);
+  else bad('AXe not found on the Mac; the stream will use slower simctl screenshots');
+
+  const { JpegSplitter, jpegSize } = await import('./agent/screen.js');
+  const started = Date.now();
+  let first = null;
+  let count = 0;
+  let size = null;
+  let bytes = 0;
+  const res = await request(cfg, 'GET', `/stream?${q}${q ? '&' : ''}fps=30`);
+  if (res.statusCode >= 400) throw new Error(JSON.parse((await readBody(res)).toString() || '{}').error || `HTTP ${res.statusCode}`);
+  ok(`The Mac answered the stream request in ${Date.now() - started} ms`);
+  console.log(color.dim(`  Watching for ${seconds}s…`));
+  const splitter = new JpegSplitter((frame) => {
+    count++;
+    if (!first) { first = Date.now() - started; size = jpegSize(frame); }
+  });
+  res.on('data', (d) => { bytes += d.length; splitter.push(d); });
+  await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+  res.destroy();
+
+  if (count) {
+    ok(`Received ${count} frames (${(count / seconds).toFixed(1)} fps), first after ${first} ms${size ? `, ${size.width}x${size.height}` : ''}`);
+  } else {
+    bad(`No frames arrived in ${seconds}s (${bytes} bytes received).`);
+  }
+  const after = await requestJson(cfg, 'GET', `/screen?${q}`);
+  session.close();
+  if (after.stream) {
+    console.log(color.dim(`  Mac stream mode: ${after.stream.mode}, frames produced: ${after.stream.frames}`));
+    if (after.stream.lastError) console.log(color.dim(`  Last message from the Mac: ${after.stream.lastError}`));
+  }
+  if (!count) {
+    console.log(color.dim('  On the Mac, check ~/Library/Logs/devbridge-agent.log, and try AXe by hand:'));
+    console.log(color.dim(`  axe stream-video --udid ${before.device.udid} --fps 5 --format mjpeg | head -c 300000 | wc -c`));
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "devbridge",
+  "version": "0.4.0",
+  "description": "Use a Mac's iOS Simulator from a Windows PC: sync, native build, install and launch Expo dev builds.",
+  "type": "module",
+  "bin": {
+    "devbridge": "bin/devbridge.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.6",
+    "@grpc/proto-loader": "^0.7.15",
+    "tar": "^7.4.3",
+    "ws": "^8.22.0"
+  },
+  "license": "MIT"
+}
