@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { DEFAULT_METRO_PORT, DEFAULT_PORT, PROTOCOL, VERSION, color } from './common.js';
 import { configDir, loadConfig, newClientId, requireConfig, saveConfig } from './client/config.js';
@@ -51,14 +52,19 @@ On Windows (inside your Expo project):
       --replace                     Switch the most recent window to it without asking
                                     (shuts down that window's simulator on the Mac)
       --quality <q>                 sharp | balanced (default) | light
-      --browser                     Use the browser window instead of the native app
-      --no-open                     Print the browser window's link instead of opening it
 `;
+
+// devbridge.exe (crates/cli) replaces this CLI on Windows. Shown on --help and doctor only.
+export const DEPRECATION = '! The Node CLI is deprecated and will be removed in 0.7 (M4). Install devbridge.exe: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
+
+function deprecationNotice() {
+  if (process.platform === 'win32') console.error(color.yellow(DEPRECATION));
+}
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   switch (cmd) {
-    case 'agent': case 'install-agent': case 'uninstall-agent': case 'token': return macCmd(cmd, rest);
+    case 'agent': case 'install-agent': case 'uninstall-agent': case 'token': return macCmd(cmd);
     case 'pair': return pairCmd(rest);
     case 'doctor': return doctorCmd(rest);
     case 'devices': return devicesCmd(rest);
@@ -69,31 +75,20 @@ export async function main(argv) {
     case 'view': return viewCmd(rest);
     case 'stream-test': return streamTestCmd(rest);
     case '-v': case '--version': return console.log(VERSION);
+    case '--help':
+      deprecationNotice();
+      return console.log(HELP);
     default: console.log(HELP);
   }
 }
 
 // ---- Mac side -------------------------------------------------------------
 
-// The Mac agent is its own command now (devbridge-agent, from Homebrew). Until
-// 0.6 the old names forward to it on a Mac, and say where it went elsewhere.
-const AGENT_COMMANDS = { agent: 'serve', 'install-agent': 'install', 'uninstall-agent': 'uninstall', token: 'token' };
-
-async function macCmd(cmd, rest) {
-  if (process.platform !== 'darwin') {
-    console.error(color.red(`"devbridge ${cmd}" runs on the Mac. Install the agent there with: brew install adityaraja338/devbridge/devbridge-agent`));
-    process.exitCode = 1;
-    return;
-  }
-  const mapped = AGENT_COMMANDS[cmd];
-  console.error(color.yellow(`"devbridge ${cmd}" is deprecated and will be removed in 0.6. Use: devbridge-agent ${mapped}`));
-  let agent;
-  try {
-    agent = await import('./agent/cli.js');
-  } catch (err) {
-    throw new Error(`Couldn't load the Mac agent (${err.message}). Install it with: brew install adityaraja338/devbridge/devbridge-agent`);
-  }
-  process.exitCode = await agent.main([mapped, ...rest]);
+// The Mac agent is its own command (devbridge-agent, from Homebrew). The old
+// names only say where it went, on every platform (no forwarding since 0.6).
+function macCmd(cmd) {
+  console.error(color.red(`"devbridge ${cmd}" runs on the Mac. Install the agent there with: brew install adityaraja338/devbridge/devbridge-agent`));
+  process.exitCode = 1;
 }
 
 // ---- Windows side ---------------------------------------------------------
@@ -125,6 +120,7 @@ async function pairCmd(args) {
 async function doctorCmd(args) {
   const { values } = parseArgs({ args, options: { 'metro-port': { type: 'string' } } });
   const metroPort = Number(values['metro-port'] || DEFAULT_METRO_PORT);
+  deprecationNotice();
   const ok = (m) => console.log(`${color.green('✓')} ${m}`);
   const bad = (m) => console.log(`${color.red('✗')} ${m}`);
   const warn = (m) => console.log(`${color.yellow('!')} ${m}`);
@@ -338,16 +334,35 @@ async function logsCmd(args) {
   await new Promise((resolve) => res.on('end', resolve));
 }
 
-// The native window (desktop/, Rust). DEVBRIDGE_VIEW_EXE overrides where to find it.
-function nativeViewer() {
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
-  const candidates = [
-    process.env.DEVBRIDGE_VIEW_EXE,
-    path.join(root, 'desktop', 'target', 'release', 'devbridge-view.exe'),
-    path.join(root, 'desktop', 'target', 'debug', 'devbridge-view.exe'),
-  ];
-  return candidates.find((p) => p && fs.existsSync(p)) || null;
+// The native window, devbridge-view.exe (Rust). Looked for in this order:
+// DEVBRIDGE_VIEW_EXE, where install.ps1 puts it, this checkout's workspace
+// build folders, then the old desktop/ build folders.
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export function viewerCandidates(env = process.env, root = REPO_ROOT) {
+  const exe = 'devbridge-view.exe';
+  return [
+    env.DEVBRIDGE_VIEW_EXE,
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'devbridge', exe),
+    path.join(root, 'target', 'release', exe),
+    path.join(root, 'target', 'debug', exe),
+    path.join(root, 'desktop', 'target', 'release', exe),
+    path.join(root, 'desktop', 'target', 'debug', exe),
+  ].filter(Boolean);
 }
+
+function nativeViewer() {
+  return viewerCandidates().find((p) => fs.existsSync(p)) || null;
+}
+
+export const NO_VIEWER = `The simulator window (devbridge-view.exe) isn't installed.
+  Install devbridge.exe and the window (PowerShell):
+    irm https://github.com/adityaraja338/devbridge/releases/latest/download/install.ps1 | iex
+  Or build it from the repo with: cargo build --release -p devbridge-view`;
+
+export const NO_BROWSER = 'The browser window was removed in devbridge 0.6. Use the simulator window instead: devbridge view [--device <name>]';
+
+const WINDOWS_ONLY = 'The simulator window is Windows-only. Run "devbridge view" on your Windows PC.';
 
 // Windows the native app has open: [{ udid, name, lastActive }], written by the app.
 function openWindows() {
@@ -390,46 +405,42 @@ async function viewCmd(args) {
       'new-window': { type: 'boolean' }, replace: { type: 'boolean' },
     },
   });
+  // Still recognised, only to say where the browser window went.
+  if (values.browser || values['no-open']) throw new Error(NO_BROWSER);
+  if (process.platform !== 'win32') throw new Error(WINDOWS_ONLY);
   const cfg = requireConfig();
-  const exe = process.platform === 'win32' && !values.browser && !values['no-open'] ? nativeViewer() : null;
-  if (exe) {
-    // One device per window. A device that's already open comes to the front;
-    // otherwise, if windows are open, ask whether to switch the most recent one
-    // (shutting its simulator down) or open another window.
-    let device = values.device;
-    let action = values['new-window'] ? 'new' : values.replace ? 'replace' : null;
-    let label = device;
-    const open = device ? openWindows() : [];
-    if (open.length) {
-      const devices = await requestJson(cfg, 'GET', '/devices', { timeout: 5000 }).then((r) => r.devices).catch(() => null);
-      if (devices) {
-        const dev = matchDevice(devices, device);
-        if (!dev) throw new Error(`No simulator matches "${device}". Run "devbridge devices" to list them.`);
-        device = dev.udid;
-        label = dev.name;
-        if (!action && !open.some((w) => w.udid === dev.udid) && process.stdin.isTTY) {
-          const recent = [...open].sort((a, b) => b.lastActive - a.lastActive)[0];
-          action = await askWhere(dev.name, recent.name);
-          if (!action) return console.log('Cancelled.');
-        }
+  const exe = nativeViewer();
+  if (!exe) throw new Error(NO_VIEWER);
+
+  // One device per window. A device that's already open comes to the front;
+  // otherwise, if windows are open, ask whether to switch the most recent one
+  // (shutting its simulator down) or open another window.
+  let device = values.device;
+  let action = values['new-window'] ? 'new' : values.replace ? 'replace' : null;
+  let label = device;
+  const open = device ? openWindows() : [];
+  if (open.length) {
+    const devices = await requestJson(cfg, 'GET', '/devices', { timeout: 5000 }).then((r) => r.devices).catch(() => null);
+    if (devices) {
+      const dev = matchDevice(devices, device);
+      if (!dev) throw new Error(`No simulator matches "${device}". Run "devbridge devices" to list them.`);
+      device = dev.udid;
+      label = dev.name;
+      if (!action && !open.some((w) => w.udid === dev.udid) && process.stdin.isTTY) {
+        const recent = [...open].sort((a, b) => b.lastActive - a.lastActive)[0];
+        action = await askWhere(dev.name, recent.name);
+        if (!action) return console.log('Cancelled.');
       }
-      // Without an answer here (no terminal to ask in, or the Mac is unreachable),
-      // the app asks in a popup.
     }
-    const viewerArgs = [];
-    if (device) viewerArgs.push('--device', device);
-    if (values.quality) viewerArgs.push('--quality', values.quality);
-    if (action) viewerArgs.push('--action', action);
-    spawn(exe, viewerArgs, { detached: true, stdio: 'ignore' }).unref();
-    return console.log(`${color.green('✓')} Opened the simulator window${label ? ` (${label})` : ''}.`);
+    // Without an answer here (no terminal to ask in, or the Mac is unreachable),
+    // the app asks in a popup.
   }
-  if (process.platform === 'win32' && !values.browser && !values['no-open']) {
-    console.log(color.yellow('! The native window isn\'t built yet, so using the browser window. Build it with:'));
-    console.log(color.dim('  cd desktop && cargo build --release'));
-  }
-  const { startViewer } = await import('./client/view.js');
-  await startViewer(cfg, { device: values.device, quality: values.quality, port: Number(values.port || 0), open: !values['no-open'] });
-  await new Promise(() => {}); // keep serving until Ctrl+C
+  const viewerArgs = [];
+  if (device) viewerArgs.push('--device', device);
+  if (values.quality) viewerArgs.push('--quality', values.quality);
+  if (action) viewerArgs.push('--action', action);
+  spawn(exe, viewerArgs, { detached: true, stdio: 'ignore' }).unref();
+  console.log(`${color.green('✓')} Opened the simulator window${label ? ` (${label})` : ''}.`);
 }
 
 async function streamTestCmd(args) {

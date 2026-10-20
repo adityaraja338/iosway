@@ -144,15 +144,13 @@ dependencies = [
 name = "devbridge-view"
 version = "0.6.0"
 dependencies = [
+ "devbridge-core",
  "embed-manifest",
  "embed-resource",
  "futures-util",
- "getrandom 0.2.17",
  "reqwest",
- "serde",
  "serde_json",
  "tokio",
- "tokio-tungstenite",
  "windows",
 ]
 

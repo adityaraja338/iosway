@@ -16,7 +16,9 @@ use crate::client::Client;
 use crate::config::ConfigStore;
 use crate::error::{Error, Result};
 
-pub use project::{detect_cng, find_project_root, onedrive_root, project_id};
+pub use project::{
+    detect_cng, find_project_root, onedrive_root, onedrive_warning, project_id, ONEDRIVE_WARNING,
+};
 
 /// How to sync.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]

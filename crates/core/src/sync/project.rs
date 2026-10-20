@@ -108,6 +108,16 @@ pub fn onedrive_root(root: &Path) -> Option<PathBuf> {
     onedrive_root_in(root, |k| std::env::var_os(k))
 }
 
+/// The warning printed (in yellow) before a sync when [`onedrive_root`] finds
+/// the project inside OneDrive; `{root}` is that OneDrive folder. Shared by the
+/// CLI and the GUI. Fill it in with [`onedrive_warning`].
+pub const ONEDRIVE_WARNING: &str = "! This project is inside OneDrive ({root}). Files that are online-only there are skipped. Right-click the project folder → Always keep on this device, or move it out of OneDrive.";
+
+/// [`ONEDRIVE_WARNING`] for the OneDrive folder `onedrive`.
+pub fn onedrive_warning(onedrive: &Path) -> String {
+    ONEDRIVE_WARNING.replace("{root}", &onedrive.display().to_string())
+}
+
 pub(crate) fn onedrive_root_in(
     root: &Path,
     env: impl Fn(&str) -> Option<std::ffi::OsString>,
@@ -247,5 +257,9 @@ mod tests {
             let upper = PathBuf::from(base.to_string_lossy().to_uppercase()).join("x");
             assert_eq!(onedrive_root_in(&upper, env), Some(base.clone()));
         }
+        assert_eq!(
+            onedrive_warning(Path::new("D:/OneDrive")),
+            "! This project is inside OneDrive (D:/OneDrive). Files that are online-only there are skipped. Right-click the project folder → Always keep on this device, or move it out of OneDrive."
+        );
     }
 }

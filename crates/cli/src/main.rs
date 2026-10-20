@@ -4,13 +4,9 @@
 //! Exit codes, as Node:
 //! - 0: success, `--help` / no command / an unknown command (all print the help),
 //!   `-v` / `--version`, and `doctor` whatever it finds
-//! - 1: any error (printed as red "✗ {msg}" on stderr, plus the tail), a failed
+//! - 1: any error (printed as red "âœ— {msg}" on stderr, plus the tail), a failed
 //!   run, a lost session, no frames in stream-test, the Mac-only commands
 //! - `run android`: the child's exit code
-
-// W0 skeleton: the command stubs don't use their arguments yet. Remove this once
-// wave 2 has filled them in.
-#![allow(unused_variables, dead_code)]
 
 mod args;
 mod cmd;

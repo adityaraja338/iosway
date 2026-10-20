@@ -83,6 +83,7 @@ pub struct Session {
     state: watch::Receiver<SessionState>,
     /// Set to true (or dropped) to stop the task.
     stop: Option<watch::Sender<bool>>,
+    #[allow(dead_code)] // held for the session's lifetime, never joined
     task: tokio::task::JoinHandle<()>,
     /// Set by the task before it first reports Online.
     was_online: Arc<AtomicBool>,

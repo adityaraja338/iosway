@@ -11,13 +11,11 @@ name = "devbridge-view"
 path = "src/main.rs"
 
 [dependencies]
+devbridge-core = { path = "../crates/core" }
 futures-util = { workspace = true }
-getrandom = { workspace = true }
 reqwest = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
-tokio-tungstenite = { workspace = true }
 
 [dependencies.windows]
 version = "0.58.0"

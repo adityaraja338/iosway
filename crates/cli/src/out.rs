@@ -60,6 +60,41 @@ pub fn warn(m: impl Display) {
     println!("{} {m}", yellow("!"));
 }
 
+/// JS `x.toFixed(digits)` for the non-negative numbers the CLI prints (seconds,
+/// fps): Rust's `{:.N}` except at an exact tie, which JS rounds up ("pick the
+/// larger n") and Rust rounds to even: `(1.25).toFixed(1)` is "1.3", not "1.2".
+pub fn to_fixed(x: f64, digits: usize) -> String {
+    if x.is_finite() && x >= 0.0 {
+        // Every finite double has an exact decimal form of at most 1074
+        // fractional digits, so this shows whether the dropped part is exactly 5.
+        let exact = format!("{x:.1100}");
+        if let Some((_, frac)) = exact.split_once('.') {
+            let rest = &frac[digits..];
+            if rest.starts_with('5') && rest[1..].bytes().all(|b| b == b'0') {
+                let scale = 10f64.powi(digits as i32);
+                return format!("{:.*}", digits, ((x * scale).floor() + 1.0) / scale);
+            }
+        }
+    }
+    format!("{x:.digits$}")
+}
+
+/// JS `s.padEnd(width)`: pads with spaces to `width` UTF-16 units.
+pub fn pad_end(s: &str, width: usize) -> String {
+    let len = utf16_len(s);
+    format!("{s}{}", " ".repeat(width.saturating_sub(len)))
+}
+
+/// JS `s.length`.
+pub fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// An optional string in a JS template: a value the agent sent as null prints "null".
+pub fn js_opt(v: &Option<String>) -> &str {
+    v.as_deref().unwrap_or("null")
+}
+
 /// A command's failure, as bin/devbridge.js prints it on stderr: red "✗ {message}",
 /// then the agent's tail lines (plain), then with `DEVBRIDGE_DEBUG` set, the
 /// error's Debug form and its source chain. (Node always colours this line;
@@ -77,5 +112,42 @@ pub fn print_error(err: &Error) {
             eprintln!("  caused by: {s}");
             source = s.source();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_fixed_matches_js() {
+        // (x).toFixed(1) in Node 24
+        for (x, want) in [
+            (0.0, "0.0"),
+            (1.25, "1.3"),
+            (0.25, "0.3"),
+            (0.75, "0.8"),
+            (2.5, "2.5"),
+            (1.15, "1.1"),
+            (1.05, "1.1"),
+            (12.345, "12.3"),
+            (0.04, "0.0"),
+            (0.05, "0.1"),
+            (59.95, "60.0"),
+            (3.0, "3.0"),
+        ] {
+            assert_eq!(to_fixed(x, 1), want, "{x}");
+        }
+        assert_eq!(to_fixed(0.125, 2), "0.13");
+    }
+
+    #[test]
+    fn pads_by_utf16_units() {
+        assert_eq!(pad_end("ab", 4), "ab  ");
+        assert_eq!(pad_end("abcde", 4), "abcde");
+        // One emoji is two UTF-16 units, as JS counts it.
+        assert_eq!(pad_end("😀", 3), "😀 ");
+        assert_eq!(utf16_len("é😀"), 3);
+        assert_eq!(js_opt(&None), "null");
     }
 }

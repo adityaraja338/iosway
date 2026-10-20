@@ -94,6 +94,17 @@ impl Client {
         }
     }
 
+    /// A client over an existing reqwest client (one built from [`http_builder`]),
+    /// so its connection pool is shared. The window keeps one and rebuilds it
+    /// after the Mac is lost. JSON timeout [`CLI_JSON_TIMEOUT`].
+    pub fn from_http(cfg: Config, http: reqwest::Client) -> Client {
+        Client {
+            cfg,
+            http,
+            json_timeout: CLI_JSON_TIMEOUT,
+        }
+    }
+
     /// Changes the timeout of JSON calls (the window uses [`WINDOW_JSON_TIMEOUT`]).
     pub fn with_json_timeout(self, timeout: Duration) -> Client {
         Client {

@@ -13,10 +13,6 @@
 //! devices, ws, session, mjpeg, run, metro, time), W2 (`sync`), W4 (pairing,
 //! doctor), W5 (windows_state).
 
-// W0 skeleton: most bodies are `todo!()` until wave 1 and 2 fill them in.
-// Remove this once they have.
-#![allow(unused_variables, dead_code)]
-
 pub mod client;
 pub mod config;
 pub mod devices;

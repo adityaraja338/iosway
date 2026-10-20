@@ -42,6 +42,35 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-20: M2 wave 2 merged
+- The first wave 2 agents stopped partway; new agents finished both in the same worktrees. After merging, the cross-wave lint allows and `not_yet` were removed.
+- **W4:**
+  - pairing and doctor in core; every CLI command but view
+  - smoke-tested against a real agent with fakes; same output as Node
+  - kept on purpose:
+    - `run android` passes every argument through
+    - `logs` exits 0 when the stream ends (Node hangs)
+    - a non-numeric `--port`/`--metro-port`/`--seconds` is a usage error
+    - clearer `sim push` file errors
+- **W5:**
+  - the window on the core, with a fix: a 2xx non-JSON answer is OK again in `post_json` and the input poster
+  - `devbridge view`
+  - `src/cli.js`: browser viewer and darwin forwarding removed, `viewerCandidates` order, deprecation notice
+  - `src/client/view.js` and `viewer.html` deleted
+- **Results:**
+  - npm: 147 tests, 145 pass, 2 skipped
+  - cargo: cli 29, core 62, golden 3, protocol 21, session 10
+  - clippy and fmt are clean, and `cargo check -p devbridge-view` passes with the maintainer's edited `viewer.rs`
+- **Not changed in core:** with forward slashes in `DEVBRIDGE_CLIENT_HOME`, "Saved to …" isn't normalised the way Node's is. `sim` outside a project omits `project`, where Node sends null.
+- **For W7 (docs):**
+  - README lines 80–87 (Windows install), 153–157 and 162 (old Mac commands in 0.6), 218–224 (window build line, browser fallback)
+  - browser-viewer mentions in CONTRIBUTING.md:13, docs/protocol.md:286 and the product brief
+  - TODO.md:114
+- **For W6 (e2e):**
+  - `sim screenshot` and `logs` output are untested; the fakes need `simctl io` and `spawn`
+  - the 1/2 prompt and the detached window start are untested with a real exe
+- **Next:** wave 3 (W6 e2e and fixes, W7 docs).
+
 ### 2026-10-20: M2 wave 2 running (base d5f21e0)
 - W4: `pairing.rs`, `doctor.rs`, every CLI command except `view`, and the OneDrive warning on sync.
 - W5: the window on the core (only `desktop/src/net.rs`, `config.rs` and `Cargo.toml`); `windows_state.rs`; `cmd/view.rs`. Node CLI: browser viewer removed, darwin forwarding removed, `nativeViewer` candidates, deprecation notice.
