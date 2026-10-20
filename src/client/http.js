@@ -41,11 +41,7 @@ export function request(cfg, method, pathname, { json, body, headers = {}, timeo
       },
     }, resolve);
     req.on('timeout', () => req.destroy(new Error(`Timed out talking to the Mac at ${cfg.host}:${cfg.port}`)));
-    req.on('error', (err) => {
-      if (err.code === 'ECONNREFUSED' || err.code === 'EHOSTUNREACH' || err.code === 'ETIMEDOUT') {
-        reject(new Error(`Can't reach the Mac agent at ${cfg.host}:${cfg.port} (${err.code}). Is it running?`));
-      } else reject(err);
-    });
+    req.on('error', (err) => reject(unreachable(cfg, err)));
     if (body) body.on('error', reject).pipe(req);
     else req.end(json !== undefined ? JSON.stringify(json) : undefined);
   });
@@ -77,6 +73,14 @@ export async function requestJson(cfg, method, pathname, opts) {
 
 // The address this PC uses to reach the Mac, which is also the address the
 // Mac should use to reach Metro on this PC.
+// A connection error, said the same way for every way of reaching the agent.
+function unreachable(cfg, err) {
+  if (err.code === 'ECONNREFUSED' || err.code === 'EHOSTUNREACH' || err.code === 'ETIMEDOUT') {
+    return new Error(`Can't reach the Mac agent at ${cfg.host}:${cfg.port} (${err.code}). Is it running?`);
+  }
+  return err;
+}
+
 export function localAddressTo(cfg) {
   return new Promise((resolve, reject) => {
     const sock = net.connect({ host: cfg.host, port: cfg.port, timeout: 5000 }, () => {
@@ -85,6 +89,6 @@ export function localAddressTo(cfg) {
       resolve(addr);
     });
     sock.on('timeout', () => { sock.destroy(); reject(new Error('Timed out connecting to the Mac')); });
-    sock.on('error', reject);
+    sock.on('error', (err) => reject(unreachable(cfg, err)));
   });
 }

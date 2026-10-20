@@ -6,6 +6,7 @@
 // DEFAULT_STATE: a fully set-up Mac. A test writes an "unset-up" state, runs a
 // fix (e.g. `sudo xcodebuild -license accept`), and the fake flips the key, so
 // the re-check passes. Without $DEVBRIDGE_FAKE_STATE, writes are dropped.
+// State delay: { <fake>: ms } makes that fake wait first (a slow build, say).
 //
 // Root: the fake sudo runs the inner fake with DEVBRIDGE_FAKE_ROOT=1. Commands
 // that need root on a real Mac (xcode-select -s, xcodebuild -license accept and
@@ -46,6 +47,8 @@ export const DEFAULT_STATE = {
   caffeinate: [], // live fake caffeinates: [{ pid, args }]
   defaults: {}, // other `defaults write` values: { domain: { key: value } }
   missing: [], // fakes that act as not installed
+  delay: {}, // fake name -> ms it waits before doing anything (a slow build, say)
+  logStreamExits: false, // simctl spawn log stream: exit after its lines instead of running on
 };
 
 export function start(cmd) {
@@ -58,7 +61,9 @@ export function start(cmd) {
     console.error(`error: fake ${cmd} was told to fail`);
     process.exit(1);
   }
-  if (readState().missing.includes(cmd)) notInstalled(cmd);
+  const state = readState();
+  if (state.missing.includes(cmd)) notInstalled(cmd);
+  if (state.delay?.[cmd]) sleep(state.delay[cmd]);
   return args;
 }
 

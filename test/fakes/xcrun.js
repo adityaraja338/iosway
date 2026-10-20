@@ -6,9 +6,17 @@
 //   create <name> <devicetype> <runtime>   adds a device to state.devices, prints its UDID;
 //                                          exit 1 for an unknown type or unavailable runtime
 //   delete unavailable                     sets unavailableDevices to 0
+//   io <udid> screenshot [--type=png|jpeg] <file>
+//                                          writes a small valid PNG (4x8 pixels) to <file>,
+//                                          or with --type=jpeg a JPEG whose SOF0 says 1206x2622
+//   spawn <udid> log stream [...]          prints a header and three log lines for the
+//                                          --predicate's process (else "FakeApp"), then
+//                                          keeps running until killed, like the real one;
+//                                          with state logStreamExits it exits 0 instead
 //   install, boot, launch, ...             as before
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fail, fakesDir, readState, start, writeState } from './_lib.js';
 
 const args = start('xcrun');
@@ -82,7 +90,74 @@ function create([name, type, runtime]) {
   console.log(udid);
 }
 
+function crc32(buf) {
+  let c = ~0;
+  for (const b of buf) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
+
+// A valid 4x8 RGB PNG (a grey picture).
+function png(width = 4, height = 8) {
+  const chunk = (type, data) => {
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8); // 8-bit RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, 0x80)]);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+// A structurally valid baseline JPEG (SOI, SOF0 1206x2622, SOS, a little scan
+// data, EOI): enough for the agent's JpegSplitter and jpegSize.
+function jpeg() {
+  const sof = [0xff, 0xc0, 0x00, 0x11, 0x08, 0x0a, 0x3e, 0x04, 0xb6, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01];
+  const sos = [0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00];
+  return Buffer.from([0xff, 0xd8, ...sof, ...sos, 0x12, 0x34, 0xff, 0x00, 0x56, 0xff, 0xd9]);
+}
+
+function io([udid, what, ...more]) {
+  if (what !== 'screenshot') fail(`unsupported simctl io ${what}`);
+  const file = more.filter((a) => !a.startsWith('-')).at(-1);
+  if (!udid || !file) fail('usage: simctl io <udid> screenshot [--type=png|jpeg] <file>');
+  fs.writeFileSync(file, more.includes('--type=jpeg') ? jpeg() : png());
+}
+
+function logStream([udid, tool, ...more]) {
+  if (tool !== 'log' || more[0] !== 'stream') fail(`unsupported simctl spawn ${tool} ${more.join(' ')}`);
+  const at = more.indexOf('--predicate');
+  const predicate = at >= 0 ? more[at + 1] || '' : null;
+  const proc = predicate === null ? 'FakeApp' : predicate.match(/process == "(.*)"/)?.[1] || predicate;
+  console.log(`Filtering the log data using "${predicate ?? 'all'}"`);
+  console.log('Timestamp               Ty Process[PID:TID]');
+  for (let i = 1; i <= 3; i++) {
+    console.log(`2026-10-20 12:00:0${i}.000 Df ${proc}[4242:${1000 + i}] [${udid}] fake log line ${i}`);
+  }
+  if (!state.logStreamExits) setInterval(() => {}, 60_000); // until killed
+}
+
 switch (sub) {
+  case 'io':
+    io(rest);
+    break;
+  case 'spawn':
+    logStream(rest);
+    break;
   case 'list':
     list();
     break;

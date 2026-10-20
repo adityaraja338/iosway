@@ -20,6 +20,10 @@ async function stayConnected(cfg, whenLost) {
   });
 }
 
+// How long a command whose connection just broke waits for the session to report
+// the Mac lost (as LOSS_GRACE in crates/cli/src/cmd/mod.rs).
+const lossGrace = () => new Promise((resolve) => setTimeout(resolve, 1500));
+
 const HELP = `devbridge ${VERSION} — use your Mac's iOS Simulator from Windows
 
 On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-agent (see README)
@@ -261,20 +265,28 @@ async function runCmd(args) {
 
   const recent = [];
   let result = null;
-  for await (const line of readline.createInterface({ input: res })) {
-    if (!line.trim()) continue;
-    const ev = JSON.parse(line);
-    if (ev.t === 'step') console.log(color.cyan(`▸ ${ev.msg}`));
-    else if (ev.t === 'info') console.log(color.dim(`  ${ev.msg}`));
-    else if (ev.t === 'warn') console.log(color.yellow(`  ! ${ev.msg}`));
-    else if (ev.t === 'log') {
-      recent.push(ev.line);
-      if (recent.length > 40) recent.shift();
-      if (values.verbose) console.log(color.dim(`    ${ev.line}`));
-      else if (IMPORTANT.test(ev.line)) console.log(`    ${ev.line}`);
-    } else if (ev.t === 'done') result = ev;
+  try {
+    for await (const line of readline.createInterface({ input: res })) {
+      if (!line.trim()) continue;
+      const ev = JSON.parse(line);
+      if (ev.t === 'step') console.log(color.cyan(`▸ ${ev.msg}`));
+      else if (ev.t === 'info') console.log(color.dim(`  ${ev.msg}`));
+      else if (ev.t === 'warn') console.log(color.yellow(`  ! ${ev.msg}`));
+      else if (ev.t === 'log') {
+        recent.push(ev.line);
+        if (recent.length > 40) recent.shift();
+        if (values.verbose) console.log(color.dim(`    ${ev.line}`));
+        else if (IMPORTANT.test(ev.line)) console.log(`    ${ev.line}`);
+      } else if (ev.t === 'done') result = ev;
+    }
+  } catch (err) {
+    await lossGrace();
+    throw err;
   }
 
+  // When the agent dies, the /run response and the session break together; give
+  // the session the time to say "Lost the connection" (it exits) before blaming the run.
+  if (!result) await lossGrace();
   session.close();
   if (!result) throw new Error('The connection to the Mac closed before the run finished.');
   const secs = (result.ms / 1000).toFixed(1);

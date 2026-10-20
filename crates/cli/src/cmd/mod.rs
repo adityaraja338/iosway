@@ -16,8 +16,9 @@ pub mod view;
 
 use std::future::Future;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use devbridge_core::session::Session;
+use devbridge_core::session::{Session, SessionState};
 use devbridge_core::{Config, Error, Result};
 
 use crate::out;
@@ -41,10 +42,22 @@ pub(crate) fn cwd() -> Result<PathBuf> {
     Ok(std::env::current_dir()?)
 }
 
+/// How long a command whose connection to the Mac just broke waits for the
+/// session to say whether the Mac is gone. When the agent dies, its HTTP
+/// responses and the session's WebSocket break at the same moment, and either
+/// can be seen first.
+pub(crate) const LOSS_GRACE: Duration = Duration::from_millis(1500);
+
 /// Node's `stayConnected`: runs `work` while the session stays up. If the Mac
 /// is lost first, prints red "\n✗ {msg}" and, with a hint, dim "  {hint}"
 /// (both on stdout, as Node's console.log), and gives `Ok(None)`: the command
 /// then exits 1. Otherwise `work`'s result.
+///
+/// When `work` fails with a connection error (not an answer from the agent),
+/// the session gets [`LOSS_GRACE`] to report a loss, which then wins: a killed
+/// agent gives "Lost the connection to the Mac." and the hint, not "The
+/// connection to the Mac closed before the run finished." (In Node, the
+/// session's `process.exit` usually wins the same race.)
 pub(crate) async fn while_connected<T, F>(
     session: &Session,
     cfg: &Config,
@@ -54,17 +67,47 @@ pub(crate) async fn while_connected<T, F>(
 where
     F: Future<Output = Result<T>>,
 {
+    let report = |state: SessionState| {
+        let msg = state
+            .node_message(&cfg.host, cfg.port, true)
+            .unwrap_or_default();
+        println!("{}", out::red(format!("\n✗ {msg}")));
+        if let Some(hint) = hint {
+            println!("{}", out::dim(format!("  {hint}")));
+        }
+    };
     tokio::select! {
-        r = work => r.map(Some),
-        state = session.lost() => {
-            let msg = state.node_message(&cfg.host, cfg.port, true).unwrap_or_default();
-            println!("{}", out::red(format!("\n✗ {msg}")));
-            if let Some(hint) = hint {
-                println!("{}", out::dim(format!("  {hint}")));
+        r = work => match r {
+            Err(e) if is_connection_error(&e) => {
+                match tokio::time::timeout(LOSS_GRACE, session.lost()).await {
+                    Ok(state) => {
+                        report(state);
+                        Ok(None)
+                    }
+                    Err(_) => Err(e),
+                }
             }
+            r => r.map(Some),
+        },
+        state = session.lost() => {
+            report(state);
             Ok(None)
         }
     }
+}
+
+/// Errors that can come from a broken connection, rather than from the agent
+/// or this PC.
+fn is_connection_error(e: &Error) -> bool {
+    !matches!(
+        e,
+        Error::Agent { .. }
+            | Error::Usage(_)
+            | Error::NoProject
+            | Error::NotPaired
+            | Error::Protocol(_)
+            | Error::Refused(_)
+    )
 }
 
 /// An agent error without its tail lines, for the calls where Node reads only

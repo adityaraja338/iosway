@@ -30,11 +30,14 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         let mut resp = client.logs(&query).await.map_err(super::without_tail)?;
         let mut stdout = std::io::stdout();
         // Like `res.pipe(process.stdout)` and waiting for 'end': a body that
-        // breaks off just ends the command.
+        // breaks off just ends the command...
         while let Ok(Some(chunk)) = resp.chunk().await {
             stdout.write_all(&chunk)?;
             stdout.flush()?;
         }
+        // ...unless the Mac went away, which ends the body too (the session may
+        // see it a moment later): then it's "Lost the connection", exit 1.
+        tokio::time::sleep(super::LOSS_GRACE).await;
         Ok(0)
     };
     Ok(super::while_connected(&session, &cfg, None, work)

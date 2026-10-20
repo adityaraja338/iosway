@@ -22,3 +22,8 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+# tests/e2e.rs runs each agent in a job object, so a kill takes its whole
+# process tree at once.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

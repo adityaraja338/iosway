@@ -1,6 +1,6 @@
 //! `devbridge sim <action> [value]` (`simCmd`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use devbridge_core::config::ConfigStore;
 use devbridge_core::sync::{find_project_root, project_id};
@@ -49,7 +49,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         };
         // Node's path.resolve: absolute and normalised.
         let file = std::path::absolute(cwd.join(name))?;
-        std::fs::write(&file, png)?;
+        std::fs::write(&file, png).map_err(|e| open_error(&e, &file))?;
         out::ok(format!("Saved {}", file.display()));
         return Ok(0);
     }
@@ -71,6 +71,19 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     Ok(0)
 }
 
+/// A file that couldn't be written, in Node's words (`fs.writeFileSync`'s error
+/// message): "ENOENT: no such file or directory, open '<file>'".
+fn open_error(e: &std::io::Error, file: &Path) -> Error {
+    use std::io::ErrorKind;
+    let what = match e.kind() {
+        ErrorKind::NotFound => "ENOENT: no such file or directory".to_string(),
+        ErrorKind::PermissionDenied => "EPERM: operation not permitted".to_string(),
+        ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory".to_string(),
+        _ => e.to_string(),
+    };
+    Error::Other(format!("{what}, open '{}'", file.display()))
+}
+
 /// The push payload: the JSON in file `path`. Node's messages here are its own
 /// ("ENOENT: no such file or directory, open '…'"); these name the file too.
 fn read_payload(path: &str) -> Result<Value> {
@@ -82,6 +95,20 @@ fn read_payload(path: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_errors_as_node_says_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("no").join("x.png");
+        let e = std::fs::write(&file, b"x").unwrap_err();
+        assert_eq!(
+            open_error(&e, &file).to_string(),
+            format!(
+                "ENOENT: no such file or directory, open '{}'",
+                file.display()
+            )
+        );
+    }
 
     #[test]
     fn payload_files() {

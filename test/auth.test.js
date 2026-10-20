@@ -35,3 +35,11 @@ test('pairing with the right token works, and the device list comes from the fak
   assert.deepEqual(devices.map((d) => d.name), ['iPad Air 13-inch (M3)', 'iPhone 17 Pro', 'iPhone 16']);
   assert.ok(devices.every((d) => d.runtime.startsWith('iOS')), 'watchOS devices are left out');
 });
+
+test('a new agent token never starts with "-", so `devbridge pair <ip> <token>` reads it as the token', async () => {
+  const { newToken } = await import('../src/agent/state.js');
+  for (let i = 0; i < 2000; i++) {
+    const token = newToken();
+    assert.match(token, /^[A-Za-z0-9_][A-Za-z0-9_-]{31}$/);
+  }
+});

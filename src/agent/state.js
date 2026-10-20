@@ -7,11 +7,20 @@ import { DEFAULT_PORT } from '../common.js';
 export const agentHome = process.env.DEVBRIDGE_HOME || path.join(os.homedir(), '.devbridge');
 export const agentConfigFile = path.join(agentHome, 'agent.json');
 
+// base64url can start with "-", and `devbridge pair <ip> -abc…` then reads the
+// token as an option, so draw again until it doesn't.
+export function newToken() {
+  let token;
+  do token = crypto.randomBytes(24).toString('base64url');
+  while (token.startsWith('-'));
+  return token;
+}
+
 export function loadAgentConfig() {
   const file = agentConfigFile;
   fs.mkdirSync(agentHome, { recursive: true });
   if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
-  const cfg = { token: crypto.randomBytes(24).toString('base64url'), port: DEFAULT_PORT };
+  const cfg = { token: newToken(), port: DEFAULT_PORT };
   fs.writeFileSync(file, JSON.stringify(cfg, null, 2), { mode: 0o600 });
   return cfg;
 }

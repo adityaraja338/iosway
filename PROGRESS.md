@@ -42,6 +42,23 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-20: M2 wave 3 merged (W7 5a61368, W6 next commit)
+- **W6** wrote `crates/cli/tests/e2e.rs`: 15 tests, Node vs Rust transcripts against a real agent. The fakes now do `simctl io screenshot` and `simctl spawn log stream`, and a `delay` state key makes a fake wait first.
+- **W6 fixes in the CLI:**
+  - `logs` lost race (`LOSS_GRACE`)
+  - loss mid-build gave the wrong message (`while_connected`)
+  - Node-style ENOENT for `sim screenshot`
+- **Fixed in Node after W6's report:**
+  - the agent token could start with "-", which broke `devbridge pair` (`newToken` in `src/agent/state.js`)
+  - `localAddressTo` gave a raw ECONNREFUSED
+  - `run ios` printed "✗ aborted" when the agent died, instead of "Lost the connection" (a 1.5 s grace, as in Rust)
+  - e2e now requires Node to match on both.
+- **Results:**
+  - npm: 148 tests, 146 pass, 2 skipped
+  - cargo: cli 30, e2e 15, core 62, golden 3, protocol 21, session 10
+  - e2e passed 3 runs in a row; clippy and fmt are clean
+- **Not covered by e2e** (left to the maintainer checklist): the `view` prompt and window start, `run android`, the success path of `sim show`.
+
 ### 2026-10-20: M2 wave 3 running (base a0105dc)
 - Wave 2 worktrees removed.
 - W6: `crates/cli/tests/e2e.rs`, the `simctl io`/`spawn` fakes, and fixes in core/cli.

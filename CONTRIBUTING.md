@@ -72,7 +72,7 @@ cargo check -p devbridge-view
 
 The window crate is Windows-only, so on Linux run only `cargo test -p devbridge-core -p devbridge-cli`.
 
-The golden tests (`crates/core/tests/golden.rs`) check that the Rust sync sees a project exactly as the Node client does, and the end-to-end tests run the Rust CLI against the Node agent with the fake Mac tools. Both run Node code, so run `npm ci` first. Without `node` or `node_modules` they skip with a message; set `DEVBRIDGE_E2E=1` to make that a failure, as CI does.
+The golden tests (`crates/core/tests/golden.rs`) check that the Rust sync sees a project exactly as the Node client does, and the end-to-end tests (`crates/cli/tests/e2e.rs`) run the Rust CLI and the Node CLI against the Node agent with the fake Mac tools and compare what they print. Both run Node code, so run `npm ci` first. Without `node` or `node_modules` they skip with a message; set `DEVBRIDGE_E2E=1` to make that a failure, as CI does. To read the transcripts the end-to-end tests compare, set `DEVBRIDGE_E2E_DUMP` to a folder.
 
 CI runs `cargo fmt --check` and `cargo clippy` on `devbridge-core` and `devbridge-cli` only. Never run `cargo fmt` on the desktop crate as a whole: it has hand-formatted code. Match the formatting around your change instead.
 
