@@ -33,11 +33,32 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 1. (done) M2 in code: waves 0–3, the code review and its fixes.
 2. Hand over to the maintainer:
    - **M1:** push `m1-brew-agent` for CI, create the tap repo and `TAP_TOKEN`, tag `v0.5.0`, and run the Mac checklist (`docs/plans/m1-brew-agent.md`)
-   - **M2:** push `m2-rust-core` for CI (`rust-windows`, `rust-linux`, and the `devbridge-windows-x64` artifact), tag `v0.6.0` after v0.5.0, and run the checklist (`docs/plans/m2-rust-core.md` section 7)
+   - **M2:** CI is green on draft PR #1. Next: tag `v0.6.0` after v0.5.0, and run the checklist (`docs/plans/m2-rust-core.md` section 7). The `devbridge-windows-x64` artifact of the PR run can be used for it.
 3. Still open from M0: the CI run and the M0 Mac checklist.
 4. After M2 is signed off: plan M3 (discovery, code pairing, the Metro tunnel).
 
 ## Log
+
+### 2026-10-20: CI green on PR #1 (5219d0d); AXe dropped
+- **Pushed `m2-rust-core`, draft PR adityaraja338/devbridge#1 to `main`.** `main` has no workflows, so only a PR runs `ci.yml`. The active `gh` account (`adityarajaryan-skillrev`) can't see the repo; use `GH_TOKEN=$(gh auth token --user adityaraja338)`. The app's PR monitor can't read the checks for the same reason.
+- **Fixed for Linux CI:**
+  - an unused test import off Windows
+  - the clean test now allows ext4 folder sizes
+  - the awake test waits for the status file
+  - `sim screenshot` resolves `..` like Node (`std::path::absolute` keeps it on Unix)
+- **The rust-linux hang:** the e2e harness's group kill left the agent's fake tools running, and they held its pipes open. It now uses `pkill -g` plus `kill -s KILL -- -<pgid>`, and the reader threads wait at most 5 s.
+- **CI changes:**
+  - time limits on the Rust jobs
+  - the e2e suite on Linux runs one test at a time under `timeout`, with a log file per test (artifact `e2e-linux-logs`)
+  - it warns about processes left running
+  - new fake `open` for `sim show`
+- **AXe dropped (maintainer's call):**
+  - the fallback `/stream` is simctl screenshots only
+  - `POST /input` goes through idb_companion HID; text is limited to the US keyboard map, and a bad event is a 400
+  - the `axe` fields are gone from `/info` and `/screen`
+  - `doctor` and `stream-test` wording updated in both CLIs; docs updated
+  - not tried on a real Mac yet (add to the M2 checklist: fallback touch and typing with idb_companion)
+- **Commit grouping:** `d91a4b7` (CI) also carries the AXe README hunks and the deletion of `test/fakes/axe.js`. It's already pushed, so it was left as it is.
 
 ### 2026-10-20: M2 code review (c19b7ab..51dd316), fixes merged
 - **Fixed:**

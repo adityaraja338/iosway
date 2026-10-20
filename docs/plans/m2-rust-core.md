@@ -218,7 +218,7 @@ Async on tokio. Walking and hashing run in spawn_blocking with 16 at a time (Nod
 4. `run ios` builds and launches, the second run reuses the cache, and Fast Refresh works. Cutting the Mac's Wi-Fi gives "Lost the connection" within about 3 s.
 5. Broken native code shows the tail plus "Full log on the Mac", exit 1.
 6. `devbridge view` opens the window with video and touch. `view --device iPad` while it's open asks 1 or 2. A network cut goes offline, then recovers.
-7. `sim dark`, `sim screenshot`, `sim url`, `logs` (Ctrl+C) and `stream-test` work.
+7. `sim dark`, `sim screenshot`, `sim url`, `logs` (Ctrl+C) and `stream-test` work. In the window's fallback mode (AXe is gone since 0.6), taps, swipes and typing work through idb_companion.
 8. `pair --force` from another client stops a running `logs` and the window with "This Mac was paired with …".
 9. `run android` starts Expo for Android.
 10. After `npm uninstall -g devbridge`, steps 2–7 still work.
