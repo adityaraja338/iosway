@@ -250,8 +250,16 @@ impl Proc {
             }
             thread::sleep(Duration::from_millis(20));
         };
+        // A process it started can still hold the pipes open (on Unix nothing
+        // kills a child's children with it), so don't wait for EOF forever.
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.readers.iter().any(|r| !r.is_finished()) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+        }
         for r in self.readers.drain(..) {
-            let _ = r.join();
+            if r.is_finished() {
+                let _ = r.join();
+            }
         }
         Out {
             code: status.code().unwrap_or(-1),

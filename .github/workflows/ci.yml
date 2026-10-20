@@ -320,6 +320,7 @@ jobs:
   # hence npm ci.
   rust-windows:
     runs-on: windows-latest
+    timeout-minutes: 40
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -343,6 +344,7 @@ jobs:
       - run: cargo fmt --check -p devbridge-core -p devbridge-cli
       - run: cargo clippy -p devbridge-core -p devbridge-cli --all-targets --locked -- -D warnings
       - run: cargo test -p devbridge-core -p devbridge-cli --locked
+        timeout-minutes: 10
         env:
           DEVBRIDGE_E2E: '1'
       - run: cargo build --release --locked -p devbridge-cli -p devbridge-view
@@ -366,6 +368,7 @@ jobs:
   # compile and pass their tests off Windows too (the window is Windows only).
   rust-linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -388,6 +391,7 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
       - run: cargo clippy -p devbridge-core -p devbridge-cli --all-targets --locked -- -D warnings
       - run: cargo test -p devbridge-core -p devbridge-cli --locked
+        timeout-minutes: 10
         env:
           DEVBRIDGE_E2E: '1'
 
