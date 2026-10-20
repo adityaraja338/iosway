@@ -42,6 +42,11 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-20: M2 wave 2 running (base d5f21e0)
+- W4: `pairing.rs`, `doctor.rs`, every CLI command except `view`, and the OneDrive warning on sync.
+- W5: the window on the core (only `desktop/src/net.rs`, `config.rs` and `Cargo.toml`); `windows_state.rs`; `cmd/view.rs`. Node CLI: browser viewer removed, darwin forwarding removed, `nativeViewer` candidates, deprecation notice.
+- After merging W5, run `cargo check -p devbridge-view` from PowerShell in the main checkout. It has the maintainer`s edited `viewer.rs`, which must still compile against the new `net.rs`.
+
 ### 2026-10-20: M2 wave 1 merged
 - W1 merged: client, ws, session, run stream, metro, time, mjpeg. Core tests: lib 56, golden 3, protocol 21, session 10. cli 4. Clippy is clean.
 - **Gotcha:** run `cargo check -p devbridge-view` from PowerShell. In Git Bash, embed-resource cannot find rc.exe.
