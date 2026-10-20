@@ -65,7 +65,14 @@ function liveCaffeinates() {
 
 const caffeinateCalls = () => agent.fakeCalls().filter((c) => c.cmd === 'caffeinate');
 const info = () => agent.client.http.requestJson(cfg, 'GET', '/info');
-const status = () => JSON.parse(fs.readFileSync(path.join(agent.agentHome, 'agent-status.json'), 'utf8'));
+// The agent's status file, or {} while it isn't written yet (or is mid-write).
+function status() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(agent.agentHome, 'agent-status.json'), 'utf8'));
+  } catch {
+    return {};
+  }
+}
 
 // A /session control connection, the way the Windows CLI opens one.
 async function openSession() {

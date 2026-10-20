@@ -93,7 +93,9 @@ test('a dry run lists the plan with sizes and deletes nothing', () => {
   assert.match(r.stdout, /active {2}builds\/a-mid +\d/);
   assert.match(r.stdout, /active {2}builds\/a-old/);
   assert.match(r.stdout, /idle {4}builds\/i-old/);
-  assert.match(r.stdout, /DerivedData of projects idle over 14 days:\n {2}idle {2}DerivedData +5\d\.\d KB/);
+  // 50 KB of files plus the folders' own sizes, which depend on the filesystem
+  // (0 on NTFS, a few hundred bytes on APFS, 4 KB each on ext4).
+  assert.match(r.stdout, /DerivedData of projects idle over 14 days:\n {2}idle {2}DerivedData +[5-6]\d\.\d KB/);
   assert.match(r.stdout, /Unavailable simulators:\n {2}3 devices \(xcrun simctl delete unavailable\)/);
   assert.match(r.stdout, /Total: /);
   assert.match(r.stdout, /Dry run: nothing was deleted/);
