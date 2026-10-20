@@ -33,11 +33,16 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 1. (done) M2 in code: waves 0–3, the code review and its fixes.
 2. Hand over to the maintainer:
    - **M1:** push `m1-brew-agent` for CI, create the tap repo and `TAP_TOKEN`, tag `v0.5.0`, and run the Mac checklist (`docs/plans/m1-brew-agent.md`)
-   - **M2:** CI is green on draft PR #1. Next: tag `v0.6.0` after v0.5.0, and run the checklist (`docs/plans/m2-rust-core.md` section 7). The `devbridge-windows-x64` artifact of the PR run can be used for it.
+   - **M2:** CI is green on draft PR #1, and v0.5.0 and v0.6.0 are released. Next: the checklist (`docs/plans/m2-rust-core.md` section 7), with `install.ps1` from the v0.6.0 release.
 3. Still open from M0: the CI run and the M0 Mac checklist.
 4. After M2 is signed off: plan M3 (discovery, code pairing, the Metro tunnel).
 
 ## Log
+
+### 2026-10-20: v0.5.0 and v0.6.0 released
+- **v0.5.0** is at `2d04288` on `m1-brew-agent`, which got the Linux test fixes and the awake race fix from M2 (`2e57065`, `2d04288`) so the release's `npm test` passes. The tag was moved once: the first v0.5.0 run failed before publishing. Assets: the tgz and `install.sh`. The tap is skipped (no `TAP_TOKEN`).
+- **v0.6.0** is at `2da99e1` on `m2-rust-core` and is the latest release. Assets: the tgz, `devbridge-windows-x64.zip` with its `.sha256`, `install.ps1` and `install.sh`.
+- **Left for the maintainer:** the tap repo and `TAP_TOKEN` (then rerun the release jobs, or copy the formula artifact by hand), and the M1 and M2 checklists.
 
 ### 2026-10-20: CI green on PR #1 (5219d0d); AXe dropped
 - **Pushed `m2-rust-core`, draft PR adityaraja338/devbridge#1 to `main`.** `main` has no workflows, so only a PR runs `ci.yml`. The active `gh` account (`adityarajaryan-skillrev`) can't see the repo; use `GH_TOKEN=$(gh auth token --user adityaraja338)`. The app's PR monitor can't read the checks for the same reason.

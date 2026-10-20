@@ -62,7 +62,7 @@ Done when: a clean Mac goes from nothing to a running agent with `brew` (or the 
 - [x] [setup] `devbridge-agent clean`: old builds, `DerivedData`, unavailable simulators, with a disk-space summary.
 - [x] [setup] One agent at a time: a second `serve` steps aside, and `install` refuses when Homebrew manages the agent.
 - [x] [docs] README setup steps for brew, the Mac commands, and moving from `install-agent`; CONTRIBUTING for testing the formula and releasing.
-- [ ] [release] First release, v0.5.0, once the tap exists; then the Mac checklist (install, setup twice, reboot, keep-awake, clean, moving from `install-agent`).
+- [ ] [release] First release, v0.5.0 (published 2026-10-20, from `m1-brew-agent`; the tap isn't updated until it and `TAP_TOKEN` exist); then the Mac checklist (install, setup twice, reboot, keep-awake, clean, moving from `install-agent`).
 
 ## M2. Rust client core and optional CLI
 
@@ -75,7 +75,7 @@ Done when: `devbridge.exe` does everything the Node CLI does today, `devbridge-v
 - [x] [core] `devbridge-view.exe` uses the core for config and the agent connection.
 - [x] [tests] A test that runs the Rust client against the real agent (with fake tools): `crates/cli/tests/e2e.rs`, Node vs Rust transcripts.
 - [x] [ci] Prebuilt `devbridge-view.exe` and `devbridge.exe` from CI; no Rust toolchain for users. The Node client stays until M4. `devbridge-windows-x64.zip` and `install.ps1`, in `ci.yml` and `release.yml`. Not run yet: needs the branch pushed and a tag.
-- [ ] [release] Push for CI, tag v0.6.0, then the M2 checklist on a Windows PC and a Mac (`docs/plans/m2-rust-core.md` section 7).
+- [ ] [release] CI green on PR #1 and v0.6.0 published (2026-10-20, with `devbridge-windows-x64.zip` and `install.ps1`). Left: the M2 checklist on a Windows PC and a Mac (`docs/plans/m2-rust-core.md` section 7).
 
 ## M3. Connect without IPs, tokens or firewall rules
 
