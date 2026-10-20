@@ -390,10 +390,27 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
       - run: cargo clippy -p devbridge-core -p devbridge-cli --all-targets --locked -- -D warnings
-      - run: cargo test -p devbridge-core -p devbridge-cli --locked
+      - run: cargo test -p devbridge-cli --bins --locked
+        timeout-minutes: 10
+      - run: cargo test -p devbridge-core --tests --locked
         timeout-minutes: 10
         env:
           DEVBRIDGE_E2E: '1'
+      # One test at a time, so the log names a test that hangs before it starts.
+      # `timeout` ends the step for sure; on failure, show what was left running.
+      - name: cargo test e2e
+        timeout-minutes: 10
+        env:
+          DEVBRIDGE_E2E: '1'
+        run: |
+          cargo test -p devbridge-cli --test e2e --locked --no-run
+          code=0
+          timeout -k 10 300 cargo test -p devbridge-cli --test e2e --locked -- --test-threads=1 || code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "::group::processes"; ps -eo pid,ppid,pgid,rss,etime,args --forest | grep -v ' \[' | head -150; echo "::endgroup::"
+            free -m
+          fi
+          exit "$code"
 
   # End to end on a real Mac: a fresh Expo app with expo-dev-client is synced,
   # prebuilt, compiled, installed and launched on a simulator. Slow, so only on
