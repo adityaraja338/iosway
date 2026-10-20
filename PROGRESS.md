@@ -46,6 +46,14 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 - Branch `m2-rust-core` from c19b7ab. Plan written: `docs/plans/m2-rust-core.md` (decisions at the bottom: drop the browser viewer; 0.6.0 and remove the Mac forwarding; OneDrive/reparse-point question pending with the maintainer, needed before W2 finishes).
 - Next: W0 workspace skeleton (one agent), then wave 1 (W1 core connection, W2 sync + golden, W3 CI/release/installer).
 
+### 2026-10-20: M2 W0 merged (workspace skeleton)
+- Workspace: root `Cargo.toml` (members `crates/core`, `crates/cli`, `desktop`), `Cargo.lock` moved to the root, static CRT, exes in `target/release/`.
+- `devbridge-core`: every module and signature, with real `version`/`error`/`config`; everything else is `todo!()`. `devbridge-cli`: dispatch, lexopt args (Node parseArgs messages), colours, help (Node HELP minus the browser lines), `platform.rs` done, Mac commands done, other commands stubbed.
+- Deviations from the plan, all in its W0 report: `agent_protocol` returns i64; `doctor` takes an `on_line` callback; `SessionState::node_message`; `platform.rs` and `args.rs` are complete.
+- Fixed a race in `test/awake.test.js` `waitAsleep` (it returned during the caffeinate grace period).
+- Results: Node 140 tests (138 pass, 2 skipped); cargo core 12 and cli 4 pass; `cargo check -p devbridge-view` passes with the maintainer edits.
+- **Not compiled yet:** the Linux build (`cfg(not(windows))` stubs); W3 adds a CI job for it.
+
 ### 2026-10-20: M1 code review (998683b..90a62f4), all 9 fixes merged
 - Result: 140 tests, 138 pass, 2 skipped. Committed as "M1 review fixes (WIP)". New test-only seams: `cleanCmd(args, hooks)` and `DEVBRIDGE_AWAKE_RESPAWN_MS`. Items 4 (setup settle) and 7 (hourly rotation) have no test because they are timing-based.
 - In the maintainer's own `viewer.rs` edit, not fixed: Ctrl+V typing ASCII as HID keystrokes (autocorrect rewrites it). Already noted in M0.

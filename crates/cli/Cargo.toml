@@ -1,0 +1,24 @@
+[package]
+name = "devbridge-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "devbridge.exe: use a Mac's iOS Simulator from Windows (drop-in for the Node CLI)"
+
+[[bin]]
+name = "devbridge"
+path = "src/main.rs"
+
+[dependencies]
+devbridge-core = { workspace = true }
+futures-util = { workspace = true }
+lexopt = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "io-std", "io-util", "signal"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

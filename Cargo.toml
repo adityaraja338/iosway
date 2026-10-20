@@ -1,0 +1,36 @@
+# The devbridge Rust workspace: the client core, the devbridge.exe CLI and the
+# native simulator window (desktop/, which moves to crates/view in M4).
+# The version always equals package.json's (test/version.test.js checks it).
+
+[workspace]
+members = ["crates/core", "crates/cli", "desktop"]
+resolver = "2"
+
+[workspace.package]
+version = "0.5.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/adityaraja338/devbridge"
+
+[workspace.dependencies]
+devbridge-core = { path = "crates/core" }
+flate2 = "1.1"
+futures-util = { version = "0.3.31", default-features = false, features = ["sink", "std"] }
+gethostname = "1.1"
+getrandom = "0.2.15"
+lexopt = "0.3.2"
+reqwest = { version = "0.12.9", default-features = false, features = ["json", "stream"] }
+serde = { version = "1.0.215", features = ["derive"] }
+serde_json = "1.0.133"
+sha1 = "0.10.6"
+tar = "0.4.44"
+tempfile = "3"
+tokio = "1.41.1"
+tokio-tungstenite = "0.24.0"
+windows-sys = "0.61"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
