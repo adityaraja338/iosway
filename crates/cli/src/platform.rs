@@ -98,6 +98,7 @@ pub fn npx() -> Command {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::*;
 
     #[test]
