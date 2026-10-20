@@ -396,21 +396,36 @@ jobs:
         timeout-minutes: 10
         env:
           DEVBRIDGE_E2E: '1'
-      # One test at a time, so the log names a test that hangs before it starts.
-      # `timeout` ends the step for sure; on failure, show what was left running.
+      # Each e2e test on its own, under its own timeout, with its output in a file:
+      # a hanging test (or a process it leaves behind holding the output open)
+      # can't stall the step, and every test still reports. On a failure, what
+      # was left running is listed and killed before the next test.
       - name: cargo test e2e
-        timeout-minutes: 10
+        timeout-minutes: 25
         env:
           DEVBRIDGE_E2E: '1'
         run: |
-          cargo test -p devbridge-cli --test e2e --locked --no-run
-          code=0
-          timeout -k 10 300 cargo test -p devbridge-cli --test e2e --locked -- --test-threads=1 || code=$?
-          if [ "$code" -ne 0 ]; then
-            echo "::group::processes"; ps -eo pid,ppid,pgid,rss,etime,args --forest | grep -v ' \[' | head -150; echo "::endgroup::"
-            free -m
-          fi
-          exit "$code"
+          bin=$(cargo test -p devbridge-cli --test e2e --locked --no-run 2>&1 | tee /dev/stderr | sed -n 's/.*Executable tests\/e2e.rs (\(.*\))/\1/p')
+          mkdir -p e2e-out
+          failed=0
+          for t in $("$bin" --list --format terse | sed -n 's/: test$//p'); do
+            code=0
+            timeout -k 5 150 "$bin" --exact "$t" --nocapture > "e2e-out/$t.log" 2>&1 < /dev/null || code=$?
+            echo "::group::$t (exit $code)"; tail -n 60 "e2e-out/$t.log"; echo "::endgroup::"
+            if [ "$code" -ne 0 ]; then
+              failed=1
+              echo "::error::e2e $t failed (exit $code)"
+              ps -eo pid,ppid,pgid,rss,etime,args --forest | grep -E 'node|devbridge|e2e-' | grep -v grep | tee "e2e-out/$t.ps"
+              pkill -9 -f 'devbridge-agent.js|bin/devbridge.js|target/debug/devbridge|test/fakes/' || true
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-linux-logs
+          path: e2e-out/
+          if-no-files-found: ignore
 
   # End to end on a real Mac: a fresh Expo app with expo-dev-client is synced,
   # prebuilt, compiled, installed and launched on a simulator. Slow, so only on
