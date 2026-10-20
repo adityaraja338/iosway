@@ -42,10 +42,22 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
-### 2026-10-20: M2 wave 1 running (base ff7f173)
+### 2026-10-20: M2 wave 1 merged
+- W1 merged: client, ws, session, run stream, metro, time, mjpeg. Core tests: lib 56, golden 3, protocol 21, session 10. cli 4. Clippy is clean.
+- **Gotcha:** run `cargo check -p devbridge-view` from PowerShell. In Git Bash, embed-resource cannot find rc.exe.
+- Session API notes for wave 2 are in W1`s report, summarised here:
+  - Online is set after the hello.
+  - `hold` errors: offline gives `Other("Can`t reach the Mac at h:p.")`; refused gives `Refused`.
+  - `lost()` only fires after the session was online.
+  - `http_builder` uses `no_proxy`.
+
+### (earlier) M2 wave 1 started (base ff7f173)
 - W1: core connection (client, ws, session, run stream, metro, time) and mock-agent tests.
-- W2: core sync plus golden parity tests against Node (`scripts/client-golden.mjs`). Implements match-Node for reparse points, pending the maintainer (Q7), and adds `sync::onedrive_root` for a warning.
-- W3: CI (`rust-windows` replaces `desktop`; new `rust-linux`), the release Windows zip, `packaging/windows/install.ps1`, version 0.6.0.
+- W2: core sync plus golden parity tests against Node (`scripts/client-golden.mjs`). **Merged (staged)**: core 38 unit tests and 3 golden tests pass.
+  - **OneDrive evidence:** Node 24 treats every reparse point as a link (junctions, app execution aliases, and so OneDrive placeholders) and skips it. Rust`s `file_type()` would treat those as files.
+  - The Rust walk matches Node in one function, `walk.rs` `is_reparse_point` (`cfg(windows)`). `sync::onedrive_root` is ready for a CLI warning. The maintainer still has to confirm Q7.
+  - serde_json `float_roundtrip` is on, so Node mtimeMs values round-trip exactly.
+- W3: CI (`rust-windows` replaces `desktop`; new `rust-linux`), the release Windows zip, `packaging/windows/install.ps1`, version 0.6.0. **Merged (uncommitted, staged)**: npm 143 tests, 141 pass, 2 skipped. install.ps1 was tested locally via file:// with the user PATH backed up and restored. It writes the user PATH through the registry so REG_EXPAND_SZ is kept.
 - If this session ends: check `git worktree list` for the agents worktrees. A finished one has its changes uncommitted in its worktree; merge them as the "How the work is run" section says.
 
 ### 2026-10-20: M2 started

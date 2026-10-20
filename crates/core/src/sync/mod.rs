@@ -14,9 +14,9 @@ use serde::Serialize;
 
 use crate::client::Client;
 use crate::config::ConfigStore;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
-pub use project::{detect_cng, find_project_root, project_id};
+pub use project::{detect_cng, find_project_root, onedrive_root, project_id};
 
 /// How to sync.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -57,7 +57,35 @@ pub async fn sync_project(
     store: &ConfigStore,
     root: &Path,
     opts: SyncOptions,
-    on_event: impl FnMut(SyncEvent),
+    mut on_event: impl FnMut(SyncEvent),
 ) -> Result<SyncResult> {
-    todo!()
+    let id = project_id(root);
+    let root_buf = root.to_path_buf();
+    let files = tokio::task::spawn_blocking(move || {
+        let ignore = ignore::Ignore::load(&root_buf, opts.cng)?;
+        walk::list_files(&root_buf, &ignore)
+    })
+    .await
+    .map_err(|e| Error::Other(format!("listing files stopped: {e}")))??;
+
+    // The hash cache lives outside the project so the repo stays clean.
+    let cache = hash::HashCache::load(store, &id);
+    let (manifest, next_cache) = hash::manifest(root, &files, &cache).await?;
+    next_cache.save(store, &id)?;
+
+    let res = client.sync_manifest(&id, &manifest).await?;
+    if !res.need.is_empty() {
+        on_event(SyncEvent::Uploading {
+            count: res.need.len(),
+        });
+        client
+            .sync_upload(&id, upload::tar_gz_body(root, res.need.clone()))
+            .await?;
+    }
+    Ok(SyncResult {
+        id,
+        total: files.len(),
+        uploaded: res.need.len(),
+        deleted: res.deleted,
+    })
 }

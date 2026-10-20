@@ -1,6 +1,6 @@
 {
   "name": "devbridge",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Use a Mac's iOS Simulator from a Windows PC: sync, native build, install and launch Expo dev builds.",
   "type": "module",
   "bin": {

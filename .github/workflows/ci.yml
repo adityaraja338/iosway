@@ -313,26 +313,83 @@ jobs:
           path: ${{ runner.temp }}/macos-agent
           if-no-files-found: warn
 
-  # The native Windows simulator window.
-  desktop:
+  # The Rust client core, devbridge.exe and the native simulator window.
+  # fmt and clippy cover core and cli only: the desktop crate is never
+  # reformatted wholesale (it carries hand-formatted code). DEVBRIDGE_E2E=1 runs
+  # the golden and e2e tests, which drive the Node code and the fake Mac tools,
+  # hence npm ci.
+  rust-windows:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: desktop
+    env:
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            desktop/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
-      - run: cargo build --release --locked
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: cargo fmt --check -p devbridge-core -p devbridge-cli
+      - run: cargo clippy -p devbridge-core -p devbridge-cli --all-targets --locked -- -D warnings
+      - run: cargo test -p devbridge-core -p devbridge-cli --locked
+        env:
+          DEVBRIDGE_E2E: '1'
+      - run: cargo build --release --locked -p devbridge-cli -p devbridge-view
+      # The same files as the release zip (release.yml).
+      - name: Stage the Windows files
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'devbridge-windows-x64'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item target/release/devbridge.exe, target/release/devbridge-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
+          & "$stage/devbridge.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "devbridge.exe --version exited $LASTEXITCODE" }
+          Get-ChildItem $stage | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
         with:
-          name: devbridge-view
-          path: desktop/target/release/devbridge-view.exe
+          name: devbridge-windows-x64
+          path: ${{ runner.temp }}/devbridge-windows-x64
+          if-no-files-found: error
+
+  # The first build of the cfg(not(windows)) code: the core and the CLI have to
+  # compile and pass their tests off Windows too (the window is Windows only).
+  rust-linux:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: cargo clippy -p devbridge-core -p devbridge-cli --all-targets --locked -- -D warnings
+      - run: cargo test -p devbridge-core -p devbridge-cli --locked
+        env:
+          DEVBRIDGE_E2E: '1'
 
   # End to end on a real Mac: a fresh Expo app with expo-dev-client is synced,
   # prebuilt, compiled, installed and launched on a simulator. Slow, so only on

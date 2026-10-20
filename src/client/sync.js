@@ -33,7 +33,7 @@ export function detectCng(root) {
   }
 }
 
-function makeIgnore(root, { cng }) {
+export function makeIgnore(root, { cng }) {
   const atRoot = new Set(IGNORE_AT_ROOT);
   if (cng) atRoot.add('ios');
   const patterns = [];
@@ -53,7 +53,7 @@ function makeIgnore(root, { cng }) {
   };
 }
 
-async function listFiles(root, ignore) {
+export async function listFiles(root, ignore) {
   const files = [];
   const stack = [''];
   while (stack.length) {

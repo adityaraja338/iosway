@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { VERSION } from '../src/common.js';
+import { PROTOCOL, VERSION } from '../src/common.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -17,7 +17,29 @@ test('package.json version equals VERSION in src/common.js', () => {
   assert.equal(pkg.version, VERSION);
 });
 
-test('npm pack ships the bins, proto and agent code, and nothing from desktop/, test/ or docs/', () => {
+test('the Cargo workspace version equals package.json', () => {
+  const cargo = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
+  const section = cargo.match(/^\[workspace\.package\]\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m);
+  assert.ok(section, 'Cargo.toml has no [workspace.package] section');
+  const version = section[1].match(/^version\s*=\s*"([^"]+)"/m);
+  assert.ok(version, '[workspace.package] has no version');
+  assert.equal(version[1], pkg.version);
+});
+
+test('PROTOCOL in crates/core/src/version.rs equals PROTOCOL in src/common.js', () => {
+  const rs = fs.readFileSync(path.join(root, 'crates', 'core', 'src', 'version.rs'), 'utf8');
+  const m = rs.match(/^pub const PROTOCOL: u32 = (\d+);/m);
+  assert.ok(m, 'no `pub const PROTOCOL: u32 = N;` in version.rs');
+  assert.equal(Number(m[1]), PROTOCOL);
+});
+
+test('the package.json files whitelist leaves out the Rust and Windows packaging folders', () => {
+  for (const entry of pkg.files) {
+    assert.doesNotMatch(entry, /^(\.\/)?(crates|target|desktop|packaging|\.cargo)(\/|$)|^Cargo\./, `files lists ${entry}`);
+  }
+});
+
+test('npm pack ships the bins, proto and agent code, and nothing from desktop/, test/, docs/ or the Rust build', () => {
   // npm is a .cmd shim on Windows, which spawn can only run through a shell.
   const res = spawnSync('npm pack --dry-run --json --ignore-scripts', {
     cwd: root, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
@@ -28,7 +50,7 @@ test('npm pack ships the bins, proto and agent code, and nothing from desktop/, 
   for (const want of ['bin/devbridge-agent.js', 'bin/devbridge.js', 'proto/idb.proto', 'src/agent/recipes/expo.js', 'package.json']) {
     assert.ok(files.includes(want), `${want} missing from the package`);
   }
-  const unwanted = files.filter((f) => /^(desktop|test|docs)\//.test(f));
+  const unwanted = files.filter((f) => /^(desktop|test|docs|crates|target|\.cargo|packaging\/windows)\/|^Cargo\./.test(f));
   assert.deepEqual(unwanted, []);
   assert.equal(info.filename, `devbridge-${VERSION}.tgz`);
 });
