@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: [20, 22]
+        node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,6 +31,287 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+
+  # The Mac one-liner installer (curl ... | bash) must stay clean under shellcheck.
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # shellcheck is part of the ubuntu-latest image; install it if an image ever drops it.
+      - name: shellcheck install.sh
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          shellcheck --version
+          shellcheck install.sh
+
+  # Decides whether macos-agent runs: always on push and by hand, and on pull
+  # requests only when they touch the agent or its packaging. A workflow-level
+  # `paths:` filter would skip every other job too, so the filter lives here.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      agent: ${{ steps.filter.outputs.agent }}
+    steps:
+      # For pull_request the checkout is the PR's merge commit, so with depth 2
+      # its first parent is the base branch and `HEAD^1..HEAD` is the PR's diff.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: filter
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "agent=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only HEAD^1 HEAD | tee changed.txt
+          if grep -Eq '^(packaging/|src/agent/|src/common\.js$|bin/|scripts/|install\.sh$|package(-lock)?\.json$|\.github/workflows/ci\.yml$)' changed.txt; then
+            echo "agent=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "agent=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The Homebrew install, as a user gets it, from a local tap: the `npm pack`
+  # tgz stands in for the release asset (file:// url), and the formula is the
+  # same template the release workflow renders.
+  macos-agent:
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash # bash -eo pipefail, so `cmd | tee` fails when cmd does
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_ENV_HINTS: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+      # HOMEBREW_NO_INSTALL_FROM_API is deliberately not set: it would make brew
+      # clone all of homebrew/core (not tapped on hosted runners) to resolve
+      # node and cocoapods. A local tap's own formula never comes from the API,
+      # so the API being on doesn't change what is tested here.
+      TAP: local/devbridge
+      FORMULA: local/devbridge/devbridge-agent
+      AGENT_URL: http://127.0.0.1:7878
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Version and output folder
+        run: |
+          echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          echo "OUT=$RUNNER_TEMP/macos-agent" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/macos-agent"
+
+      - run: npm ci
+      - run: npm test
+
+      - name: npm pack
+        run: |
+          npm pack
+          TGZ="devbridge-$VERSION.tgz"
+          test -f "$TGZ"
+          shasum -a 256 "$TGZ"
+          echo "TGZ=$TGZ" >> "$GITHUB_ENV"
+
+      # --no-git: the tap is a plain folder; nothing here needs its history.
+      - name: Local tap with the rendered formula
+        run: |
+          brew --version
+          brew tap-new --no-git "$TAP"
+          TAP_DIR="$(brew --repository "$TAP")"
+          mkdir -p "$TAP_DIR/Formula"
+          node scripts/render-formula.mjs "file://$PWD/$TGZ" "$TGZ" "$TAP_DIR/Formula/devbridge-agent.rb"
+          cat "$TAP_DIR/Formula/devbridge-agent.rb"
+          cp "$TAP_DIR/Formula/devbridge-agent.rb" "$OUT/"
+          echo "TAP_DIR=$TAP_DIR" >> "$GITHUB_ENV"
+
+      # brew downloads file:// urls with curl like any other url. The formula has
+      # no bottle, so brew builds it from source without --build-from-source
+      # (which would also be wrong here: node and cocoapods should come as bottles).
+      - name: brew install
+        run: brew install --formula --verbose "$FORMULA"
+
+      - name: brew test
+        run: brew test --verbose "$FORMULA"
+
+      # Advisory in M1: the file:// url and the local tap draw complaints that the
+      # real tap won't have. Read the output; it doesn't fail the job.
+      - name: brew audit (advisory)
+        run: brew audit --strict --formula "$FORMULA" 2>&1 | tee "$OUT/audit.txt" || true
+
+      # std_npm_args decides where the package lands; the service block and the
+      # bin symlink both depend on this exact path.
+      - name: Installed layout and version
+        run: |
+          PREFIX="$(brew --prefix)"
+          ls -l "$PREFIX/opt/devbridge-agent/libexec/lib/node_modules/devbridge/bin/devbridge-agent.js"
+          ls -l "$PREFIX/opt/devbridge-agent/bin/"
+          command -v devbridge-agent
+          test "$(command -v devbridge-agent)" = "$PREFIX/bin/devbridge-agent"
+          # The bin starts with `#!/usr/bin/env node`, so it runs under the first node
+          # on PATH (setup-node's here, not necessarily brew's). Print both.
+          head -1 "$PREFIX/bin/devbridge-agent"
+          echo "node on PATH: $(command -v node) $(node --version); brew node: $("$(brew --prefix node)/bin/node" --version)"
+          GOT="$(devbridge-agent --version)"
+          echo "devbridge-agent --version: $GOT (package.json: $VERSION)"
+          test "$GOT" = "$VERSION"
+
+      # --check never changes anything: exit 0 = all ok, 2 = work left (the
+      # service isn't running yet, at least). Anything else is a bug. The hosted
+      # runner has Xcode selected and its license accepted, so those must pass.
+      - name: setup --check --json
+        run: |
+          code=0
+          devbridge-agent setup --check --json > "$OUT/setup.json" || code=$?
+          cat "$OUT/setup.json"
+          echo "exit code: $code"
+          if [ "$code" != 0 ] && [ "$code" != 2 ]; then
+            echo "::error::setup --check exited $code (expected 0 or 2)"
+            exit 1
+          fi
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            if (r.version !== process.env.VERSION) throw new Error(`setup.json version ${r.version}, expected ${process.env.VERSION}`);
+            if (!Array.isArray(r.checks)) throw new Error("setup.json has no checks array");
+            const bad = [];
+            for (const id of ["xcode-app", "xcode-select", "xcode-license"]) {
+              const c = r.checks.find((x) => x.id === id);
+              console.log(`${id}: ${c ? `${c.status} (${c.detail})` : "missing"}`);
+              if (c?.status !== "ok") bad.push(id);
+            }
+            if (bad.length) { console.log(`::error::Not ok on the runner: ${bad.join(", ")}`); process.exit(1); }
+          ' "$OUT/setup.json"
+
+      - name: doctor --json (advisory)
+        run: devbridge-agent doctor --json | tee "$OUT/doctor.json" || true
+
+      # ---- brew services --------------------------------------------------------
+      # continue-on-error on this group: whether a hosted runner's launchd GUI
+      # domain (gui/<uid>, which brew services uses) behaves like a logged-in
+      # Mac's is unproven. Failures show as warnings on the run; read them.
+      - name: brew services start, wait for /health
+        continue-on-error: true
+        run: |
+          brew services start devbridge-agent
+          for i in $(seq 1 60); do
+            if curl -fsS "$AGENT_URL/health"; then
+              echo
+              echo "/health answered after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::The brew service did not answer /health within 60s"
+          brew services list
+          launchctl print "gui/$(id -u)/homebrew.mxcl.devbridge-agent" || true
+          tail -n 50 ~/Library/Logs/devbridge-agent.log || true
+          exit 1
+
+      - name: status --json (service)
+        continue-on-error: true
+        run: |
+          code=0
+          devbridge-agent status --json | tee "$OUT/status.json" || code=$?
+          echo "exit code: $code"
+          test "$code" = 0
+          node -e '
+            const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            if (!s.running) throw new Error("status says the agent is not running");
+            if (s.version.running !== process.env.VERSION) throw new Error(`running ${s.version.running}, expected ${process.env.VERSION}`);
+            // launchd sets XPC_SERVICE_NAME to the label, which is how serve knows brew started it.
+            if (s.manager !== "brew") throw new Error(`manager is ${s.manager}, expected brew`);
+          ' "$OUT/status.json"
+
+      - name: The service plist
+        continue-on-error: true
+        run: |
+          PLIST=~/Library/LaunchAgents/homebrew.mxcl.devbridge-agent.plist
+          cat "$PLIST"
+          cp "$PLIST" "$OUT/"
+          grep -q '<key>SuccessfulExit</key>' "$PLIST"
+          grep -q "$HOME/Library/Logs/devbridge-agent.log" "$PLIST"
+
+      # Not continue-on-error: one agent at a time is a hard rule. If the service
+      # didn't come up, a foreground `serve` stands in as the first agent.
+      - name: A second agent exits 0, saying one is already running
+        run: |
+          if ! curl -fsS "$AGENT_URL/health" >/dev/null 2>&1; then
+            echo "The service isn't answering, so a foreground agent is the first one."
+            nohup devbridge-agent serve > "$OUT/foreground-agent.log" 2>&1 &
+            echo $! > "$RUNNER_TEMP/foreground-agent.pid"
+            for i in $(seq 1 30); do curl -fsS "$AGENT_URL/health" >/dev/null 2>&1 && break; sleep 1; done
+            curl -fsS "$AGENT_URL/health"
+            echo
+          fi
+          # macOS has no `timeout`, so watch the second agent by hand: it must exit by itself.
+          devbridge-agent serve > "$OUT/second-serve.txt" 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$pid" 2>/dev/null; then
+            kill "$pid"
+            cat "$OUT/second-serve.txt"
+            echo "::error::A second devbridge-agent serve was still running after 30s"
+            exit 1
+          fi
+          code=0
+          wait "$pid" || code=$?
+          cat "$OUT/second-serve.txt"
+          echo "exit code: $code"
+          test "$code" = 0
+          grep -qi 'already running' "$OUT/second-serve.txt"
+          if [ -f "$RUNNER_TEMP/foreground-agent.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/foreground-agent.pid")" || true
+            rm -f "$RUNNER_TEMP/foreground-agent.pid"
+          fi
+
+      - name: brew services stop
+        continue-on-error: true
+        run: |
+          brew services stop devbridge-agent
+          for i in $(seq 1 15); do
+            curl -fsS "$AGENT_URL/health" >/dev/null 2>&1 || { echo "Stopped after ${i}s"; exit 0; }
+            sleep 1
+          done
+          echo "::error::/health still answers 15s after brew services stop"
+          exit 1
+
+      # The one-liner against the local tap: the formula is installed already, so
+      # this covers the rest (service start, pairing). Setup is skipped because
+      # the runner has no terminal and `setup --check` ran above.
+      - name: install.sh against the local tap (advisory)
+        continue-on-error: true
+        env:
+          DEVBRIDGE_FORMULA: local/devbridge/devbridge-agent
+          DEVBRIDGE_NO_SETUP: '1'
+        run: |
+          bash install.sh
+          devbridge-agent status
+
+      - name: Stop the agent
+        if: always()
+        run: |
+          brew services stop devbridge-agent || true
+          if [ -f "$RUNNER_TEMP/foreground-agent.pid" ]; then kill "$(cat "$RUNNER_TEMP/foreground-agent.pid")" || true; fi
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p "$OUT"
+          cp ~/Library/Logs/devbridge-agent.log* "$OUT/" 2>/dev/null || echo "No agent log at ~/Library/Logs/devbridge-agent.log"
+          cp ~/.devbridge/agent-status.json "$OUT/" 2>/dev/null || true
+          ls -la "$OUT"
+          tail -n 100 ~/Library/Logs/devbridge-agent.log 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-agent
+          path: ${{ runner.temp }}/macos-agent
+          if-no-files-found: warn
 
   # The native Windows simulator window.
   desktop:
@@ -109,7 +390,7 @@ jobs:
       - name: Start the agent
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
-          nohup node bin/devbridge.js agent --port "$DEVBRIDGE_PORT" > "$RUNNER_TEMP/logs/agent.log" 2>&1 &
+          nohup node bin/devbridge-agent.js serve --port "$DEVBRIDGE_PORT" > "$RUNNER_TEMP/logs/agent.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/agent.pid"
           for i in $(seq 1 60); do
             curl -sf "http://127.0.0.1:$DEVBRIDGE_PORT/health" && exit 0

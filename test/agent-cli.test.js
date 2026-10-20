@@ -199,7 +199,7 @@ test('with serve running: pair, status, and a second serve', async (t) => {
 
   const second = agent.run('serve');
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, new RegExp(`Another devbridge agent is already running \\(pid ${agent.child.pid}, port ${agent.port}, started by foreground\\)`));
+  assert.match(second.stdout, new RegExp(`Another devbridge agent is already running in a terminal \\(pid ${agent.child.pid}, port ${agent.port}\\)`));
   assert.ok(fs.existsSync(agent.statusFile), 'the second serve leaves the first one\'s status alone');
 });
 

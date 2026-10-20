@@ -98,8 +98,7 @@ main() {
   fi
 
   step "Pairing"
-  local i
-  for i in $(seq 1 20); do
+  for _ in $(seq 1 20); do
     if devbridge-agent pair >/dev/null 2>&1; then
       devbridge-agent pair
       return 0

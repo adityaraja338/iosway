@@ -153,6 +153,7 @@ export async function setupCmd(args = []) {
   // slow (download) and confirm-flagged ones. --yes answers all but the slow
   // ones, which need --download (or a yes in a terminal).
   const approved = new Set();
+  let ordinaryApproved = false;
   const fixOf = (r) => checkById(r.id).fix;
   const ordinary = fixable.filter((r) => !fixOf(r).slow && !fixOf(r).confirm);
   const special = fixable.filter((r) => !ordinary.includes(r));
@@ -163,6 +164,7 @@ export async function setupCmd(args = []) {
       const except = special.length ? ` (${special.map((r) => fixOf(r).what.toLowerCase()).join('; ')}: asked next)` : '';
       if (opts.yes || await prompts.ask(`Apply ${special.length ? 'the other fixes' : 'these fixes'}${except}?`, true)) {
         for (const r of ordinary) approved.add(r.id);
+        ordinaryApproved = true;
       }
     }
     for (const r of special) {
@@ -197,8 +199,13 @@ export async function setupCmd(args = []) {
   const final = [];
   for (const check of selectChecks({ scope: 'setup', only: opts.only, skip: opts.skip })) {
     const before = ctx.results[check.id];
-    let r = before.status !== 'ok' && changed ? await runCheck(check, ctx) : before;
+    let r = changed ? await runCheck(check, ctx) : before;
     const fix = check.fix;
+    // An earlier fix can break a check that passed (removing the old LaunchAgent
+    // stops the agent that answered), so its fix goes with the ordinary ones.
+    if (before.status === 'ok' && r.status !== 'ok' && ordinaryApproved && fix && !fix.slow && !fix.confirm) {
+      approved.add(check.id);
+    }
     if (r.status === 'ok' || r.status === 'skipped' || !approved.has(check.id) || !r.fix?.commands || (fix.sudo && !sudoOk)) {
       final.push(r);
       continue;

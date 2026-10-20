@@ -330,6 +330,16 @@ test('doctor: the old LaunchAgent next to the brew one warns, with a fix that re
   assert.deepEqual(c['legacy-agent'].fix.commands, [['rm', '-f', path.join(dir, 'com.devbridge.agent.plist')]]);
 });
 
+test('doctor: brew services loaded but nothing answering is fixed with a restart', async () => {
+  // What's left after removing the old agent: the brew one had exited because the
+  // old one held the port, and launchd leaves a clean exit down.
+  const res = await mac({ launchctl: BREW_JOB }, { agent: false }).run('doctor', ['--json']);
+  const c = byId(json(res));
+  assert.equal(c.service.status, 'fail');
+  assert.match(c.service.detail, /loaded but nothing answers/);
+  assert.deepEqual(c.service.fix.commands, [['brew', 'services', 'restart', 'devbridge-agent']]);
+});
+
 test('setup refuses to run as root', async () => {
   const res = await mac().run('setup', ['--check'], { extraEnv: { DEVBRIDGE_TEST_UID: '0' } });
   assert.equal(res.code, 1, show(res));

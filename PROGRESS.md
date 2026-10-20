@@ -1,0 +1,96 @@
+# Progress log
+
+Read this first if you are picking up the work in a new session. It says where things stand, how the work is run, and what's next. Update it after every step (newest entry at the top of "Log").
+
+## Where things are
+
+- **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
+- **Current milestone:** M1, the Mac agent as a brew CLI (`devbridge-agent`). Plan: `docs/plans/m1-brew-agent.md` (decisions at the bottom).
+- **Branches:**
+  - `m0-foundations`: M0, one commit (998683b). Not merged to `main`.
+  - `m1-brew-agent`: M0 plus the M1 WIP commits. **Work happens here.**
+  - `main`: untouched since 6685877.
+- **Uncommitted edits by the maintainer:** `README.md`, `desktop/src/chrome.rs` and `desktop/src/viewer.rs` have the maintainer's own edits. Never commit, revert or reformat those hunks.
+  - When README needs project changes, stage only those hunks. One way: `git apply --cached` with a patch of just your change.
+- **Tests:** `npm test` (runs `scripts/test.mjs`, which finds `test/*.test.js`). These run on Windows and Linux with fake Mac tools (`test/fakes/`, documented at the top of `test/fakes/_lib.js`). Rust: `cargo check --release` in `desktop/`.
+  - A full `cargo build` fails while the maintainer's simulator window is open, because Windows locks the exe. Don't close it.
+
+## How the work is run
+
+1. **Plan the milestone.** A Plan agent writes the milestone plan to `docs/plans/<milestone>.md`. Open questions go to the maintainer, and the answers are recorded in the plan.
+2. **Waves of workstreams.** Each workstream is a subagent in a git worktree with a self-contained brief: files it owns, files it must not touch, tests, done-when. Workstreams run in parallel only when their files don't overlap.
+   - **Gotcha:** agent worktrees start from `main`, not the current branch. Every brief starts with `git reset --hard <latest WIP commit>` and `npm ci`.
+3. **Merge.** Take each worktree's work with `git add -A && git diff --cached --binary > patch` in the worktree, then `git apply --index patch` in the main checkout. Run `npm test`, remove the worktree, and make a WIP commit on the milestone branch so the next wave can start from it.
+4. **Review.** Run `/code-review` on the milestone diff and fix what holds up.
+5. **Maintainer steps.** Push the branch for CI, do the outward-facing steps (repos, tokens, tags), and run the Mac checklist (in the plan).
+6. **Close.** Tick TODO.md, update the docs, and set "Next up".
+
+Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Don't push, create repos, tag or publish without the maintainer saying so.
+
+## Next steps
+
+1. (done) M1 wave 3 merged and committed.
+2. Run `/code-review` on `998683b..HEAD` (M1 only) and fix what holds up.
+3. Hand over to the maintainer:
+   - push `m1-brew-agent` so CI runs (the `macos-agent` job installs the formula on a real Mac)
+   - create the tap repo `adityaraja338/homebrew-devbridge` and the `TAP_TOKEN` secret
+   - tag `v0.5.0`
+   - run the M1 Mac checklist (`docs/plans/m1-brew-agent.md`)
+4. Still open from M0: the CI run and the M0 Mac checklist (in the M0 section of TODO.md).
+5. After M1 is signed off: plan M2 (Rust client core and the `devbridge.exe` CLI).
+
+## Log
+
+### 2026-10-20: M1 wave 3 merged, review fixes in progress
+- **Merged:** W9 (CI: Node 24 in the matrix, shellcheck, `changes` path filter, `macos-agent` job installing the formula from a local tap) and W10 (README Mac setup, CONTRIBUTING, protocol.md, TODO, brief). W10's README hunks are staged alone; the maintainer's README edits stay unstaged.
+- **Fixed after W9:**
+  - `install.sh` SC2034 (unused loop variable)
+  - the formula now uses `write_env_script`, so `devbridge-agent` runs on brew's node, not an older nvm or volta node first on PATH
+- **Fixed after W10's findings:**
+  - Migrating from the old LaunchAgent through setup could end with "All set" and no agent running. Now:
+    - `legacy-agent` fires when the agent is installed via brew, not only once the brew plist exists
+    - the `service` fix restarts a loaded-but-silent agent (`brew services restart`, or `install` for the legacy label)
+    - setup re-runs every later check after a fix and applies the fix of a check that an earlier fix broke
+  - `checks.js` `agentPort()` uses the running agent's port, then `DEVBRIDGE_PORT`, then agent.json, the same order as cli.js.
+- **Also fixed:**
+  - `clean --help` now shows clean's own usage
+  - `--help` lists `setup --download`
+  - a second `serve` says "already running by brew services / in a terminal"
+  - the brief no longer says there's no test suite
+  - new test: brew service loaded but silent, so the fix is `brew services restart`
+- **Results:** 129 tests, 127 pass, 2 skipped on purpose. Committed as "M1 wave 3 (WIP)".
+- **Not covered by tests:** the end-to-end migration path in `setup --yes` (legacy fix, then the service re-check and restart). It needs an `rm` fake, so verify it with the Mac checklist.
+
+### 2026-10-20: M1 wave 2 merged (150fd69)
+- W4: `devbridge-agent` CLI (`serve`, `token`, `pair`, `status`, `logs`, `install`/`uninstall` in `service.js`; `launchd.js` deleted).
+- W5: `checks.js` (18 checks, fixes as data) and `setup.js` (`setup`/`doctor`).
+- W6: `clean.js`.
+- W7: `awake.js` (caffeinate while a PC is connected or a build/sync runs, 2 min grace); `claim()` returns `release()`; EADDRINUSE handling.
+- W8 (aea780c): the Windows CLI forwards `devbridge agent|install-agent|uninstall-agent|token` on the Mac with a deprecation notice; brew hints.
+- 128 tests, 126 pass, 2 skipped on purpose.
+
+### 2026-10-20: M1 wave 1 merged (c2fbdaf)
+- W1: `exec.js` (`spawnTool`, `runInteractive`, `which`, `agentEnv` with `extraPath`), `paths.js`, `runtime.js` (status file), `macinfo.js`.
+- W2: fake Mac tools for the M1 commands, with shared fake state.
+- W3: package 0.5.0 with two bins, the formula template, `render-formula.mjs`, `install.sh`, `release.yml`, `scripts/test.mjs`.
+
+### 2026-10-20: M1 planned
+- Decisions:
+  - idb_companion is installed by `setup`, not the formula
+  - the tap is updated by direct commit with `TAP_TOKEN`
+  - no npm publishing
+  - commit M0 on its own, keeping the maintainer's edits out
+- The Mac agent stays Node for now; revisit in M6. The Windows client moves to Rust in M2.
+
+### 2026-10-20: M0 done in code (998683b)
+- Fake-tool test harness and CI.
+- `docs/protocol.md` and PROTOCOL = 1.
+- Expo moved into `src/agent/recipes/`.
+- LICENSE, SECURITY, CODE_OF_CONDUCT, CONTRIBUTING, issue and PR templates.
+- Code review done. Still open: the CI run and the Mac checklist.
+- Maintainer to-dos on GitHub: turn on private vulnerability reporting, create the `framework` label.
+- Review findings in the maintainer's own uncommitted window edits were reported, not fixed:
+  - `viewer.rs:1658`: Ctrl+V during a live reconnect drops the paste
+  - `viewer.rs:1657`: plain-text paste is typed key by key, so iOS autocorrect rewrites it
+  - `viewer.rs:322`: `keep_aspect` near the toolbar-stacking threshold
+  - `chrome.rs:112`: duplicated measure code

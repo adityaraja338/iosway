@@ -19,6 +19,7 @@ Usage: devbridge-agent <command> [options]
 
 Getting started:
   setup [--check] [--yes]    Check this Mac and fix what's missing (Xcode, simulators, CocoaPods)
+        [--download]         With --yes, also download the iOS Simulator runtime (about 8 GB)
   pair                       Show the command to run on your Windows PC
   status                     Is the agent running? Version, port, paired PC
   doctor                     Check everything, change nothing
@@ -47,7 +48,9 @@ export async function main(argv = []) {
     console.log(VERSION);
     return 0;
   }
-  if (argv.length === 0 || argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+  // Commands with their own usage text get --help passed through.
+  const ownHelp = ['clean'].includes(argv[0]);
+  if (argv.length === 0 || argv[0] === 'help' || (!ownHelp && (argv.includes('--help') || argv.includes('-h')))) {
     process.stdout.write(HELP);
     return 0;
   }
@@ -172,7 +175,8 @@ async function serveCmd(args) {
   // One agent at a time: a second one (a terminal while brew runs it, say) steps aside.
   const prev = readStatus();
   if (prev && prev.pid !== process.pid && pidAlive(prev.pid) && prev.port && await agentHealth(prev.port)) {
-    console.log(`Another devbridge agent is already running (pid ${prev.pid}, port ${prev.port}, started by ${prev.manager || 'unknown'}).`);
+    const how = { brew: 'by brew services', launchd: 'by the LaunchAgent', foreground: 'in a terminal' }[prev.manager] || 'elsewhere';
+    console.log(`Another devbridge agent is already running ${how} (pid ${prev.pid}, port ${prev.port}).`);
     return 0;
   }
 

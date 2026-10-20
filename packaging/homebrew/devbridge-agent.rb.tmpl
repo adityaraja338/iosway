@@ -20,9 +20,11 @@ class DevbridgeAgent < Formula
     # std_npm_args packs the source and runs `npm install --global --prefix=libexec`,
     # so the package lands in libexec/lib/node_modules/devbridge and npm links its
     # bins into libexec/bin. Only the agent bin goes on the user's PATH; the
-    # Windows-side `devbridge` CLI stays inside libexec.
+    # Windows-side `devbridge` CLI stays inside libexec. A wrapper rather than a
+    # symlink, so the command runs on brew's node even when nvm or volta put an
+    # older node first on PATH (the bin's shebang is `env node`).
     system "npm", "install", *std_npm_args
-    bin.install_symlink libexec/"bin/devbridge-agent"
+    (bin/"devbridge-agent").write_env_script libexec/"bin/devbridge-agent", PATH: "#{Formula["node"].opt_bin}:$PATH"
   end
 
   def caveats

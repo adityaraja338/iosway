@@ -5,8 +5,13 @@ the Node CLI (`src/cli.js`, `src/client/`) and the native Windows window
 (`desktop/`). It is written from the code; if the two disagree, the code wins and
 this file needs fixing.
 
-Protocol version described here: **1** (devbridge 0.4.0). Items marked
+Protocol version described here: **1** (devbridge 0.4.0, unchanged in 0.5.0). Items marked
 **(unverified)** are read from the code but not confirmed against a real Mac.
+
+Since 0.5.0 the agent ships as its own command, `devbridge-agent` (Homebrew
+formula `devbridge-agent`), and the server runs as `devbridge-agent serve`
+(`src/agent/cli.js`, which calls `startAgent` in `src/agent/server.js`). The
+protocol didn't change.
 
 ## Transport
 
@@ -91,7 +96,7 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | No auth. | `{ "ok": true, "name": "devbridge-agent", "version": "0.4.0", "protocol": 1, "platform": "darwin" }` |
+| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether an agent is running: `devbridge-agent status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a devbridge agent already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "devbridge-agent", "version": "0.5.0", "protocol": 1, "platform": "darwin" }` |
 | `POST /pair` | `{ "force"?: bool }` (64 KiB limit). | `{ "ok": true, "previous": "<old PC name>" \| null }` |
 | `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, axe, idbCompanion, hostApp, live, pairedWith, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the agent is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. |
 | `GET /devices[?all]` | `all` (any value) includes non-iOS runtimes. | `{ "devices": [device, ...] }`, newest runtime first. |

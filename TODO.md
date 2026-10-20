@@ -2,7 +2,7 @@
 
 Milestones in priority order. We work on one at a time; the next starts when the current one is signed off on a real Mac. Tags in brackets say what area an item belongs to.
 
-**Next up:** M0. Safety net and seams.
+**Next up:** M1: CI on a Mac, the tap repo, first release, then the Mac checklist.
 
 ---
 
@@ -47,18 +47,22 @@ The generic part is already most of devbridge: sync, remote build, install and l
 Goal: `brew install`, `brew services start`, and the Mac is ready.
 Done when: a clean Mac goes from nothing to a running agent with `brew` (or the one-line script) and `devbridge-agent setup`, and survives a reboot.
 
-- [ ] [packaging] Move the Mac half of `src/cli.js` into `bin/devbridge-agent.js` (`serve`, `token`, `pair`, `setup`, `doctor`, `status`, `clean`).
-- [ ] [packaging] Publish the agent as its own package (`devbridge-agent`): `src/agent`, `src/common.js`, `proto/`.
-- [ ] [brew] Tap repo `homebrew-devbridge` with a `devbridge-agent` formula: `depends_on "node"`, `"cocoapods"`, `"facebook/fb/idb-companion"`; npm install into `libexec`.
-- [ ] [brew] `service` block so `brew services start devbridge-agent` runs it as a user LaunchAgent; drop or wrap `src/agent/launchd.js`.
-- [ ] [brew] Check that `agentEnv()` finds `xcrun`, `pod` and `idb_companion` under brew services (`std_service_path_env`); keep `DEVBRIDGE_EXTRA_PATH` for rbenv/asdf.
-- [ ] [brew] One log location (brew's `var/log` or `~/Library/Logs`), and the README's troubleshooting section updated.
-- [ ] [setup] `devbridge-agent setup`: Xcode selected (`xcode-select`), license accepted and first launch done (`xcodebuild -runFirstLaunch`), an iOS runtime present (`xcodebuild -downloadPlatform iOS`), CocoaPods and idb_companion working, a default simulator created. Asks for sudo only where needed.
-- [ ] [setup] One-line install for people without Homebrew: installs Homebrew if missing, then the formula, starts the service and runs `devbridge-agent pair`.
-- [ ] [setup] `doctor` checks Xcode at runtime (not in the formula), "Wake for network access", and warns when a reboot would leave the Mac at the login screen (no auto-login, FileVault on).
-- [ ] [setup] Keep the Mac awake while a PC is connected or a build runs (a `caffeinate -i` assertion).
-- [ ] [setup] `devbridge-agent clean`: old builds, `DerivedData`, unavailable simulators, with a disk-space summary.
-- [ ] [docs] README setup steps for brew.
+- [x] [packaging] Move the Mac half of `src/cli.js` into `bin/devbridge-agent.js` and `src/agent/cli.js` (`serve`, `token`, `pair`, `setup`, `doctor`, `status`, `clean`, plus `install`, `uninstall`, `logs` and `--json`). On the Mac, `devbridge agent`, `install-agent`, `uninstall-agent` and `token` forward to it with a notice until 0.6.
+- [x] [packaging] Ship the agent as `devbridge-agent`: one package with two bins and one version (0.5.0). The formula installs the `npm pack` tgz from the GitHub release instead of an npm package.
+- [x] [brew] `devbridge-agent` formula (template in `packaging/homebrew/`, filled by `scripts/render-formula.mjs`): `depends_on "node"` and `"cocoapods"`; npm install into `libexec`. idb_companion isn't a dependency, so a broken third-party tap can't break `brew install`; `setup` installs it.
+- [ ] [brew] Tap repo `adityaraja338/homebrew-devbridge` and the `TAP_TOKEN` secret. Not created yet; `release.yml` updates the tap once they exist.
+- [x] [brew] `service` block so `brew services start devbridge-agent` runs it as a user LaunchAgent; `launchd.js` replaced by `service.js` (`install`/`uninstall` without Homebrew).
+- [x] [brew] `agentEnv()` puts `DEVBRIDGE_EXTRA_PATH`, `agent.json` `extraPath` (for rbenv/asdf), Homebrew and Node's folder first on PATH.
+- [ ] [brew] Check on a real Mac in CI that the installed formula finds `xcrun`, `pod` and `idb_companion` under brew services (`std_service_path_env`, the `std_npm_args` layout). Not verified yet.
+- [x] [brew] One log location, `~/Library/Logs/devbridge-agent.log` (rotated at 10 MB), and the README's troubleshooting section updated.
+- [x] [setup] `devbridge-agent setup`: Xcode selected (`xcode-select`), license accepted and first launch done (`xcodebuild -runFirstLaunch`), an iOS runtime present (`xcodebuild -downloadPlatform iOS`), CocoaPods and idb_companion working, a default simulator created, the service started, the old LaunchAgent removed. Asks for sudo once, only where needed.
+- [x] [setup] One-line install (`install.sh`) for people without Homebrew: installs Homebrew if missing, then the formula, runs setup, starts the service and runs `devbridge-agent pair`.
+- [x] [setup] `doctor` checks Xcode at runtime (not in the formula), "Wake for network access", disk space, and warns when a reboot would leave the Mac at the login screen (no auto-login, FileVault on). It warns only; configuring auto-login is left to the user.
+- [x] [setup] Keep the Mac awake while a PC is connected or a sync or build runs (a `caffeinate -i` assertion, released 2 minutes after).
+- [x] [setup] `devbridge-agent clean`: old builds, `DerivedData`, unavailable simulators, with a disk-space summary.
+- [x] [setup] One agent at a time: a second `serve` steps aside, and `install` refuses when Homebrew manages the agent.
+- [x] [docs] README setup steps for brew, the Mac commands, and moving from `install-agent`; CONTRIBUTING for testing the formula and releasing.
+- [ ] [release] First release, v0.5.0, once the tap exists; then the Mac checklist (install, setup twice, reboot, keep-awake, clean, moving from `install-agent`).
 
 ## M2. Rust client core and optional CLI
 
@@ -82,7 +86,7 @@ Done when: pairing a new PC takes no typing besides the code, and a fresh Window
 - [ ] [pairing] Pairing by short code: `devbridge-agent pair` opens a pairing window (about 2 minutes) and shows a 6-digit code; on the PC, pick the Mac and type the code.
 - [ ] [pairing] Limit attempts (about 3 wrong codes closes the window) and make codes single-use.
 - [ ] [pairing] On success the agent issues a per-PC token that the client stores; the user never sees it. Replaces the single global token in `agent.json`.
-- [ ] [pairing] `devbridge-agent unpair` / list paired PCs; keep the one-PC-at-a-time rule and `--force`.
+- [ ] [pairing] `devbridge-agent unpair` / list paired PCs, and token rotation; keep the one-PC-at-a-time rule and `--force`.
 - [ ] [network] Tunnel Metro over the agent connection: the agent listens on the Mac's `localhost:8081` and forwards each TCP connection to Metro on the PC, so the dev client opens `http://localhost:8081`. Removes the 8081 firewall rule, the "network must be Private" step and the wrong-NIC problem (VPN, WSL, Hyper-V). Keep direct LAN mode as an option.
 - [ ] [network] `devbridge reverse 3000`: the same tunnel for backend ports, like `adb reverse`, so `localhost:3000` in the iOS app reaches the PC.
 - [ ] [network] In direct mode: pick the PC address on the interface that routes to the Mac.
@@ -108,6 +112,10 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`devbridge-agent clean`).
 - [ ] [installer] Tauri's MSI/NSIS built in CI, signed exes, Windows Firewall rule added where still needed, auto-update, "Add the CLI to PATH" option. Published on winget.
 - [ ] [gui] Retire the Node client and the browser viewer (`src/client/view.js`, `viewer.html`).
+- [ ] [setup] Install Xcode for the user (`setup` only says to get it from the App Store today). Moved from M1.
+- [ ] [setup] Offer to turn on automatic login, where FileVault allows it (`doctor` only warns today). Moved from M1.
+- [ ] [setup] Delete old simulator runtimes in `devbridge-agent clean` (today: Xcode > Settings > Components). Moved from M1.
+- [ ] [packaging] Publish to npm, if still useful once the Node client is retired. Moved from M1.
 
 ## M5. AI agents drive the simulator
 
