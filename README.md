@@ -28,7 +28,6 @@ On the Mac:
 - Xcode with an iOS simulator runtime (Xcode 26 or 27; Device Hub is supported). Install Xcode from the App Store yourself; `devbridge-agent setup` does the rest, including the runtime.
 - Homebrew. The one-line installer below installs it if it's missing.
 - Node.js and CocoaPods come with the Homebrew formula. idb_companion, for the real-time simulator window, is installed by `devbridge-agent setup`.
-- Optional: AXe as a slower fallback for the window (`brew install cameroncooke/axe/axe`)
 - Remote Login does not need to be enabled; the agent uses its own port
 
 On the Windows PC:
@@ -287,7 +286,7 @@ Several windows can watch the same simulator; they share one stream. The compani
 
 ### Fallback mode
 
-If idb_companion isn't installed or can't start, the window switches to the older AXe mode automatically and says why. That mode is much slower: around 10 frames per second, and drags are sent as one swipe when you release the mouse.
+If the live video can't start, the window switches to a fallback mode automatically and says why. It shows simctl screenshots, a few frames per second, and drags are sent as one swipe when you release the mouse. Touch and typing in that mode still go through idb_companion, so without idb_companion the window is view-only.
 
 Current limits in live mode: pinch and other two-finger gestures aren't supported yet, and typing uses a US keyboard layout.
 
@@ -326,9 +325,9 @@ To skip more files, add a `.devbridgeignore` file at the project root with one p
 
 **Touches don't land.** Make sure the Mac's agent and idb_companion are up to date (`brew upgrade idb-companion`), since Xcode releases change the input path. The agent log records each HID error.
 
-**The simulator window says "view only".** AXe isn't installed on the Mac, or the agent can't find it. Install it with `brew install cameroncooke/axe/axe`, then restart the agent (`brew services restart devbridge-agent`).
+**Touches and typing do nothing in fallback mode.** idb_companion isn't installed on the Mac, or can't start. Run `devbridge-agent setup` on the Mac (or `brew install facebook/fb/idb-companion`), then restart the agent (`brew services restart devbridge-agent`).
 
-**The window shows no picture.** Run `devbridge stream-test` on Windows. It checks the live stream without the window and prints what the Mac reports. If AXe starts but sends no frames, the agent switches to slower simctl screenshots after 8 seconds, so you still get a picture (touch keeps using AXe). The Mac logs every stream event to `~/Library/Logs/devbridge-agent.log`.
+**The window shows no picture.** Run `devbridge stream-test` on Windows. It checks the fallback stream (simctl screenshots) without the window and prints what the Mac reports. The Mac logs every stream event to `~/Library/Logs/devbridge-agent.log`.
 
 **The window stays on "Connecting".** Run `devbridge doctor`, and make sure you're logged in on the Mac (the agent runs in your user session). On the Mac, `devbridge-agent status` shows whether the agent is running.
 
