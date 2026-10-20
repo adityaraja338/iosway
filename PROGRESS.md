@@ -42,6 +42,12 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-20: M2 wave 1 running (base ff7f173)
+- W1: core connection (client, ws, session, run stream, metro, time) and mock-agent tests.
+- W2: core sync plus golden parity tests against Node (`scripts/client-golden.mjs`). Implements match-Node for reparse points, pending the maintainer (Q7), and adds `sync::onedrive_root` for a warning.
+- W3: CI (`rust-windows` replaces `desktop`; new `rust-linux`), the release Windows zip, `packaging/windows/install.ps1`, version 0.6.0.
+- If this session ends: check `git worktree list` for the agents worktrees. A finished one has its changes uncommitted in its worktree; merge them as the "How the work is run" section says.
+
 ### 2026-10-20: M2 started
 - Branch `m2-rust-core` from c19b7ab. Plan written: `docs/plans/m2-rust-core.md` (decisions at the bottom: drop the browser viewer; 0.6.0 and remove the Mac forwarding; OneDrive/reparse-point question pending with the maintainer, needed before W2 finishes).
 - Next: W0 workspace skeleton (one agent), then wave 1 (W1 core connection, W2 sync + golden, W3 CI/release/installer).
