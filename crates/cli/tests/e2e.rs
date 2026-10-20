@@ -114,12 +114,22 @@ fn kill_tree(child: &mut Child) {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
-        // The agent runs in its own process group (see TestAgent::start).
+        // The agent runs in its own process group (see TestAgent::start); kill
+        // the whole group, or the tools it started outlive it and hold its
+        // pipes open. (CI on Linux showed `kill -KILL -<pgid>` leaving them
+        // running, so the group is named in two unambiguous ways.)
         #[cfg(unix)]
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{}", child.id())])
-            .stderr(Stdio::null())
-            .status();
+        {
+            let pgid = child.id().to_string();
+            let _ = Command::new("pkill")
+                .args(["-KILL", "-g", &pgid])
+                .stderr(Stdio::null())
+                .status();
+            let _ = Command::new("kill")
+                .args(["-s", "KILL", "--", &format!("-{pgid}")])
+                .stderr(Stdio::null())
+                .status();
+        }
         let _ = child.kill();
         let end = Instant::now() + Duration::from_millis(500);
         while Instant::now() < end {

@@ -422,6 +422,8 @@ jobs:
               pkill -9 -f 'devbridge-agent.js|bin/devbridge.js|target/debug/devbridge|test/fakes/' || true
             fi
           done
+          left=$(ps -eo pid,pgid,etime,args | grep -E 'test/fakes/|devbridge-agent.js' | grep -v grep || true)
+          if [ -n "$left" ]; then echo "::warning::processes left running after the e2e tests"; echo "$left"; fi
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()

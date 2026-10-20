@@ -47,8 +47,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
             Some(v) if !v.is_empty() => PathBuf::from(v),
             _ => PathBuf::from(screenshot_name()),
         };
-        // Node's path.resolve: absolute and normalised.
-        let file = std::path::absolute(cwd.join(name))?;
+        let file = resolve(&std::path::absolute(&cwd)?, &name);
         std::fs::write(&file, png).map_err(|e| open_error(&e, &file))?;
         out::ok(format!("Saved {}", file.display()));
         return Ok(0);
@@ -73,6 +72,25 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
 
 /// A file that couldn't be written, in Node's words (`fs.writeFileSync`'s error
 /// message): "ENOENT: no such file or directory, open '<file>'".
+/// Node's `path.resolve(cwd, name)`: `name` against the absolute `cwd`, with
+/// `.` and `..` worked out by hand (`std::path::absolute` keeps `..` on Unix).
+fn resolve(cwd: &Path, name: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in cwd.join(name).components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
 fn open_error(e: &std::io::Error, file: &Path) -> Error {
     use std::io::ErrorKind;
     let what = match e.kind() {
@@ -95,6 +113,27 @@ fn read_payload(path: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_like_node() {
+        let root = if cfg!(windows) { r"C:\" } else { "/" };
+        let cwd = Path::new(root).join("app").join("sub");
+        let at = |parts: &[&str]| parts.iter().fold(PathBuf::from(root), |p, s| p.join(s));
+        assert_eq!(
+            resolve(&cwd, Path::new("../up.png")),
+            at(&["app", "up.png"])
+        );
+        assert_eq!(
+            resolve(&cwd, Path::new("./a/./b.png")),
+            at(&["app", "sub", "a", "b.png"])
+        );
+        assert_eq!(
+            resolve(&cwd, Path::new("../../../../x.png")),
+            at(&["x.png"])
+        );
+        let abs = at(&["other", "y.png"]);
+        assert_eq!(resolve(&cwd, &abs), abs);
+    }
 
     #[test]
     fn write_errors_as_node_says_them() {
