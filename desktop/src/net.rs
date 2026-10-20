@@ -181,7 +181,7 @@ pub async fn set_pasteboard(client: &reqwest::Client, cfg: &Config, udid: &str, 
 }
 
 // What an agent from before rotation, recording and the shared clipboard says to them, explained.
-pub const OLD_AGENT: &str = "The devbridge agent on the Mac is too old for this. Copy this devbridge folder to the Mac, run npm install -g . there, and restart the agent.";
+pub const OLD_AGENT: &str = "The devbridge agent on the Mac is too old for this. Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent";
 
 // ---- WebSockets ----------------------------------------------------------------
 
@@ -226,7 +226,7 @@ async fn connect_ws(cfg: &Config, path: &str) -> Result<Ws, ConnectError> {
                 .unwrap_or_else(|| format!("The Mac answered HTTP {status}."));
             match status {
                 401 | 403 => Err(ConnectError::Refused(msg)),
-                404 => Err(ConnectError::Other("The Mac runs an older devbridge agent. Update it on the Mac and restart the agent.".into())),
+                404 => Err(ConnectError::Other("The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent".into())),
                 _ => Err(ConnectError::Other(msg)),
             }
         }
@@ -334,7 +334,7 @@ async fn check_hello(ws: &mut Ws) -> Hello {
     if theirs == PROTOCOL || theirs == 0 {
         Hello::Compatible
     } else if theirs < PROTOCOL {
-        Hello::Mismatch(format!("The Mac runs devbridge {version} (protocol {theirs}). Update it to {mine} and restart the agent."))
+        Hello::Mismatch(format!("The Mac runs devbridge {version} (protocol {theirs}). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent"))
     } else {
         Hello::Mismatch(format!("This PC runs devbridge {mine} but the Mac expects protocol {theirs}. Update devbridge on this PC."))
     }

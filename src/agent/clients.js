@@ -27,7 +27,7 @@ export const isConnected = () => sessions.size > 0;
 
 // Returns null when the request may go ahead, otherwise the reason it can't.
 export function rejectReason(client) {
-  if (!client) return 'This PC runs an older devbridge. Update it (npm install -g .) and run "devbridge pair" again.';
+  if (!client) return 'This PC runs an older devbridge. Update devbridge on this PC and run "devbridge pair" again.';
   if (!bound) {
     // First PC after upgrading from a version without pairing records.
     bind(client);

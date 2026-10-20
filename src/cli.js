@@ -21,11 +21,7 @@ async function stayConnected(cfg, whenLost) {
 
 const HELP = `devbridge ${VERSION} — use your Mac's iOS Simulator from Windows
 
-On the Mac:
-  devbridge agent [--port 7878]     Run the agent in this terminal
-  devbridge install-agent           Run the agent in the background at login
-  devbridge uninstall-agent         Remove the background agent
-  devbridge token                   Show the pairing command again
+On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-agent (see README)
 
 On Windows (inside your Expo project):
   devbridge pair <mac-ip> <token>   Connect this PC to the Mac (the Mac works with one PC)
@@ -62,10 +58,7 @@ On Windows (inside your Expo project):
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   switch (cmd) {
-    case 'agent': return agentCmd(rest);
-    case 'install-agent': return installAgentCmd();
-    case 'uninstall-agent': return uninstallAgentCmd();
-    case 'token': return tokenCmd();
+    case 'agent': case 'install-agent': case 'uninstall-agent': case 'token': return macCmd(cmd, rest);
     case 'pair': return pairCmd(rest);
     case 'doctor': return doctorCmd(rest);
     case 'devices': return devicesCmd(rest);
@@ -82,39 +75,25 @@ export async function main(argv) {
 
 // ---- Mac side -------------------------------------------------------------
 
-async function agentCmd(args) {
-  const { values } = parseArgs({ args, options: { port: { type: 'string' } } });
-  const { startAgent } = await import('./agent/server.js');
-  startAgent({ port: values.port });
-}
+// The Mac agent is its own command now (devbridge-agent, from Homebrew). Until
+// 0.6 the old names forward to it on a Mac, and say where it went elsewhere.
+const AGENT_COMMANDS = { agent: 'serve', 'install-agent': 'install', 'uninstall-agent': 'uninstall', token: 'token' };
 
-async function installAgentCmd() {
-  const { installLaunchAgent } = await import('./agent/launchd.js');
-  const { plistPath, logPath } = await installLaunchAgent();
-  console.log(color.green('Agent installed and started.'));
-  console.log(`  LaunchAgent: ${plistPath}\n  Log: ${logPath}`);
-  await tokenCmd();
-}
-
-async function uninstallAgentCmd() {
-  const { uninstallLaunchAgent } = await import('./agent/launchd.js');
-  const { plistPath } = await uninstallLaunchAgent();
-  console.log(`Removed ${plistPath}`);
-}
-
-async function tokenCmd() {
-  const os = await import('node:os');
-  const { loadAgentConfig } = await import('./agent/state.js');
-  const { pairedClient } = await import('./agent/clients.js');
-  const cfg = loadAgentConfig();
-  const addrs = Object.values(os.networkInterfaces()).flat()
-    .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
-  const paired = pairedClient();
-  if (paired) console.log(`\nPaired PC: ${paired.name} (since ${paired.pairedAt}). Pairing another PC replaces it.`);
-  console.log('\nPair from your Windows PC with:');
-  for (const a of addrs.length ? addrs : ['<mac-ip>']) {
-    console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${cfg.port !== DEFAULT_PORT ? ` --port ${cfg.port}` : ''}`));
+async function macCmd(cmd, rest) {
+  if (process.platform !== 'darwin') {
+    console.error(color.red(`"devbridge ${cmd}" runs on the Mac. Install the agent there with: brew install adityaraja338/devbridge/devbridge-agent`));
+    process.exitCode = 1;
+    return;
   }
+  const mapped = AGENT_COMMANDS[cmd];
+  console.error(color.yellow(`"devbridge ${cmd}" is deprecated and will be removed in 0.6. Use: devbridge-agent ${mapped}`));
+  let agent;
+  try {
+    agent = await import('./agent/cli.js');
+  } catch (err) {
+    throw new Error(`Couldn't load the Mac agent (${err.message}). Install it with: brew install adityaraja338/devbridge/devbridge-agent`);
+  }
+  process.exitCode = await agent.main([mapped, ...rest]);
 }
 
 // ---- Windows side ---------------------------------------------------------

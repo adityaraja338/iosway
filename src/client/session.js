@@ -31,7 +31,7 @@ export function openSession(cfg, { reconnect = false, onState = () => {} } = {})
     sock.on('unexpected-response', (_req, res) => {
       const msg = decodeURIComponent(res.headers['x-devbridge-error'] || '') || `The Mac answered HTTP ${res.statusCode}.`;
       if (res.statusCode === 401 || res.statusCode === 403) refused = msg;
-      else if (res.statusCode === 404) refused = 'The Mac runs an older devbridge agent. Update it on the Mac and restart the agent.';
+      else if (res.statusCode === 404) refused = 'The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent';
       sock.terminate();
     });
     sock.on('message', (data) => {

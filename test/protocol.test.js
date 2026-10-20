@@ -17,5 +17,5 @@ test('a newer agent asks to update this PC', () => {
 });
 
 test('an older versioned agent asks to update the Mac', { skip: PROTOCOL < 2 && 'needs PROTOCOL >= 2' }, () => {
-  assert.match(protocolProblem({ version: '0.4.0', protocol: PROTOCOL - 1 }), /Update it to .* and restart the agent/);
+  assert.match(protocolProblem({ version: '0.4.0', protocol: PROTOCOL - 1 }), /brew upgrade devbridge-agent && brew services restart devbridge-agent/);
 });
