@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use devbridge_core::devices::match_device;
 use devbridge_core::types::Device;
-use devbridge_core::windows_state::{OpenWindow, WindowsState};
+use devbridge_core::windows_state::{most_recent, OpenWindow, WindowsState};
 use devbridge_core::{Client, ConfigStore, Error, Result};
 
 use crate::args::{self, flag, value, Opt};
@@ -109,17 +109,6 @@ fn open_windows(store: &ConfigStore) -> Vec<OpenWindow> {
         }
         _ => Vec::new(),
     }
-}
-
-/// The most recent window (ties to the first, as Node's stable sort).
-fn most_recent(open: &[OpenWindow]) -> Option<&OpenWindow> {
-    let mut best: Option<&OpenWindow> = None;
-    for w in open {
-        if best.is_none_or(|b| w.last_active > b.last_active) {
-            best = Some(w);
-        }
-    }
-    best
 }
 
 /// The decision of `viewCmd`, given the open windows and, when they were

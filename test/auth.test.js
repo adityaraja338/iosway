@@ -43,3 +43,11 @@ test('a new agent token never starts with "-", so `devbridge pair <ip> <token>` 
     assert.match(token, /^[A-Za-z0-9_][A-Za-z0-9_-]{31}$/);
   }
 });
+
+test('the pair command puts an old token that starts with "-" after "--"', async () => {
+  const { pairCommand } = await import('../src/agent/state.js');
+  assert.equal(pairCommand('10.0.0.5', 'abc', 7878), 'devbridge pair 10.0.0.5 abc');
+  assert.equal(pairCommand('10.0.0.5', 'abc', 7979), 'devbridge pair 10.0.0.5 abc --port 7979');
+  assert.equal(pairCommand('10.0.0.5', '-abc', 7878), 'devbridge pair 10.0.0.5 -- -abc');
+  assert.equal(pairCommand('10.0.0.5', '-abc', 7979), 'devbridge pair 10.0.0.5 --port 7979 -- -abc');
+});

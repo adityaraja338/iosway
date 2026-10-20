@@ -43,17 +43,24 @@ impl WindowsState {
             .collect()
     }
 
-    /// The most recently active window that shows a device. Ties go to the
-    /// first in the file, as Node's stable sort does.
+    /// The most recently active window that shows a device (see [`most_recent`]).
     pub fn most_recent(&self) -> Option<&OpenWindow> {
-        let mut best: Option<&OpenWindow> = None;
-        for w in self.with_device() {
-            if best.is_none_or(|b| w.last_active > b.last_active) {
-                best = Some(w);
-            }
-        }
-        best
+        most_recent(self.with_device())
     }
+}
+
+/// The most recently active of `windows`. Ties go to the first, as Node's
+/// stable sort does.
+pub fn most_recent<'a>(
+    windows: impl IntoIterator<Item = &'a OpenWindow>,
+) -> Option<&'a OpenWindow> {
+    let mut best: Option<&OpenWindow> = None;
+    for w in windows {
+        if best.is_none_or(|b| w.last_active > b.last_active) {
+            best = Some(w);
+        }
+    }
+    best
 }
 
 #[cfg(test)]

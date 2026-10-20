@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as tar from 'tar';
 import { WebSocketServer } from 'ws';
-import { DEFAULT_PORT, PROTOCOL, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
+import { PROTOCOL, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
 import * as awake from './awake.js';
 import * as build from './build.js';
 import * as clients from './clients.js';
@@ -19,7 +19,7 @@ import { agentHealth, isAgentHealth, writeStatus } from './runtime.js';
 import * as screen from './screen.js';
 import { retireLegacyJob } from './service.js';
 import * as sim from './sim.js';
-import { agentHome, loadAgentConfig, loadState, projectPaths, saveState } from './state.js';
+import { agentHome, loadAgentConfig, loadState, pairCommand, projectPaths, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
 
@@ -505,7 +505,7 @@ export function startAgent({ port } = {}) {
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
     console.log('\nPair from your Windows PC with:');
     for (const a of addrs.length ? addrs : ['<mac-ip>']) {
-      console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${boundPort !== DEFAULT_PORT ? ` --port ${boundPort}` : ''}`));
+      console.log(color.cyan(`  ${pairCommand(a, cfg.token, boundPort)}`));
     }
   });
   return server;

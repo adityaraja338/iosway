@@ -172,7 +172,9 @@ manifest with 400 `Unsafe path: <p>` if any path fails `isSafeRelPath`:
    the manifest and counts them in `deleted`. `need` is saved as the project's
    pending list.
 2. If `need` is not empty, `POST /sync/upload?project=<id>` with a gzip tar of
-   exactly those files, paths relative to the project root. The agent extracts it
+   exactly those files, paths relative to the project root. Clients drop any path
+   in `need` that wasn't in their manifest, so an agent can't ask for a file from
+   outside the project. The agent extracts it
    with node-tar in strict mode (which refuses entries that escape the folder),
    then records hash, size and mtime for each pending path that now exists.
 

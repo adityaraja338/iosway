@@ -5,7 +5,7 @@ Read this first if you are picking up the work in a new session. It says where t
 ## Where things are
 
 - **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
-- **Current milestone:** M2, the Rust client core and `devbridge.exe` (plan: `docs/plans/m2-rust-core.md`). M1 is done in code but not signed off: its CI run, tap repo, v0.5.0 tag and Mac checklist are with the maintainer (plan: `docs/plans/m1-brew-agent.md`).
+- **Current milestone:** M2, the Rust client core and `devbridge.exe` (plan: `docs/plans/m2-rust-core.md`). It is done in code and reviewed; its CI run, the v0.6.0 tag and the checklist are with the maintainer. M1 is done in code but not signed off either: its CI run, tap repo, v0.5.0 tag and Mac checklist are with the maintainer (plan: `docs/plans/m1-brew-agent.md`).
 - **Branches:**
   - `m0-foundations`: M0, one commit (998683b). Not merged to `main`.
   - `m1-brew-agent`: M0 plus the M1 WIP commits (latest c19b7ab).
@@ -30,17 +30,23 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Next steps
 
-1. (done) M1 wave 3 merged and committed.
-2. (done) M1 code review, and its fixes merged.
-3. Hand over to the maintainer:
-   - push `m1-brew-agent` so CI runs (the `macos-agent` job installs the formula on a real Mac)
-   - create the tap repo `adityaraja338/homebrew-devbridge` and the `TAP_TOKEN` secret
-   - tag `v0.5.0`
-   - run the M1 Mac checklist (`docs/plans/m1-brew-agent.md`)
-4. Still open from M0: the CI run and the M0 Mac checklist (in the M0 section of TODO.md).
-5. After M1 is signed off: plan M2 (Rust client core and the `devbridge.exe` CLI).
+1. (done) M2 in code: waves 0–3, the code review and its fixes.
+2. Hand over to the maintainer:
+   - **M1:** push `m1-brew-agent` for CI, create the tap repo and `TAP_TOKEN`, tag `v0.5.0`, and run the Mac checklist (`docs/plans/m1-brew-agent.md`)
+   - **M2:** push `m2-rust-core` for CI (`rust-windows`, `rust-linux`, and the `devbridge-windows-x64` artifact), tag `v0.6.0` after v0.5.0, and run the checklist (`docs/plans/m2-rust-core.md` section 7)
+3. Still open from M0: the CI run and the M0 Mac checklist.
+4. After M2 is signed off: plan M3 (discovery, code pairing, the Metro tunnel).
 
 ## Log
+
+### 2026-10-20: M2 code review (c19b7ab..51dd316), fixes merged
+- **Fixed:**
+  1. **Sync uploads:** both clients upload only paths from their own manifest. An agent's `need` could name `../x` or an absolute path (`Path::join` replaces the root), which would upload files from outside the project. New tests: core `protocol.rs` `sync_uploads_only_files_from_the_manifest`, and `test/sync.test.js` against a rogue server.
+  2. **Window `session_task`:** the watch channel could merge a quick Lost and reconnect into a single Online. Online after Online now shows the loss first.
+  3. **Old tokens starting with "-":** `pairCommand` (now in `src/agent/state.js`, used by `devbridge-agent pair` and `serve`) puts them after `--`, so no PC loses its pairing.
+  4. **install.ps1:** an install folder already on PATH but not first is moved to the front, so it comes before `%APPDATA%\npm`.
+  5. **Small fixes:** a misplaced comment in `http.js`; `windows_state::most_recent` shared with `cmd/view.rs`.
+- **Skipped:** `while_connected` waits LOSS_GRACE on local Io/Other errors too. Telling them apart would need core error tagging (transport errors are Io/Other as well), and the cost is a 1.5 s delay on rare local errors.
 
 ### 2026-10-20: M2 wave 3 merged (W7 5a61368, W6 next commit)
 - **W6** wrote `crates/cli/tests/e2e.rs`: 15 tests, Node vs Rust transcripts against a real agent. The fakes now do `simctl io screenshot` and `simctl spawn log stream`, and a `delay` state key makes a fake wait first.

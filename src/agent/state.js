@@ -16,6 +16,15 @@ export function newToken() {
   return token;
 }
 
+// The command a PC pairs with. A token from before newToken can still start with
+// "-", so it goes after "--" (both CLIs read what follows as positional).
+export function pairCommand(addr, token, port) {
+  const portArg = port !== DEFAULT_PORT ? ` --port ${port}` : '';
+  return token.startsWith('-')
+    ? `devbridge pair ${addr}${portArg} -- ${token}`
+    : `devbridge pair ${addr} ${token}${portArg}`;
+}
+
 export function loadAgentConfig() {
   const file = agentConfigFile;
   fs.mkdirSync(agentHome, { recursive: true });

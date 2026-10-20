@@ -118,18 +118,32 @@ pub async fn session_task(cfg: Config, ui: UiSink) {
     let session = Session::open(&cfg, Reconnect::Immediately);
     let mut states = session.watch();
     let mut last_offline: Option<String> = None;
+    let mut online = false;
     // The task ends after a final state (Refused), which has been seen by then.
     while states.changed().await.is_ok() {
         let state = states.borrow_and_update().clone();
         match state {
             SessionState::Connecting => {}
-            SessionState::Online { .. } => ui.send(UiEvent::Mac(MacState::Online)),
+            SessionState::Online { .. } => {
+                // The watch keeps only the latest state, so Online right after
+                // Online means a quick loss and reconnect came in between: the
+                // window still has to see the loss (it rebuilds its connections).
+                if online {
+                    let msg = "Lost the connection to the Mac.".to_string();
+                    last_offline = Some(msg.clone());
+                    ui.send(UiEvent::Mac(MacState::Offline(msg)));
+                }
+                online = true;
+                ui.send(UiEvent::Mac(MacState::Online));
+            }
             SessionState::Offline(Offline::Lost) => {
+                online = false;
                 let msg = "Lost the connection to the Mac.".to_string();
                 last_offline = Some(msg.clone());
                 ui.send(UiEvent::Mac(MacState::Offline(msg)));
             }
             SessionState::Offline(Offline::Unreachable(e)) => {
+                online = false;
                 if last_offline.is_none() {
                     let msg = format!("Can't reach the Mac at {}: {e}.", cfg.host);
                     last_offline = Some(msg.clone());

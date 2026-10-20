@@ -75,7 +75,10 @@ pub async fn sync_project(
     let (manifest, next_cache) = hash::manifest(root, &files, &cache).await?;
     next_cache.save(store, &id)?;
 
-    let res = client.sync_manifest(&id, &manifest).await?;
+    let mut res = client.sync_manifest(&id, &manifest).await?;
+    // Only files from the manifest are sent, whatever the agent asks for, so a
+    // path like "../x" or "C:\x" can't take a file from outside the project.
+    res.need.retain(|rel| manifest.contains_key(rel));
     if !res.need.is_empty() {
         on_event(SyncEvent::Uploading {
             count: res.need.len(),

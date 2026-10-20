@@ -2,7 +2,7 @@
 
 Milestones in priority order. We work on one at a time; the next starts when the current one is signed off on a real Mac. Tags in brackets say what area an item belongs to.
 
-**Next up:** M1: CI on a Mac, the tap repo, first release, then the Mac checklist.
+**Next up:** the maintainer steps for M1 (CI on a Mac, the tap repo, v0.5.0, the Mac checklist) and M2 (CI for the Windows exes, v0.6.0, the Windows checklist). Then M3.
 
 ---
 
@@ -69,12 +69,13 @@ Done when: a clean Mac goes from nothing to a running agent with `brew` (or the 
 Goal: the Windows side no longer needs Node for devbridge, and the window and the CLI share one core.
 Done when: `devbridge.exe` does everything the Node CLI does today, `devbridge-view.exe` runs on the core, and CI publishes prebuilt exes.
 
-- [ ] [core] Rust library crate `devbridge-core`: config, pairing, sync (ignore rules, hashing, tar upload), run ios with its build output stream, sim actions, logs, doctor. Ported from `src/client/*` and the Windows half of `src/cli.js` (about 900 lines).
-- [ ] [core] Keep `devbridge-core` free of Windows-only code, so a Linux client later only needs a new simulator window (the current one is Direct3D).
-- [ ] [cli] Optional `devbridge.exe` CLI on the core, same commands as today.
-- [ ] [core] `devbridge-view.exe` uses the core for config and the agent connection.
-- [ ] [tests] A test that runs the Rust client against the real agent (with fake tools).
-- [ ] [ci] Prebuilt `devbridge-view.exe` and `devbridge.exe` from CI; no Rust toolchain for users. The Node client stays until M4.
+- [x] [core] Rust library crate `devbridge-core`: config, pairing, sync (ignore rules, hashing, tar upload), run ios with its build output stream, sim actions, logs, doctor. Ported from `src/client/*` and the Windows half of `src/cli.js` (about 900 lines). Golden tests check the sync against Node.
+- [x] [core] Keep `devbridge-core` free of Windows-only code, so a Linux client later only needs a new simulator window (the current one is Direct3D). Windows-only bits are behind `cfg(windows)`; the `rust-linux` CI job builds it. Not yet run in CI.
+- [x] [cli] Optional `devbridge.exe` CLI on the core, same commands as today. The known differences are listed in PROGRESS.md.
+- [x] [core] `devbridge-view.exe` uses the core for config and the agent connection.
+- [x] [tests] A test that runs the Rust client against the real agent (with fake tools): `crates/cli/tests/e2e.rs`, Node vs Rust transcripts.
+- [x] [ci] Prebuilt `devbridge-view.exe` and `devbridge.exe` from CI; no Rust toolchain for users. The Node client stays until M4. `devbridge-windows-x64.zip` and `install.ps1`, in `ci.yml` and `release.yml`. Not run yet: needs the branch pushed and a tag.
+- [ ] [release] Push for CI, tag v0.6.0, then the M2 checklist on a Windows PC and a Mac (`docs/plans/m2-rust-core.md` section 7).
 
 ## M3. Connect without IPs, tokens or firewall rules
 
@@ -111,7 +112,7 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [gui] "Copy diagnostics": versions, doctor results and recent logs from both machines in one bundle.
 - [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`devbridge-agent clean`).
 - [ ] [installer] Tauri's MSI/NSIS built in CI, signed exes, Windows Firewall rule added where still needed, auto-update, "Add the CLI to PATH" option. Published on winget.
-- [ ] [gui] Retire the Node client and the browser viewer (`src/client/view.js`, `viewer.html`).
+- [ ] [gui] Retire the Node client (`src/client/`, the Windows half of `src/cli.js`). The browser viewer went in M2.
 - [ ] [setup] Install Xcode for the user (`setup` only says to get it from the App Store today). Moved from M1.
 - [ ] [setup] Offer to turn on automatic login, where FileVault allows it (`doctor` only warns today). Moved from M1.
 - [ ] [setup] Delete old simulator runtimes in `devbridge-agent clean` (today: Xcode > Settings > Components). Moved from M1.

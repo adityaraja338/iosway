@@ -3,10 +3,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { DEFAULT_PORT, VERSION, color } from '../common.js';
+import { VERSION, color } from '../common.js';
 import { BREW_LABEL, LEGACY_LABEL, LOG_FILE, isMac } from './paths.js';
 import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, writeStatus } from './runtime.js';
-import { loadAgentConfig } from './state.js';
+import { loadAgentConfig, pairCommand } from './state.js';
 
 // Exit codes (sysexits where one fits).
 const USAGE = 64;
@@ -117,7 +117,6 @@ async function runningAgent(port) {
   return isAgentHealth(h) ? h : null;
 }
 
-const pairCommand = (addr, token, port) => `devbridge pair ${addr} ${token}${port !== DEFAULT_PORT ? ` --port ${port}` : ''}`;
 
 function managerOf(env = process.env) {
   if (env.XPC_SERVICE_NAME === BREW_LABEL) return 'brew';

@@ -682,3 +682,52 @@ async fn metro_checks() {
         "{e:?}"
     );
 }
+
+#[tokio::test]
+async fn sync_uploads_only_files_from_the_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("app");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("package.json"), "{}").unwrap();
+    std::fs::write(project.join("a.js"), "a").unwrap();
+    std::fs::write(dir.path().join("secret.txt"), "secret").unwrap();
+    let outside = dir.path().join("secret.txt").to_string_lossy().into_owned();
+
+    let agent = MockAgent::http(move |req| {
+        match (req.method.as_str(), req.path.split('?').next().unwrap()) {
+            // An agent asking for more than it was offered.
+            ("POST", "/sync/manifest") => Reply::json(
+                200,
+                json!({ "need": ["a.js", "../secret.txt", outside, "missing.js"], "deleted": 0 }),
+            ),
+            ("POST", "/sync/upload") => Reply::json(200, json!({ "ok": true, "files": 1 })),
+            _ => support::not_found(req),
+        }
+    })
+    .await;
+    let client = Client::new(agent.config());
+    let store = devbridge_core::ConfigStore::at(dir.path().join("client"));
+    let r = devbridge_core::sync::sync_project(
+        &client,
+        &store,
+        &project,
+        devbridge_core::sync::SyncOptions { cng: true },
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.uploaded, 1);
+
+    let upload = agent
+        .requests()
+        .into_iter()
+        .find(|r| r.path.starts_with("/sync/upload"))
+        .expect("an upload");
+    let tar = flate2::read::GzDecoder::new(upload.body.as_slice());
+    let names: Vec<String> = tar::Archive::new(tar)
+        .entries()
+        .unwrap()
+        .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["a.js"]);
+}

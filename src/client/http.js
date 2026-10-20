@@ -71,8 +71,6 @@ export async function requestJson(cfg, method, pathname, opts) {
   return data;
 }
 
-// The address this PC uses to reach the Mac, which is also the address the
-// Mac should use to reach Metro on this PC.
 // A connection error, said the same way for every way of reaching the agent.
 function unreachable(cfg, err) {
   if (err.code === 'ECONNREFUSED' || err.code === 'EHOSTUNREACH' || err.code === 'ETIMEDOUT') {
@@ -81,6 +79,8 @@ function unreachable(cfg, err) {
   return err;
 }
 
+// The address this PC uses to reach the Mac, which is also the address the
+// Mac should use to reach Metro on this PC.
 export function localAddressTo(cfg) {
   return new Promise((resolve, reject) => {
     const sock = net.connect({ host: cfg.host, port: cfg.port, timeout: 5000 }, () => {

@@ -87,3 +87,39 @@ test('a committed ios/ folder is uploaded, node_modules still is not', async () 
   assert.equal(fs.existsSync(path.join(src, 'ios', 'DevbridgeSynced.xcworkspace', 'contents.xcworkspacedata')), true);
   assert.equal(fs.existsSync(path.join(src, 'node_modules')), false);
 });
+
+test('sync uploads only files from its manifest, whatever the agent asks for', async () => {
+  const http = await import('node:http');
+  const tar = await import('tar');
+  const root = agent.copyFixture('expo-cng', 'only-manifest');
+  const outside = path.join(path.dirname(root), 'secret.txt');
+  fs.writeFileSync(outside, 'secret');
+  let uploaded = null;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      res.setHeader('content-type', 'application/json');
+      if (req.url.startsWith('/sync/manifest')) {
+        res.end(JSON.stringify({ need: ['package.json', '../secret.txt', outside, 'missing.js'], deleted: 0 }));
+      } else {
+        uploaded = Buffer.concat(chunks);
+        res.end(JSON.stringify({ ok: true }));
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const rogue = { ...cfg, host: '127.0.0.1', port: server.address().port };
+    const r = await agent.client.sync.syncProject(rogue, root, { cng: true });
+    assert.equal(r.uploaded, 1);
+    const names = [];
+    await new Promise((resolve, reject) => {
+      const parser = new tar.Parser({ onReadEntry: (e) => { names.push(e.path); e.resume(); } });
+      parser.on('end', resolve).on('error', reject).end(uploaded);
+    });
+    assert.deepEqual(names, ['package.json']);
+  } finally {
+    server.close();
+  }
+});

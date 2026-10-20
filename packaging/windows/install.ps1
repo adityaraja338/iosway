@@ -192,13 +192,18 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         }
       } finally { $key.Close() }
     }
-    if (PathHas $userPath $installDir) {
-      Ok "$installDir is on your user PATH already"
+    # It must come first, before %APPDATA%\npm, so devbridge.exe wins over the
+    # Node CLI's devbridge.cmd. An entry further down is moved to the front.
+    $entries = @($userPath -split ';' | Where-Object { $_.Trim() -ne '' })
+    if ($entries.Count -gt 0 -and (Norm $entries[0]) -eq (Norm $installDir)) {
+      Ok "$installDir is first on your user PATH already"
     } else {
-      $rest = $userPath.Trim().Trim(';')
-      if ($rest) { $newPath = "$installDir;$rest" } else { $newPath = $installDir }
+      $moved = PathHas $userPath $installDir
+      $others = @($entries | Where-Object { (Norm $_) -ne (Norm $installDir) })
+      $newPath = (@($installDir) + $others) -join ';'
       SetUserPath $newPath $kind
-      Ok "Added $installDir to the front of your user PATH"
+      if ($moved) { Ok "Moved $installDir to the front of your user PATH" }
+      else { Ok "Added $installDir to the front of your user PATH" }
     }
     if (-not (PathHas $env:Path $installDir)) { $env:Path = "$installDir;$env:Path" }
 
