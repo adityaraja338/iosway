@@ -86,8 +86,11 @@ async function closeSession(ws) {
 }
 
 async function waitAsleep() {
-  await waitFor(() => liveCaffeinates().length === 0, 'caffeinate to end');
   await waitFor(async () => !(await info()).awake.held, '/info awake.held false');
+  // held goes false at release, but caffeinate lives on through the grace period
+  // (and a fresh one may not have registered in the fake state yet), so wait it out.
+  await sleep(GRACE_MS + 200);
+  await waitFor(() => liveCaffeinates().length === 0, 'caffeinate to end');
 }
 
 function sync(root) {
