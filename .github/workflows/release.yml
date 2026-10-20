@@ -1,0 +1,107 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching package.json and VERSION in src/common.js) to:
+# test, npm pack, create the GitHub release with the tgz and install.sh, and
+# update the devbridge-agent formula in adityaraja338/homebrew-devbridge.
+#
+# Runs on Ubuntu: nothing here needs a Mac (tests use fake Mac tools, npm pack
+# and gh are platform independent, and the sha256 is computed by Node), and
+# Linux runners start faster and cost a tenth of macOS minutes. The formula
+# itself is exercised on macOS by the CI workflow's packaging job.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Secrets can't be read in `if:`, so expose whether the tap token exists.
+      HAS_TAP_TOKEN: ${{ secrets.TAP_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: The tag matches the version
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          CODE_VERSION=$(node --input-type=module -e "import('./src/common.js').then((m) => console.log(m.VERSION))")
+          echo "tag=$TAG package.json=$PKG_VERSION common.js=$CODE_VERSION"
+          if [ "$TAG" != "v$PKG_VERSION" ] || [ "$CODE_VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Tag $TAG, package.json $PKG_VERSION and src/common.js VERSION $CODE_VERSION must agree (tag = v<version>)."
+            exit 1
+          fi
+          echo "VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - run: npm test
+
+      - name: npm pack
+        run: |
+          npm pack
+          TGZ="devbridge-$VERSION.tgz"
+          test -f "$TGZ"
+          sha256sum "$TGZ"
+          echo "TGZ=$TGZ" >> "$GITHUB_ENV"
+
+      - name: GitHub release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists; replacing its assets."
+            gh release upload "$TAG" "$TGZ" install.sh --clobber
+          else
+            gh release create "$TAG" "$TGZ" install.sh --title "devbridge $VERSION" --generate-notes
+          fi
+
+      - name: Render the formula
+        run: |
+          node scripts/render-formula.mjs \
+            "https://github.com/adityaraja338/devbridge/releases/download/$TAG/$TGZ" \
+            "$TGZ" devbridge-agent.rb
+          cat devbridge-agent.rb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devbridge-agent-formula
+          path: devbridge-agent.rb
+
+      - name: No TAP_TOKEN, so the tap isn't updated
+        if: env.HAS_TAP_TOKEN != 'true'
+        run: echo "::warning::The TAP_TOKEN secret isn't set, so adityaraja338/homebrew-devbridge wasn't updated. Copy the devbridge-agent-formula artifact to Formula/devbridge-agent.rb in the tap by hand."
+
+      - name: Check out the tap
+        if: env.HAS_TAP_TOKEN == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: adityaraja338/homebrew-devbridge
+          token: ${{ secrets.TAP_TOKEN }}
+          path: tap
+
+      - name: Update the tap
+        if: env.HAS_TAP_TOKEN == 'true'
+        working-directory: tap
+        run: |
+          mkdir -p Formula
+          cp ../devbridge-agent.rb Formula/devbridge-agent.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/devbridge-agent.rb
+          if git diff --cached --quiet; then
+            echo "The tap already has this formula."
+          else
+            git commit -m "devbridge-agent $VERSION"
+            git push
+          fi

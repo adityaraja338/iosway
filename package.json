@@ -1,13 +1,21 @@
 {
   "name": "devbridge",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Use a Mac's iOS Simulator from a Windows PC: sync, native build, install and launch Expo dev builds.",
   "type": "module",
   "bin": {
-    "devbridge": "bin/devbridge.js"
+    "devbridge": "bin/devbridge.js",
+    "devbridge-agent": "bin/devbridge-agent.js"
   },
+  "files": [
+    "bin/",
+    "src/",
+    "proto/",
+    "LICENSE",
+    "README.md"
+  ],
   "scripts": {
-    "test": "node --test test/auth.test.js test/sync.test.js test/run.test.js test/recipes.test.js test/protocol.test.js"
+    "test": "node scripts/test.mjs"
   },
   "engines": {
     "node": ">=20"

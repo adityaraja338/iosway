@@ -15,6 +15,18 @@ export function loadAgentConfig() {
   return cfg;
 }
 
+// For readers that must not create agent.json or a token as a side effect
+// (agentEnv, CLI checks). Missing or unreadable means {}. Optional keys:
+// extraPath, a PATH-style string or an array of folders put first on the agent's PATH.
+export function readAgentConfigSafe() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(agentHome, 'agent.json'), 'utf8'));
+    return cfg && typeof cfg === 'object' ? cfg : {};
+  } catch {
+    return {};
+  }
+}
+
 export function projectPaths(id) {
   const base = path.join(agentHome, 'projects', id);
   return {

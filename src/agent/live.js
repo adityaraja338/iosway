@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import grpc from '@grpc/grpc-js';
 import protoLoader from '@grpc/proto-loader';
-import { agentEnv, run } from './exec.js';
+import { agentEnv, run, which } from './exec.js';
 import { discardAllRecordings, discardRecording } from './record.js';
 import * as sim from './sim.js';
 
@@ -30,12 +30,7 @@ let companionPath = null;
 // Only a hit is remembered, so installing idb_companion later works without a restart.
 export async function findCompanion() {
   if (companionPath) return companionPath;
-  try {
-    const r = await run('/bin/sh', ['-c', 'command -v idb_companion'], { capture: true });
-    companionPath = r.code === 0 ? r.stdout.toString().trim() || null : null;
-  } catch {
-    companionPath = null;
-  }
+  companionPath = which('idb_companion');
   return companionPath;
 }
 
