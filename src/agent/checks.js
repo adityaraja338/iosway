@@ -8,17 +8,15 @@
 //   fix?: { sudo, slow?, confirm?, what, commands(ctx, result) -> [[cmd, ...args]] | null } }
 // `ctx.results` holds the results so far by id, so a check can use an earlier one's data.
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_PORT, VERSION } from '../common.js';
+import { VERSION } from '../common.js';
 import { run } from './exec.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
 import { BREW_LABEL, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, installedViaBrew, isMac, uid } from './paths.js';
-import { pidAlive, readStatus } from './runtime.js';
+import { agentHealth as health, agentPort } from './runtime.js';
 import { listDevices } from './sim.js';
-import { readAgentConfigSafe } from './state.js';
 
 const AGENT_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-agent.js');
 const MIN_MACOS = 14;
@@ -84,36 +82,6 @@ async function findXcodeApps() {
   const list = [...new Set(apps)].map((app, i) => ({ app, version: xcodeAppVersion(app), i }));
   list.sort((a, b) => compareVersions(b.version, a.version) || a.i - b.i);
   return list.map(({ app, version }) => ({ app, version }));
-}
-
-// The same order cli.js uses: the running agent's port, DEVBRIDGE_PORT, agent.json.
-function agentPort() {
-  const status = readStatus();
-  const candidates = [status && pidAlive(status.pid) ? status.port : null, process.env.DEVBRIDGE_PORT, readAgentConfigSafe().port];
-  for (const value of candidates) {
-    const port = Number(value);
-    if (Number.isInteger(port) && port > 0) return port;
-  }
-  return DEFAULT_PORT;
-}
-
-// GET /health on this Mac: the parsed body, or null when nothing answers in time.
-export function health(port = agentPort(), timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: timeoutMs }, (res) => {
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => {
-        try {
-          resolve({ status: res.statusCode, ...JSON.parse(Buffer.concat(chunks).toString()) });
-        } catch {
-          resolve({ status: res.statusCode });
-        }
-      });
-    });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => resolve(null));
-  });
 }
 
 // launchctl print gui/<uid>/<label> answers 0 for a loaded job. (service.js has

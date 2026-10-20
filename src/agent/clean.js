@@ -191,11 +191,13 @@ export async function planClean(opts = {}) {
   return items;
 }
 
-// Deletes each item in order. Returns { freedBytes, errors: [{ item, message }] }.
-export async function applyClean(items, { onItem } = {}) {
+// Deletes each item in order. Returns { freedBytes, errors: [{ item, message }], stopped }.
+// shouldStop() is asked before each item; true ends the run there (stopped: true).
+export async function applyClean(items, { onItem, shouldStop } = {}) {
   let freedBytes = 0;
   const errors = [];
   for (const item of items) {
+    if (shouldStop?.()) return { freedBytes, errors, stopped: true };
     try {
       if (item.path) {
         const safe = assertSafePath(item.path);
@@ -211,7 +213,7 @@ export async function applyClean(items, { onItem } = {}) {
       onItem?.(item, err);
     }
   }
-  return { freedBytes, errors };
+  return { freedBytes, errors, stopped: false };
 }
 
 export function formatBytes(n) {
@@ -318,7 +320,16 @@ function ask(question) {
 
 const isTTY = () => process.env.DEVBRIDGE_ASSUME_TTY === '1' || Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
-export async function cleanCmd(args = []) {
+// What the running agent is busy with (a sync or build), or null. A busy flag
+// left by a dead agent doesn't count.
+function agentBusy() {
+  const status = readStatus();
+  return status?.busy && pidAlive(status.pid) ? status.busy : null;
+}
+
+// hooks (tests only): afterPlan() runs once the plan is made, afterItem() after
+// each deleted item, so a test can make the agent "busy" at those points.
+export async function cleanCmd(args = [], hooks = {}) {
   const opts = parseCleanArgs(args);
   if (typeof opts === 'string') {
     console.error(`${opts}\n\n${USAGE}`);
@@ -332,9 +343,9 @@ export async function cleanCmd(args = []) {
     console.error("Don't run devbridge-agent clean as root (sudo). Run it as your own user.");
     return 1;
   }
-  const status = readStatus();
-  if (status?.busy && pidAlive(status.pid) && !opts.force) {
-    console.error(`The agent is busy (${status.busy}). Try again when it finishes, or use --force.`);
+  const busyAtStart = agentBusy();
+  if (busyAtStart && !opts.force) {
+    console.error(`The agent is busy (${busyAtStart}). Try again when it finishes, or use --force.`);
     return 1;
   }
 
@@ -347,6 +358,7 @@ export async function cleanCmd(args = []) {
     console.error(`Could not plan the clean: ${err.message}`);
     return 1;
   }
+  await hooks.afterPlan?.();
 
   // --dry-run always just prints; without a terminal, --yes is needed to delete.
   const dryRun = opts.dryRun || (!opts.yes && (opts.json || !isTTY()));
@@ -378,11 +390,24 @@ export async function cleanCmd(args = []) {
     return 0;
   }
 
-  const { freedBytes, errors } = await applyClean(items, {
+  // The agent may have started a build while we planned or asked (and the busy
+  // flag is on disk at once, see claim()), so look again before and between items.
+  const busyNow = () => !opts.force && Boolean(agentBusy());
+  if (busyNow()) {
+    console.error('The agent became busy, stopped; run clean again later.');
+    return 1;
+  }
+  const { freedBytes, errors, stopped } = await applyClean(items, {
     onItem: (item, err) => {
       if (err) console.error(`Could not delete ${item.path || item.command.join(' ')}: ${err.message}`);
+      hooks.afterItem?.(item);
     },
+    shouldStop: busyNow,
   });
+  if (stopped) {
+    console.error(`The agent became busy, stopped; run clean again later.${freedBytes ? ` Freed ${formatBytes(freedBytes)} so far.` : ''}`);
+    return 1;
+  }
   const freeAfter = await freeDiskGB();
   if (opts.json) {
     console.log(JSON.stringify({ items, freedBytes, dryRun: false, errors: errors.map((e) => ({ kind: e.item.kind, path: e.item.path, message: e.message })), freeGBBefore: freeBefore, freeGBAfter: freeAfter }, null, 2));

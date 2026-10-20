@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { readAgentConfigSafe } from './state.js';
+import { agentConfigFile, readAgentConfigSafe } from './state.js';
 
 // ':' on the Mac. Using the platform's delimiter keeps Windows drive letters
 // ("C:\...") intact when the tests run there.
@@ -13,6 +13,21 @@ const isWin = process.platform === 'win32';
 function splitPath(value) {
   if (Array.isArray(value)) return value.map(String);
   return typeof value === 'string' ? value.split(SEP) : [];
+}
+
+// agent.json's extraPath, parsed again only when the file changes: agentEnv()
+// runs for every tool the agent spawns, so a stat per call, not a parse.
+let extraCache = { key: null, value: [] };
+function configExtraPath() {
+  let key;
+  try {
+    const st = fs.statSync(agentConfigFile);
+    key = `${st.mtimeMs}:${st.size}`;
+  } catch {
+    key = 'missing';
+  }
+  if (key !== extraCache.key) extraCache = { key, value: key === 'missing' ? [] : splitPath(readAgentConfigSafe().extraPath) };
+  return extraCache.value;
 }
 
 // LaunchAgents start with a bare PATH and no locale; CocoaPods needs UTF-8.
@@ -32,7 +47,7 @@ export function agentEnv(extra = {}) {
   }
   const entries = [
     ...splitPath(process.env.DEVBRIDGE_EXTRA_PATH),
-    ...splitPath(readAgentConfigSafe().extraPath),
+    ...configExtraPath(),
     '/opt/homebrew/bin', '/usr/local/bin', path.dirname(process.execPath),
     ...splitPath(inherited || '/usr/bin:/bin:/usr/sbin:/sbin'),
   ];

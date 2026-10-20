@@ -5,9 +5,10 @@ import path from 'node:path';
 import { DEFAULT_PORT } from '../common.js';
 
 export const agentHome = process.env.DEVBRIDGE_HOME || path.join(os.homedir(), '.devbridge');
+export const agentConfigFile = path.join(agentHome, 'agent.json');
 
 export function loadAgentConfig() {
-  const file = path.join(agentHome, 'agent.json');
+  const file = agentConfigFile;
   fs.mkdirSync(agentHome, { recursive: true });
   if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
   const cfg = { token: crypto.randomBytes(24).toString('base64url'), port: DEFAULT_PORT };
@@ -20,7 +21,7 @@ export function loadAgentConfig() {
 // extraPath, a PATH-style string or an array of folders put first on the agent's PATH.
 export function readAgentConfigSafe() {
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(agentHome, 'agent.json'), 'utf8'));
+    const cfg = JSON.parse(fs.readFileSync(agentConfigFile, 'utf8'));
     return cfg && typeof cfg === 'object' ? cfg : {};
   } catch {
     return {};

@@ -30,7 +30,7 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 ## Next steps
 
 1. (done) M1 wave 3 merged and committed.
-2. Run `/code-review` on `998683b..HEAD` (M1 only) and fix what holds up.
+2. (done) M1 code review, and its fixes merged.
 3. Hand over to the maintainer:
    - push `m1-brew-agent` so CI runs (the `macos-agent` job installs the formula on a real Mac)
    - create the tap repo `adityaraja338/homebrew-devbridge` and the `TAP_TOKEN` secret
@@ -40,6 +40,23 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 5. After M1 is signed off: plan M2 (Rust client core and the `devbridge.exe` CLI).
 
 ## Log
+
+### 2026-10-20: M1 code review (998683b..90a62f4), all 9 fixes merged
+- Result: 140 tests, 138 pass, 2 skipped. Committed as "M1 review fixes (WIP)". New test-only seams: `cleanCmd(args, hooks)` and `DEVBRIDGE_AWAKE_RESPAWN_MS`. Items 4 (setup settle) and 7 (hourly rotation) have no test because they are timing-based.
+- In the maintainer's own `viewer.rs` edit, not fixed: Ctrl+V typing ASCII as HID keystrokes (autocorrect rewrites it). Already noted in M0.
+- Being fixed:
+  1. **clean vs. a starting build:** clean's busy check races a starting build or sync (the busy write is debounced 200 ms, and it's checked only once before planning). Flush on claim, and re-check before applying.
+  2. **status file wiped:** `serve` runs `clearStatus()` before it owns the port, so a losing second serve wipes the running agent's status file.
+  3. **legacy restart loop:** a leftover legacy `com.devbridge.agent` plist (`KeepAlive true`) loops every 10 s next to the brew agent. serve and EADDRINUSE should retire the legacy job.
+  4. **setup settle:** the settle loop counts only its sleeps (15 s can become 60–90 s). Use a deadline.
+  5. **caffeinate:** if caffeinate dies while holds are active, it isn't restarted.
+  6. **`logs -f`:** the follow offset comes from decoded text, not file bytes, and the whole log is read for the tail.
+  7. **log rotation:** it only happens at serve start. Also check hourly under launchd.
+  8. **agent.json reads:** `agentEnv()` reads agent.json on every spawn. Cache it by mtime.
+  9. **duplicated helpers:**
+     - `agentPort` exists in both cli.js and checks.js, with different validation (NaN for a bad `DEVBRIDGE_PORT`); share it.
+     - server.js hard-codes 7878 in the pair hint.
+     - `/health` probes are written three times.
 
 ### 2026-10-20: M1 wave 3 merged, review fixes in progress
 - **Merged:** W9 (CI: Node 24 in the matrix, shellcheck, `changes` path filter, `macos-agent` job installing the formula from a local tap) and W10 (README Mac setup, CONTRIBUTING, protocol.md, TODO, brief). W10's README hunks are staged alone; the maintainer's README edits stay unstaged.

@@ -6,8 +6,9 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { color } from '../common.js';
-import { run } from './exec.js';
+import { run, spawnTool } from './exec.js';
 import { BREW_LABEL, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, installedViaBrew, uid } from './paths.js';
+import { readStatus } from './runtime.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-agent.js');
 
@@ -67,6 +68,29 @@ async function bootout(label) {
     throw new Error(`launchctl bootout ${label} failed (exit ${res.code}): ${res.tail.join(' ')}`);
   }
   return res.code === 0;
+}
+
+// The 0.4 LaunchAgent has KeepAlive true and now runs `serve`. With brew's agent
+// on the port, serve steps aside (exit 0) and launchd restarts it every 10 s,
+// forever. When this process is that job and brew runs the other agent, move the
+// plist aside (the user's file, so not deleted) and unload the job. bootout ends
+// this process too, so it goes last, detached. Returns true when it retired it.
+export function retireLegacyJob(other = readStatus()) {
+  if (process.env.XPC_SERVICE_NAME !== LEGACY_LABEL) return false;
+  if (other?.manager !== 'brew' && !fs.existsSync(plistPath(BREW_LABEL))) return false;
+  const file = plistPath(LEGACY_LABEL);
+  try {
+    if (fs.existsSync(file)) fs.renameSync(file, `${file}.disabled`);
+  } catch (err) {
+    console.error(`Could not move ${file} aside: ${err.message}`);
+  }
+  console.log(`Removed the old ${LEGACY_LABEL} LaunchAgent; Homebrew runs the agent now.`);
+  try {
+    const child = spawnTool('launchctl', ['bootout', `${domain()}/${LEGACY_LABEL}`], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+  } catch { /* launchd restarts us; the moved plist stops it at next login */ }
+  return true;
 }
 
 export async function installCmd(args = []) {

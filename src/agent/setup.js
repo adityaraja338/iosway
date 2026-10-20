@@ -219,8 +219,11 @@ export async function setupCmd(args = []) {
     }
     changed = true;
     r = await runCheck(check, ctx);
-    for (let waited = 0; code === 0 && r.status !== 'ok' && waited < (fix.settleMs || 0); waited += 500) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+    // A wall-clock deadline: each re-check can itself take a while (a /health timeout).
+    const deadline = Date.now() + (fix.settleMs || 0);
+    if (code === 0 && r.status !== 'ok' && Date.now() < deadline) console.log(color.dim('  waiting for the agent to answer…'));
+    while (code === 0 && r.status !== 'ok' && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(500, Math.max(0, deadline - Date.now()))));
       r = await runCheck(check, ctx);
     }
     if (code !== 0 || r.status !== 'ok') {

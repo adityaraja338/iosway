@@ -1,13 +1,12 @@
 // devbridge-agent: the Mac side of devbridge, as a command (installed by Homebrew).
 // main(argv) returns the exit code; bin/devbridge-agent.js sets it.
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { DEFAULT_PORT, VERSION, color } from '../common.js';
 import { BREW_LABEL, LEGACY_LABEL, LOG_FILE, isMac } from './paths.js';
-import { clearStatus, flushStatus, pidAlive, readStatus, writeStatus } from './runtime.js';
-import { loadAgentConfig, readAgentConfigSafe } from './state.js';
+import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, writeStatus } from './runtime.js';
+import { loadAgentConfig } from './state.js';
 
 // Exit codes (sysexits where one fits).
 const USAGE = 64;
@@ -112,31 +111,10 @@ async function pairedPC() {
   return pairedClient() || null;
 }
 
-// GET /health on this Mac. The parsed body when a devbridge agent answers, else null.
-export function agentHealth(port, timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: timeoutMs }, (res) => {
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => {
-        try {
-          const body = JSON.parse(Buffer.concat(chunks).toString());
-          resolve(res.statusCode === 200 && body?.name === 'devbridge-agent' ? body : null);
-        } catch {
-          resolve(null);
-        }
-      });
-      res.on('error', () => resolve(null));
-    });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => resolve(null));
-  });
-}
-
-// The port the agent listens on: the running agent's, else agent.json's.
-function agentPort(status = readStatus()) {
-  if (status?.port && pidAlive(status.pid)) return Number(status.port);
-  return Number(process.env.DEVBRIDGE_PORT || readAgentConfigSafe().port || DEFAULT_PORT);
+// /health's body when a devbridge agent answers on this Mac's port, else null.
+async function runningAgent(port) {
+  const h = await agentHealth(port);
+  return isAgentHealth(h) ? h : null;
 }
 
 const pairCommand = (addr, token, port) => `devbridge pair ${addr} ${token}${port !== DEFAULT_PORT ? ` --port ${port}` : ''}`;
@@ -154,6 +132,7 @@ function printJson(value) {
 // ---- serve -----------------------------------------------------------------
 
 const ROTATE_BYTES = 10 * 1024 * 1024;
+const ROTATE_CHECK_MS = 60 * 60 * 1000;
 
 // launchd appends to the log forever. Copy it aside and truncate in place: launchd
 // keeps the file open, so renaming it would leave the agent writing to the old one.
@@ -174,19 +153,23 @@ async function serveCmd(args) {
 
   // One agent at a time: a second one (a terminal while brew runs it, say) steps aside.
   const prev = readStatus();
-  if (prev && prev.pid !== process.pid && pidAlive(prev.pid) && prev.port && await agentHealth(prev.port)) {
+  if (prev && prev.pid !== process.pid && pidAlive(prev.pid) && prev.port && await runningAgent(prev.port)) {
     const how = { brew: 'by brew services', launchd: 'by the LaunchAgent', foreground: 'in a terminal' }[prev.manager] || 'elsewhere';
     console.log(`Another devbridge agent is already running ${how} (pid ${prev.pid}, port ${prev.port}).`);
+    const { retireLegacyJob } = await import('./service.js');
+    retireLegacyJob(prev); // the old KeepAlive LaunchAgent would otherwise restart us forever
     return 0;
   }
 
-  if (process.env.XPC_SERVICE_NAME) rotateLog();
+  if (process.env.XPC_SERVICE_NAME) {
+    rotateLog();
+    setInterval(rotateLog, ROTATE_CHECK_MS).unref(); // the agent runs for weeks
+  }
   const cfg = loadAgentConfig();
   const port = Number(values.port ?? (process.env.DEVBRIDGE_PORT || cfg.port));
-  clearStatus();
-  writeStatus({
+  const ownStatus = (boundPort) => ({
     pid: process.pid,
-    port,
+    port: boundPort,
     version: VERSION,
     manager: managerOf(),
     startedAt: new Date().toISOString(),
@@ -205,11 +188,15 @@ async function serveCmd(args) {
   // after it, and covers a server without one. The exit hook clears the status.
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
 
-  if (!server || typeof server.on !== 'function') return new Promise(() => {});
+  if (!server || typeof server.on !== 'function') {
+    writeStatus(ownStatus(port), { replace: true, now: true });
+    return new Promise(() => {});
+  }
+  // The status file is only ours once we own the port: a second serve that loses
+  // the port (EADDRINUSE) must leave the running agent's file alone. Replacing it
+  // atomically, rather than deleting first, never leaves a gap for readers.
   const listening = () => {
-    const actual = server.address()?.port;
-    if (actual) writeStatus({ port: actual });
-    flushStatus(); // `status` and a second `serve` read it right away
+    writeStatus(ownStatus(server.address()?.port || port), { replace: true, now: true });
   };
   if (server.listening) listening();
   else server.once('listening', listening);
@@ -259,7 +246,7 @@ async function tokenCmd(args) {
 async function pairCmd(args) {
   const { values } = parseArgs({ args, options: { json: { type: 'boolean' } } });
   const port = agentPort();
-  const health = await agentHealth(port);
+  const health = await runningAgent(port);
   if (!health) {
     if (values.json) printJson({ running: false, port, error: 'The agent is not running.' });
     else {
@@ -297,7 +284,7 @@ async function statusCmd(args) {
   const raw = readStatus();
   const alive = raw && pidAlive(raw.pid) ? raw : null; // a crashed agent leaves its file behind
   const port = agentPort(raw);
-  const health = await agentHealth(port);
+  const health = await runningAgent(port);
   const running = Boolean(health);
   const startedAt = alive?.startedAt || null;
   const uptimeSeconds = running && startedAt ? Math.max(0, Math.round((Date.now() - Date.parse(startedAt)) / 1000)) : null;
@@ -372,31 +359,61 @@ async function logsCmd(args) {
   }
   let offset = 0;
   if (fs.existsSync(LOG_FILE)) {
-    const text = fs.readFileSync(LOG_FILE, 'utf8');
-    offset = Buffer.byteLength(text);
-    const lines = text.split('\n');
-    if (lines.at(-1) === '') lines.pop();
-    if (n > 0 && lines.length) process.stdout.write(`${lines.slice(-n).join('\n')}\n`);
+    const fd = fs.openSync(LOG_FILE, 'r');
+    try {
+      offset = fs.fstatSync(fd).size;
+      process.stdout.write(tailLines(fd, offset, n));
+    } finally {
+      fs.closeSync(fd);
+    }
   } else if (!values.follow) {
     console.error(`No log yet at ${LOG_FILE}. The agent writes it when brew services or install runs it.`);
     return 1;
   }
   if (!values.follow) return 0;
 
-  // Poll rather than fs.watch: it survives the file being created, truncated or rotated.
+  // Poll the size rather than fs.watch: it survives the file being created,
+  // truncated or rotated. Only the new bytes are read.
   return new Promise(() => {
-    fs.watchFile(LOG_FILE, { interval: 500 }, (cur) => {
-      if (cur.size < offset) offset = 0; // truncated (rotated)
-      if (cur.size === offset) return;
+    setInterval(() => {
+      let size;
+      try {
+        size = fs.statSync(LOG_FILE).size;
+      } catch {
+        return; // not there yet
+      }
+      if (size < offset) offset = 0; // truncated (rotated): start over
+      if (size === offset) return;
       const fd = fs.openSync(LOG_FILE, 'r');
       try {
-        const buf = Buffer.alloc(cur.size - offset);
-        fs.readSync(fd, buf, 0, buf.length, offset);
-        offset = cur.size;
-        process.stdout.write(buf);
+        while (offset < size) {
+          const buf = Buffer.alloc(Math.min(size - offset, LOG_CHUNK));
+          const read = fs.readSync(fd, buf, 0, buf.length, offset);
+          if (!read) break;
+          offset += read;
+          process.stdout.write(buf.subarray(0, read));
+        }
       } finally {
         fs.closeSync(fd);
       }
-    });
+    }, 500);
   });
+}
+
+const LOG_CHUNK = 64 * 1024;
+
+// The last n lines of an open file of `size` bytes, read back from the end in
+// growing chunks, so a big log isn't read whole.
+function tailLines(fd, size, n) {
+  if (n === 0 || size === 0) return '';
+  for (let chunk = LOG_CHUNK; ; chunk *= 4) {
+    const start = Math.max(0, size - chunk);
+    const buf = Buffer.alloc(size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.toString('utf8').split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    // Unless the chunk starts the file, its first line may be cut off: it only
+    // counts once there are more than n lines.
+    if (start === 0 || lines.length > n) return lines.length ? `${lines.slice(-n).join('\n')}\n` : '';
+  }
 }

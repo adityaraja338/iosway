@@ -58,7 +58,7 @@ function seed({ unavailable = 3, status } = {}) {
   fs.writeFileSync(fakeLog, '');
 
   const env = { ...process.env, DEVBRIDGE_HOME: home, HOME: userHome, USERPROFILE: userHome, DEVBRIDGE_FAKE_TOOLS: fakesDir, DEVBRIDGE_FAKE_STATE: stateFile, DEVBRIDGE_FAKE_LOG: fakeLog, NO_COLOR: '1' };
-  for (const k of ['DEVBRIDGE_FAKE_FAIL', 'DEVBRIDGE_ASSUME_TTY', 'DEVBRIDGE_LOG_FILE', 'CLEAN_GUARD']) delete env[k];
+  for (const k of ['DEVBRIDGE_FAKE_FAIL', 'DEVBRIDGE_ASSUME_TTY', 'DEVBRIDGE_LOG_FILE', 'CLEAN_GUARD', 'CLEAN_BUSY_AT']) delete env[k];
   const projectDir = (id, ...rest) => path.join(home, 'projects', id, ...rest);
   return {
     tmp,
@@ -234,6 +234,34 @@ test('refuses while the agent is busy, unless --force', () => {
   assert.ok(exists(s.projectDir('active', 'builds', 'a-old')));
   const forced = s.clean(['--yes', '--force']);
   assert.equal(forced.code, 0, forced.stderr);
+  assert.ok(!exists(s.projectDir('active', 'builds', 'a-old')));
+});
+
+test('the agent becoming busy after the plan stops the clean before anything goes', () => {
+  const s = seed();
+  const r = s.clean(['--yes'], { extraEnv: { CLEAN_BUSY_AT: 'plan' } });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /The agent became busy, stopped; run clean again later\./);
+  for (const p of ['a-mid', 'a-old']) assert.ok(exists(s.projectDir('active', 'builds', p)));
+  assert.ok(exists(s.projectDir('idle', 'builds', 'i-old')));
+  assert.ok(exists(s.projectDir('idle', 'DerivedData')));
+  assert.ok(!s.calls().some((c) => c.cmd === 'xcrun' && c.args[1] === 'delete'));
+});
+
+test('the agent becoming busy between items stops after the current one', () => {
+  const s = seed();
+  const r = s.clean(['--yes'], { extraEnv: { CLEAN_BUSY_AT: 'item' } });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /The agent became busy, stopped; run clean again later\. Freed .* so far\./);
+  const planned = [s.projectDir('active', 'builds', 'a-mid'), s.projectDir('active', 'builds', 'a-old'), s.projectDir('idle', 'builds', 'i-old'), s.projectDir('idle', 'DerivedData')];
+  const deleted = planned.filter((p) => !exists(p)).length + (s.calls().some((c) => c.cmd === 'xcrun' && c.args[1] === 'delete') ? 1 : 0);
+  assert.equal(deleted, 1, 'only the first item went');
+});
+
+test('--force cleans even when the agent becomes busy', () => {
+  const s = seed();
+  const r = s.clean(['--yes', '--force'], { extraEnv: { CLEAN_BUSY_AT: 'plan' } });
+  assert.equal(r.code, 0, r.stderr);
   assert.ok(!exists(s.projectDir('active', 'builds', 'a-old')));
 });
 

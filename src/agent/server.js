@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as tar from 'tar';
 import { WebSocketServer } from 'ws';
-import { PROTOCOL, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
+import { DEFAULT_PORT, PROTOCOL, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
 import * as awake from './awake.js';
 import * as build from './build.js';
 import * as clients from './clients.js';
@@ -15,8 +15,9 @@ import { developerDir as findDeveloperDir, freeDiskGB, macosVersion, probe, xcod
 import { pickRecipe } from './recipes/index.js';
 import * as kit from './recipes/kit.js';
 import * as record from './record.js';
-import { writeStatus } from './runtime.js';
+import { agentHealth, isAgentHealth, writeStatus } from './runtime.js';
 import * as screen from './screen.js';
+import { retireLegacyJob } from './service.js';
 import * as sim from './sim.js';
 import { agentHome, loadAgentConfig, loadState, projectPaths, saveState } from './state.js';
 
@@ -65,7 +66,7 @@ function requireProject(id) {
 function claim(label) {
   if (busy) throw new HttpError(409, `The Mac is busy (${busy}). Try again when it finishes.`);
   busy = label;
-  writeStatus({ busy });
+  writeStatus({ busy }, { now: true }); // not debounced: `clean` checks it before deleting builds
   const unhold = awake.hold(label);
   let released = false;
   return () => {
@@ -487,9 +488,9 @@ export function startAgent({ port } = {}) {
     }
     // Only one agent at a time: a second one (brew service plus a manual
     // `serve`, say) leaves quietly; anything else on the port is an error.
-    const other = await healthOf(listenPort);
-    if (other?.name === 'devbridge-agent') {
+    if (isAgentHealth(await agentHealth(listenPort, 2000))) {
       console.log(`Another devbridge agent is already running on port ${listenPort}.`);
+      retireLegacyJob(); // the old KeepAlive LaunchAgent would otherwise restart us forever
       process.exit(0);
     }
     console.error(color.red(`Port ${listenPort} is used by another program. Stop it, or start the agent with --port.`));
@@ -504,24 +505,8 @@ export function startAgent({ port } = {}) {
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
     console.log('\nPair from your Windows PC with:');
     for (const a of addrs.length ? addrs : ['<mac-ip>']) {
-      console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${boundPort !== 7878 ? ` --port ${boundPort}` : ''}`));
+      console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${boundPort !== DEFAULT_PORT ? ` --port ${boundPort}` : ''}`));
     }
   });
   return server;
-}
-
-// GET /health on this Mac's port, or null when nothing answers like an HTTP server.
-function healthOf(port) {
-  return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 2000 }, (res) => {
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => {
-        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { resolve(null); }
-      });
-      res.on('error', () => resolve(null));
-    });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => resolve(null));
-  });
 }

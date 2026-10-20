@@ -17,6 +17,7 @@ const stateFile = path.join(stateDir, 'fake-state.json');
 process.env.DEVBRIDGE_AWAKE_GRACE_MS = String(GRACE_MS);
 process.env.DEVBRIDGE_FAKE_STATE = stateFile;
 process.env.DEVBRIDGE_FAKE_CAFFEINATE_MAX_MS = '30000';
+process.env.DEVBRIDGE_AWAKE_RESPAWN_MS = '100';
 
 let agent;
 let cfg;
@@ -128,6 +129,21 @@ describe('sessions', () => {
     assert.equal(liveCaffeinates().length, 1, 'still running right after the close');
     await waitAsleep();
     await waitFor(() => status().connected === null && status().awake?.held === false, 'status file to update');
+  });
+});
+
+describe('caffeinate dying', () => {
+  test('a caffeinate killed while a session is open is started again', async () => {
+    const ws = await openSession();
+    await waitFor(() => liveCaffeinates().length === 1, 'a live caffeinate');
+    agent.resetFakeCalls();
+    const [first] = liveCaffeinates();
+    process.kill(first.pid);
+    await waitFor(() => caffeinateCalls().length === 1, 'a new caffeinate spawn');
+    await waitFor(() => liveCaffeinates().some((c) => c.pid !== first.pid), 'the new caffeinate running');
+    assert.deepEqual(caffeinateCalls()[0].args, ['-i', '-w', String(process.pid)]);
+    await closeSession(ws);
+    await waitAsleep();
   });
 });
 

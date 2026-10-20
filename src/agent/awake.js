@@ -47,7 +47,39 @@ function startCaffeinate() {
     if (child === proc) child = null;
     failed(err);
   });
-  proc.on('exit', () => { if (child === proc) child = null; });
+  proc.on('exit', () => {
+    if (child !== proc) return; // stopped on purpose, or already replaced
+    child = null;
+    if (holds.size) respawnSoon();
+  });
+}
+
+// caffeinate died (killed by hand, say) while the Mac should stay awake: start
+// another after DEVBRIDGE_AWAKE_RESPAWN_MS (default 5 s), so one that keeps
+// dying restarts at most that often. One log line per burst of respawns.
+const respawnMs = () => {
+  const ms = Number(process.env.DEVBRIDGE_AWAKE_RESPAWN_MS);
+  return Number.isFinite(ms) && ms >= 0 ? ms : 5_000;
+};
+let respawnTimer = null;
+let lastRespawn = 0;
+let respawnLogged = false;
+
+function respawnSoon() {
+  if (respawnTimer) return;
+  // A caffeinate that lived a while since the last respawn starts a new burst.
+  if (Date.now() - lastRespawn > 2 * respawnMs() + 1000) respawnLogged = false;
+  if (!respawnLogged) {
+    respawnLogged = true;
+    console.log(`[${new Date().toISOString()}] awake: caffeinate exited while the Mac should stay awake; starting it again`);
+  }
+  respawnTimer = setTimeout(() => {
+    respawnTimer = null;
+    if (!holds.size || child) return;
+    lastRespawn = Date.now();
+    startCaffeinate();
+  }, respawnMs());
+  respawnTimer.unref();
 }
 
 function failed(err) {

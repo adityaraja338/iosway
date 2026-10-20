@@ -78,6 +78,22 @@ test('agentEnv reads extraPath as a delimited string, and survives a missing age
   writeConfig(['/x/c', '/x/b']);
 });
 
+test('agentEnv parses agent.json again only when its mtime changes', () => {
+  const file = path.join(home, 'agent.json');
+  const old = new Date(Date.now() - 60_000);
+  writeConfig(['/z/1']);
+  fs.utimesSync(file, old, old);
+  assert.equal(exec.agentEnv().PATH.split(D)[2], '/z/1');
+  // Same size and mtime: the cached value is used, so the new folder isn't seen.
+  writeConfig(['/z/2']);
+  fs.utimesSync(file, old, old);
+  assert.equal(exec.agentEnv().PATH.split(D)[2], '/z/1');
+  const now = new Date();
+  fs.utimesSync(file, now, now);
+  assert.equal(exec.agentEnv().PATH.split(D)[2], '/z/2');
+  writeConfig(['/x/c', '/x/b']);
+});
+
 test('which finds a fake, a real executable on PATH, and null for a missing tool', () => {
   assert.equal(exec.which('recorder'), path.join(fakes, 'recorder.js'));
   assert.equal(exec.which('/some/dir/recorder'), path.join(fakes, 'recorder.js'), 'fakes match on basename');
@@ -154,6 +170,35 @@ test('writeStatus merges, debounces and flushes; clearStatus removes the file', 
   fs.writeFileSync(paths.STATUS_FILE, '{not json');
   assert.equal(runtime.readStatus(), null);
   runtime.clearStatus();
+});
+
+test('writeStatus { now } writes at once and { replace } drops the old fields', () => {
+  fs.writeFileSync(paths.STATUS_FILE, JSON.stringify({ pid: 1, busy: 'old' }));
+  runtime.writeStatus({ pid: process.pid }, { replace: true, now: true });
+  assert.deepEqual(runtime.readStatus(), { pid: process.pid });
+  runtime.writeStatus({ busy: 'build' }, { now: true });
+  assert.deepEqual(runtime.readStatus(), { pid: process.pid, busy: 'build' });
+  runtime.clearStatus();
+});
+
+test('agentPort: live status, then a valid DEVBRIDGE_PORT, then agent.json, then the default', () => {
+  const saved = process.env.DEVBRIDGE_PORT;
+  try {
+    delete process.env.DEVBRIDGE_PORT;
+    assert.equal(runtime.agentPort({ pid: process.pid, port: 4321 }), 4321);
+    assert.equal(runtime.agentPort({ pid: process.pid, port: 'nope' }), 1, 'agent.json port 1');
+    process.env.DEVBRIDGE_PORT = 'abc';
+    assert.equal(runtime.agentPort(null), 1, 'an invalid DEVBRIDGE_PORT is skipped');
+    process.env.DEVBRIDGE_PORT = '5555';
+    assert.equal(runtime.agentPort({ pid: 0, port: 4321 }), 5555, 'a dead agent\'s port is skipped');
+    delete process.env.DEVBRIDGE_PORT;
+    fs.rmSync(path.join(home, 'agent.json'));
+    assert.equal(runtime.agentPort(null), 7878);
+  } finally {
+    if (saved === undefined) delete process.env.DEVBRIDGE_PORT;
+    else process.env.DEVBRIDGE_PORT = saved;
+    writeConfig(['/x/c', '/x/b']);
+  }
 });
 
 test('pidAlive: this process yes, an exited one and nonsense no', async () => {
