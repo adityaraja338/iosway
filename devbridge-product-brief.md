@@ -72,11 +72,11 @@ Android emulator, backend                                   ├─ project mirro
 devbridge CLI (Node)                                        ├─ native build: expo prebuild → pod install → xcodebuild
  ├─ run ios ──── HTTP: sync, build, install, launch ──────▶ ├─ simctl / devicectl: boot, install, launch, settings
  ├─ logs, sim, doctor, stream-test ─── HTTP ──────────────▶ ├─ live view: idb_companion per simulator (gRPC)
- └─ view: local server 127.0.0.1                            │    ├─ video_stream (H.264 from the simulator framebuffer)
-      └─ Edge app window (viewer.html)                      │    └─ hid (touch, keys, buttons)
-           ├─ WebSocket /api/live ──── relay ─── WS /live ─▶│
+ └─ view: starts devbridge-view.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
+      └─ native window (Direct3D, hardware H.264 decode)    │    └─ hid (touch, keys, buttons)
+           ├─ WebSocket /live, direct ─────────────────────▶│
            │    ◀── H.264 frames      input events ──▶      └─ fallback view: AXe MJPEG / simctl screenshots
-           └─ HTTP /api/* (fallback stream, screenshots, settings)
+           └─ HTTP (fallback stream, screenshots, settings)
 
 iOS dev build in the simulator loads JS from Metro on the PC: http://<pc-ip>:8081
 ```
@@ -121,8 +121,8 @@ src/client/config.js        Windows config (%APPDATA%\devbridge\config.json: hos
 src/client/http.js          HTTP client to the agent; finds the PC's own IP as seen by the Mac
 src/client/sync.js          Project discovery, project id, prebuild-mode detection, file listing,
                             hash cache, manifest exchange, tar.gz upload
-src/client/view.js          Local viewer server, API proxy, WebSocket relay, opens the app window
-src/client/viewer.html      The simulator window (HTML/CSS/JS): live decoder, fallback decoder, input
+desktop/                    The simulator window (Rust, devbridge-view.exe): live decoder, fallback decoder,
+                            input. It replaced the browser window (view.js, viewer.html), removed in 0.6
 proto/idb.proto             Vendored from facebook/idb (MIT), unchanged apart from a header comment
 README.md                   User-facing setup and usage documentation
 ```
@@ -195,9 +195,11 @@ The agent runs as a LaunchAgent, not a system LaunchDaemon: `homebrew.mxcl.devbr
 
 ## 8. Phase 2: the simulator window on Windows
 
-`devbridge view [--device <name>] [--quality sharp|balanced|light] [--no-open] [--port N]`.
+`devbridge view [--device <name>] [--quality sharp|balanced|light] [--port N]`.
 
 ### The Windows side
+
+**Since 0.6 this browser window is gone.** `devbridge view` starts the native window, `devbridge-view.exe` (Rust, `desktop/`), which connects to the agent directly and decodes with Windows' hardware decoder. `--no-open` and `--browser` were removed. The rest of this section describes the 0.3 browser window.
 
 - The CLI starts a local HTTP server on `127.0.0.1` (random port) with a random session key. It serves `viewer.html` and proxies a fixed allowlist of `/api/*` calls to the Mac, adding the pairing token. The page never sees the token.
 - Requests must carry the session key (`x-devbridge-key` header or `k` query parameter), which stops other local programs and web pages from driving the simulator.
@@ -242,7 +244,7 @@ The agent runs as a LaunchAgent, not a system LaunchDaemon: `homebrew.mxcl.devbr
 - **Text (paste):** converted on the Mac to key presses using a US layout table (letters, digits, shifted symbols, newline, tab). Characters outside the table are skipped, with a warning.
 - Every HID error is logged and sent to the window as a toast.
 
-**Window decoding (`viewer.html`):**
+**Window decoding (`viewer.html`, the 0.3 browser window; removed in 0.6):**
 - `VideoDecoder` (WebCodecs) configured from the keyframe's SPS: codec string `avc1.PPCCLL` from profile, constraints and level; **no `description`, so the decoder expects Annex B**; `optimizeForLatency: true`; `hardwareAcceleration: 'prefer-hardware'`. Each frame is drawn to a canvas in a CSS phone frame sized to the frame's aspect.
 - If the decode queue exceeds 6, deltas are dropped until the next keyframe.
 - Three decoder errors in a row, or a `fatal` message, or a WebSocket that never opens, switches the window to fallback mode with a toast explaining why. Browsers without WebCodecs go straight to fallback.
@@ -349,7 +351,7 @@ This was one of the user's two core needs and was designed early but never imple
   - Shift+A, typed text ("Hi!" → the correct shifted codes), buttons and scrolls all map correctly; an invalid button is rejected.
   - "idb_companion missing" produces a `fatal` message, and the WebSocket closes with code 1011.
   - The companion is killed when the agent stops.
-- **Never executed:** `viewer.html` in a real browser; the WebCodecs decode path; Edge app-window launching; the real `idb_companion`; the real AXe; real `xcrun`/`xcodebuild` beyond what the user ran.
+- **Never executed:** `viewer.html` in a real browser; the WebCodecs decode path; Edge app-window launching (all three removed in 0.6 with the browser window); the real `idb_companion`; the real AXe; real `xcrun`/`xcodebuild` beyond what the user ran.
 
 The fake harness (scripts under `/home/claude/t` in the original session) **wasn't shipped**. Rebuilding it as a proper test suite is recommended (section 14).
 

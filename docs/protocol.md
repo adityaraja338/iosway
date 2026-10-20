@@ -1,11 +1,12 @@
 # devbridge agent protocol
 
 This is the contract between the agent on the Mac (`src/agent/`) and its clients:
-the Node CLI (`src/cli.js`, `src/client/`) and the native Windows window
-(`desktop/`). It is written from the code; if the two disagree, the code wins and
+the Rust client core (`crates/core`), which `devbridge.exe` (`crates/cli`) and the
+native Windows window (`desktop/`) are built on, and the Node client (`src/cli.js`,
+`src/client/`). It is written from the code; if the two disagree, the code wins and
 this file needs fixing.
 
-Protocol version described here: **1** (devbridge 0.4.0, unchanged in 0.5.0). Items marked
+Protocol version described here: **1** (devbridge 0.4.0, unchanged in 0.5.0 and 0.6.0). Items marked
 **(unverified)** are read from the code but not confirmed against a real Mac.
 
 Since 0.5.0 the agent ships as its own command, `devbridge-agent` (Homebrew
@@ -33,8 +34,8 @@ Every request and WebSocket upgrade, except `GET /health`, carries three headers
 | Header | Value |
 | --- | --- |
 | `authorization` | `Bearer <token>`. The token is generated on the Mac (24 random bytes, base64url) and stored in `~/.devbridge/agent.json`. Compared in constant time. |
-| `x-devbridge-client` | This PC's client id: `^[A-Za-z0-9_-]{8,64}$`. Generated once per PC and saved in `%APPDATA%\devbridge\config.json` as `clientId` (the Node CLI uses `newClientId()`, the Rust window writes 32 hex chars if it's missing). |
-| `x-devbridge-client-name` | A display name: the hostname (Node) or `COMPUTERNAME` (Rust), printable ASCII only. The agent strips other characters, cuts it to 80 and uses `another PC` if it's empty. |
+| `x-devbridge-client` | This PC's client id: `^[A-Za-z0-9_-]{8,64}$`. Generated once per PC and saved in `%APPDATA%\devbridge\config.json` as `clientId`: 16 random bytes in base64url, 22 characters (`newClientId()` in Node, `new_client_id()` in the Rust core). Both clients share the file, so they are the same PC to the agent. |
+| `x-devbridge-client-name` | A display name: the hostname, for both clients, with characters outside printable ASCII removed (`PC` if nothing is left). The agent strips other characters, cuts it to 80 and uses `another PC` if it's empty. |
 
 **One paired PC** (`src/agent/clients.js`). The Mac works with one PC at a time,
 recorded in `~/.devbridge/client.json` as `{ id, name, pairedAt }`.
@@ -145,10 +146,13 @@ the default for `push`.
 The client mirrors the project into `~/.devbridge/projects/<id>/src` on the Mac.
 
 **Project id.** The client derives it from the project root (`projectId` in
-`src/client/sync.js`): the folder name with characters outside `[A-Za-z0-9._-]`
-replaced by `-`, cut to 60 characters (`app` if empty), then `-`, then the first 8
-hex characters of the SHA-1 of the lowercased absolute path. For example
-`my-app-1a2b3c4d`. The agent accepts any id matching `^[A-Za-z0-9._-]{1,120}$`
+`src/client/sync.js`, `project_id` in `crates/core/src/sync/project.rs`): the
+folder name with characters outside `[A-Za-z0-9._-]` replaced by `-`, cut to 60
+characters (`app` if empty), then `-`, then the first 8 hex characters of the
+SHA-1 of the lowercased absolute path (as UTF-8). For example `my-app-1a2b3c4d`.
+"Characters" are UTF-16 code units, as in JavaScript: an emoji is two units, so it
+becomes `--`, and the cut at 60 can fall inside it. The Rust core counts the same
+way, so both clients give a project the same id and share its copy on the Mac. The agent accepts any id matching `^[A-Za-z0-9._-]{1,120}$`
 other than `.` and `..` (`isValidProjectId` in `src/common.js`) and returns 400
 otherwise.
 
@@ -203,7 +207,7 @@ lost connection within about 3 seconds.
   `{ "t": "hello", "version": "0.4.0", "protocol": 1 }`. Agents before protocol 1
   send no `protocol`.
 - Nothing else is sent on it today. Clients send nothing.
-- **Heartbeat** (`heartbeat` in `src/common.js`, `pump` in `desktop/src/net.rs`):
+- **Heartbeat** (`heartbeat` in `src/common.js`, `pump` in `crates/core/src/ws.rs`):
   each side sends a WebSocket ping every 1000 ms. Any pong or message counts as a
   sign of life. After 3000 ms without one, that side drops the connection.
 - When the paired PC's session dies (heartbeat timeout, or close code 1006) and no
@@ -280,18 +284,18 @@ An unknown `t` gets an `error` reply (`Unknown message <t>`).
 
 ### Clients
 
-- The native window (`desktop/src/net.rs`) connects directly. It treats a refused
-  upgrade (401/403) as code 4003 (stop and show the reason) and an unreachable Mac
-  as 4000 (wait and retry); a 404 becomes a `fatal` saying the agent is too old.
-- The browser window goes through a relay in `src/client/view.js`
-  (`/api/live` on 127.0.0.1), which passes frames and messages through unchanged
-  and uses the same 4000/4003 convention towards the page. Those local routes are
-  not part of the agent protocol.
+- The native window (`desktop/src/net.rs`, using `connect_ws` in
+  `crates/core/src/ws.rs`) connects directly. It treats a refused upgrade (401/403)
+  as code 4003 (stop and show the reason) and an unreachable Mac as 4000 (wait and
+  retry); a 404 becomes a `fatal` saying the agent is too old.
+- It is the only `/live` client. The browser window and its local relay were
+  removed in 0.6.
 
 ## Versioning
 
 - `PROTOCOL` in `src/common.js` (and its copy, `PROTOCOL` in
-  `desktop/src/net.rs`) is a single integer. The agent reports it as `protocol` in
+  `crates/core/src/version.rs`, which `desktop/src/net.rs` re-exports) is a single
+  integer. `test/version.test.js` checks that the two are equal. The agent reports it as `protocol` in
   `GET /health` and in the `/session` `hello`.
 - **Agent and client are compatible when their protocols are equal.**
 - A missing `protocol` field means **protocol 0**: an agent from before versioning

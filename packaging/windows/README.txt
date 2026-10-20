@@ -42,8 +42,9 @@ install.ps1 does that for you after checking the download's sha256.
 If you used the Node CLI before
 -------------------------------
 The older `devbridge` from npm (%APPDATA%\npm\devbridge.cmd) can stay
-installed: devbridge.exe comes first on PATH in new terminals, which
-`Get-Command devbridge` shows. Pairing, settings and the sync cache are shared,
+installed: install.ps1 puts devbridge.exe first on PATH in new terminals,
+which `Get-Command devbridge` shows. If you set PATH by hand, put this folder
+above %APPDATA%\npm. Pairing, settings and the sync cache are shared,
 so there is no re-pairing and no full re-sync. To remove the old one:
 
     npm uninstall -g devbridge

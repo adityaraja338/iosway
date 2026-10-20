@@ -79,12 +79,38 @@ It prints `devbridge pair <mac-ip> <token>` to run on your PC. The token is stor
 
 ### 2. Install devbridge on Windows
 
-Until the Windows app ships, install the CLI from a checkout of this repository. Inside it, run:
+In PowerShell (no admin rights needed):
 
 ```powershell
-npm install
-npm install -g .
+irm https://github.com/adityaraja338/devbridge/releases/latest/download/install.ps1 | iex
 ```
+
+It downloads `devbridge-windows-x64.zip` from the latest release and checks its sha256. Then it puts `devbridge.exe` and the simulator window, `devbridge-view.exe`, in `%LOCALAPPDATA%\Programs\devbridge`, and adds that folder to the front of your user PATH.
+
+Or do it by hand: download `devbridge-windows-x64.zip` from the [latest release](https://github.com/adityaraja338/devbridge/releases/latest), unzip it anywhere, and add that folder to your user PATH. The `README.txt` in the zip has the same steps.
+
+Open a new terminal and check that the new command is the one that runs:
+
+```powershell
+Get-Command devbridge
+devbridge --version
+```
+
+`Get-Command` should show `devbridge.exe` in the install folder.
+
+The exes aren't code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click "More info", then "Run anyway". Or unblock them in PowerShell, in the folder with the exes: `Get-ChildItem *.exe | Unblock-File`. install.ps1 does this for you after it checks the download.
+
+**Upgrading.** Run the installer again. It closes a devbridge window started from the install folder first, because Windows can't replace a running exe.
+
+**Coming from the Node CLI.** If you installed devbridge with npm before, both commands are called `devbridge`. install.ps1 puts `devbridge.exe` first in new terminals; if you set PATH by hand, put its folder above `%APPDATA%\npm`. Your pairing, settings and sync cache are shared, so you don't pair again, and the next sync sends only what changed. Then remove the old one:
+
+```powershell
+npm uninstall -g devbridge
+```
+
+**Uninstalling.** Delete `%LOCALAPPDATA%\Programs\devbridge`, and remove that folder from your user PATH (search the Start menu for "Edit environment variables for your account"). To also forget the pairing, delete `%APPDATA%\devbridge`.
+
+**The Node CLI (deprecated).** It still works, but it's removed in 0.7. It needs Node.js 20 or newer and a checkout of this repository. Inside it, run `npm install`, then `npm install -g .`. On Windows it prints a deprecation notice on `--help` and `doctor`. Its `devbridge view` uses the same window, `devbridge-view.exe`, so install that with install.ps1 or build it (see [The simulator window](#the-simulator-window)).
 
 ### 3. Pair from Windows
 
@@ -154,12 +180,13 @@ node bin/devbridge-agent.js install
 
 Your token, pairing and build caches stay in `~/.devbridge`, so the PC doesn't need to pair again.
 
-1. Stop the old agent with the devbridge you have: `devbridge uninstall-agent`.
-2. `brew install adityaraja338/devbridge/devbridge-agent`, then `devbridge-agent setup`.
+1. `brew install adityaraja338/devbridge/devbridge-agent`.
+2. Remove the old `com.devbridge.agent` LaunchAgent: `devbridge-agent uninstall`. (A devbridge older than 0.6 can do the same with `devbridge uninstall-agent`; from 0.6 that command no longer works.)
+3. `devbridge-agent setup`.
 
-If you skip step 1, `setup` finds the old `com.devbridge.agent` LaunchAgent once Homebrew manages the agent and offers to remove it. Then run `brew services restart devbridge-agent`, and `devbridge-agent status` should say it was started by brew.
+If you skip step 2, `setup` finds the old LaunchAgent once Homebrew manages the agent and offers to remove it. Then run `brew services restart devbridge-agent`, and `devbridge-agent status` should say it was started by brew.
 
-On the Mac, `devbridge agent`, `devbridge install-agent`, `devbridge uninstall-agent` and `devbridge token` still work in 0.5. They print a notice and run the `devbridge-agent` command instead. They go away in 0.6.
+Since 0.6, `devbridge agent`, `devbridge install-agent`, `devbridge uninstall-agent` and `devbridge token` only say that the command runs on the Mac and how to install `devbridge-agent`, then exit with an error. Use the `devbridge-agent` commands above instead.
 
 ### Keeping the Mac reachable
 
@@ -214,14 +241,13 @@ The window is a native Windows app (`desktop/`, written in Rust). Each window sh
 - `devbridge view --device "iPhone 16e"` brings that device's window to the front if it's open. If not, it asks whether to switch your most recent window to it (which shuts that window's simulator down on the Mac) or open a new window. `--new-window` and `--replace` answer for you.
 - Picking a different device in a window's device list asks the same question in a popup. Picking one that's already open in another window brings that window forward. It decodes the video with Windows' hardware decoder straight into the GPU and draws with Direct3D, so it uses very little CPU.
 
-Build it once on the PC (needs [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools):
+install.ps1 and the release zip include the window. To build it yourself (needs [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools), run this in PowerShell from the root of a checkout:
 
 ```powershell
-cd desktop
-cargo build --release
+cargo build --release -p devbridge-view
 ```
 
-Until it's built, `devbridge view` falls back to the older browser window (Edge or Chrome in app mode). `devbridge view --browser` always uses the browser window.
+The exe lands in `target\release`. `devbridge.exe` looks for the window next to itself, or at the path in `DEVBRIDGE_VIEW_EXE`. The Node CLI also looks in the install folder and in the checkout's `target\release`. The older browser window is gone since 0.6.
 
 ### How it works
 
@@ -336,4 +362,4 @@ The live view is built on Meta's [idb](https://github.com/facebook/idb) (MIT Lic
 
 ## What's next
 
-Pinch and two-finger gestures, prebuilt Windows downloads so you don't need Node or Rust on the PC, and pairing with a short code instead of an IP address and token.
+Pinch and two-finger gestures, pairing with a short code instead of an IP address and token, and a signed Windows installer that updates itself.

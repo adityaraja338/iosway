@@ -42,6 +42,13 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-20: M2 wave 3 running (base a0105dc)
+- Wave 2 worktrees removed.
+- W6: `crates/cli/tests/e2e.rs`, the `simctl io`/`spawn` fakes, and fixes in core/cli.
+- W7: docs (README project hunks only, CONTRIBUTING, protocol.md, product brief, packaging README.txt).
+- When merging W7's README, the maintainer's README edits are unstaged. Put only W7's hunks into the index and the working tree; never stage the maintainer's hunks.
+- After wave 3: `/code-review` on the M2 diff (c19b7ab..HEAD), then tick TODO.md and set "Next up".
+
 ### 2026-10-20: M2 wave 2 merged
 - The first wave 2 agents stopped partway; new agents finished both in the same worktrees. After merging, the cross-wave lint allows and `not_yet` were removed.
 - **W4:**
