@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -7,13 +6,16 @@ import path from 'node:path';
 import * as tar from 'tar';
 import { WebSocketServer } from 'ws';
 import { PROTOCOL, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
+import * as awake from './awake.js';
 import * as build from './build.js';
 import * as clients from './clients.js';
-import { agentEnv, run } from './exec.js';
+import { spawnTool } from './exec.js';
 import * as live from './live.js';
+import { developerDir as findDeveloperDir, freeDiskGB, macosVersion, probe, xcodeVersion } from './macinfo.js';
 import { pickRecipe } from './recipes/index.js';
 import * as kit from './recipes/kit.js';
 import * as record from './record.js';
+import { writeStatus } from './runtime.js';
 import * as screen from './screen.js';
 import * as sim from './sim.js';
 import { agentHome, loadAgentConfig, loadState, projectPaths, saveState } from './state.js';
@@ -58,30 +60,32 @@ function requireProject(id) {
   return projectPaths(id);
 }
 
+// Marks the Mac busy and keeps it awake until the returned release() is called
+// (calling it again does nothing).
 function claim(label) {
   if (busy) throw new HttpError(409, `The Mac is busy (${busy}). Try again when it finishes.`);
   busy = label;
+  writeStatus({ busy });
+  const unhold = awake.hold(label);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    busy = null;
+    writeStatus({ busy });
+    unhold();
+  };
 }
 
 async function info() {
-  const out = async (cmd, args) => {
-    try {
-      const r = await run(cmd, args, { capture: true });
-      return r.code === 0 ? r.stdout.toString().trim() : null;
-    } catch {
-      return null;
-    }
-  };
-  const developerDir = await out('xcode-select', ['-p']);
-  const df = await out('df', ['-k', os.homedir()]);
-  const availKb = df ? Number(df.split('\n')[1]?.trim().split(/\s+/)[3]) : NaN;
+  const developerDir = await findDeveloperDir();
   return {
     version: VERSION,
-    macos: await out('sw_vers', ['-productVersion']),
-    xcode: (await out('xcodebuild', ['-version']))?.split('\n')[0] || null,
+    macos: await macosVersion(),
+    xcode: await xcodeVersion(),
     developerDir,
     deviceHub: developerDir ? fs.existsSync(path.join(developerDir, '..', 'Applications', 'DeviceHub.app')) : false,
-    cocoapods: (await out('pod', ['--version']))?.split('\n').pop() || null,
+    cocoapods: (await probe('pod', ['--version']))?.split('\n').pop() || null,
     axe: (await screen.axeVersion()) || null,
     idbCompanion: (await live.findCompanion()) || null,
     hostApp: await live.hostAppRunning(),
@@ -91,7 +95,8 @@ async function info() {
     arch: process.arch,
     memoryGB: Math.round(os.totalmem() / 1e9),
     freeMemoryGB: Number((os.freemem() / 1e9).toFixed(1)),
-    freeDiskGB: Number.isFinite(availKb) ? Math.round(availKb / 1e6) : null,
+    freeDiskGB: await freeDiskGB(),
+    awake: awake.awakeStatus(),
   };
 }
 
@@ -101,7 +106,7 @@ async function syncManifest(body) {
   const { project, files } = body;
   const p = requireProject(project);
   if (!files || typeof files !== 'object') throw new HttpError(400, 'Missing files');
-  claim('sync');
+  const release = claim('sync');
   try {
     fs.mkdirSync(p.src, { recursive: true });
     const state = loadState(project);
@@ -132,13 +137,13 @@ async function syncManifest(body) {
     saveState(project, state);
     return { need, deleted };
   } finally {
-    busy = null;
+    release();
   }
 }
 
 async function syncUpload(req, project) {
   const p = requireProject(project);
-  claim('sync');
+  const release = claim('sync');
   try {
     fs.mkdirSync(p.src, { recursive: true });
     await new Promise((resolve, reject) => {
@@ -160,7 +165,7 @@ async function syncUpload(req, project) {
     saveState(project, state);
     return { ok: true, files: count };
   } finally {
-    busy = null;
+    release();
   }
 }
 
@@ -177,8 +182,16 @@ async function runIos(req, res, body) {
   } catch (err) {
     throw new HttpError(400, err.message);
   }
-  claim('build');
+  const release = claim('build');
+  try {
+    await runClaimed(res, { project, device, rebuild, clean, cng, showUI, devServerUrl, p, recipe });
+  } finally {
+    release();
+  }
+}
 
+// The run itself, while claim('build') is held.
+async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, devServerUrl, p, recipe }) {
   res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' });
   const emit = (event) => {
     if (!res.destroyed) res.write(`${JSON.stringify(event)}\n`);
@@ -252,7 +265,6 @@ async function runIos(req, res, body) {
     logStream.write(`\nFAILED: ${err.message}\n`);
     emit({ t: 'done', ok: false, error: err.message, tail: err.tail || [], ms: Date.now() - started, logFile });
   } finally {
-    busy = null;
     logStream.end();
     res.end();
   }
@@ -301,9 +313,10 @@ async function streamLogs(req, res, query) {
   const args = ['simctl', 'spawn', udid, 'log', 'stream', '--style', 'compact'];
   if (!query.get('all') && state.lastRun?.executable) args.push('--predicate', `process == "${state.lastRun.executable.replace(/"/g, '')}"`);
   res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-  const child = spawn('xcrun', args, { env: agentEnv() });
+  const child = spawnTool('xcrun', args);
   child.stdout.pipe(res);
   child.stderr.pipe(res);
+  child.on('error', () => res.end());
   child.on('close', () => res.end());
   req.on('close', () => child.kill());
 }
@@ -369,7 +382,7 @@ export function startAgent({ port } = {}) {
       if (!checkAuth(req, cfg.token)) return sendJson(res, 401, { error: 'Bad or missing token. Pair again with "devbridge pair".' });
       const client = clients.clientOf(req);
       if (route === 'POST /pair') {
-        if (!client) throw new HttpError(400, 'This PC runs an older devbridge. Update it (npm install -g .) and pair again.');
+        if (!client) throw new HttpError(400, 'This PC runs an older devbridge. Update devbridge on this PC and run "devbridge pair" again.');
         const body = await readJson(req, 64 * 1024);
         return sendJson(res, 200, { ok: true, ...clients.pair(client, { force: !!body.force }) });
       }
@@ -467,16 +480,48 @@ export function startAgent({ port } = {}) {
         .catch((err) => { try { ws.close(1011, err.message.slice(0, 120)); } catch { /* ignore */ } });
     });
   });
+  server.on('error', async (err) => {
+    if (err.code !== 'EADDRINUSE') {
+      console.error(color.red(`The agent could not listen on port ${listenPort}: ${err.message}`));
+      process.exit(1);
+    }
+    // Only one agent at a time: a second one (brew service plus a manual
+    // `serve`, say) leaves quietly; anything else on the port is an error.
+    const other = await healthOf(listenPort);
+    if (other?.name === 'devbridge-agent') {
+      console.log(`Another devbridge agent is already running on port ${listenPort}.`);
+      process.exit(0);
+    }
+    console.error(color.red(`Port ${listenPort} is used by another program. Stop it, or start the agent with --port.`));
+    process.exit(1);
+  });
   server.listen(listenPort, '0.0.0.0', () => {
+    const boundPort = server.address().port; // differs from listenPort when 0 was asked for
     const addrs = Object.values(os.networkInterfaces()).flat()
       .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
-    console.log(color.bold(`devbridge agent ${VERSION} listening on port ${listenPort}`));
+    console.log(color.bold(`devbridge agent ${VERSION} listening on port ${boundPort}`));
     console.log(`Data folder: ${agentHome}`);
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
     console.log('\nPair from your Windows PC with:');
     for (const a of addrs.length ? addrs : ['<mac-ip>']) {
-      console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${listenPort !== 7878 ? ` --port ${listenPort}` : ''}`));
+      console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${boundPort !== 7878 ? ` --port ${boundPort}` : ''}`));
     }
   });
   return server;
+}
+
+// GET /health on this Mac's port, or null when nothing answers like an HTTP server.
+function healthOf(port) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 2000 }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { resolve(null); }
+      });
+      res.on('error', () => resolve(null));
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+  });
 }
