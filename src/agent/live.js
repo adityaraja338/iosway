@@ -327,6 +327,28 @@ const press = (action, direction) => ({ press: { action, direction } });
 const keyPress = (code, dir) => press({ key: { keycode: code } }, dir);
 const touchAt = (x, y, dir) => press({ touch: { point: { x, y } } }, dir);
 const delay = (s) => ({ delay: { duration: s } });
+
+// The HID event builders and the US keyboard map, for the fallback view's input
+// (screen.js sendInput), which goes through the companion the same way.
+export const hid = { press, keyPress, touchAt, delay, SHIFT, US_KEYS };
+
+// Sends HID events to a companion as one stream; resolves when it has taken them.
+export function sendHid(client, events) {
+  return new Promise((resolve, reject) => {
+    const call = client.hid((err) => {
+      if (err && err.code !== grpc.status.CANCELLED) reject(new Error(err.details || err.message));
+      else resolve();
+    });
+    for (const e of events) call.write(e);
+    call.end();
+  });
+}
+
+// The screen size in points (portrait) of a running companion's simulator, or null.
+export function companionPoints(udid) {
+  const d = companions.get(udid)?.description?.screen_dimensions;
+  return d?.width_points && d?.height_points ? { width: d.width_points, height: d.height_points } : null;
+}
 const MODIFIERS = { shift: 225, ctrl: 224, alt: 226, meta: 227 };
 const BUTTONS = new Set(['HOME', 'LOCK', 'SIDE_BUTTON', 'SIRI', 'VOLUME_UP', 'VOLUME_DOWN', 'APPLE_PAY']);
 

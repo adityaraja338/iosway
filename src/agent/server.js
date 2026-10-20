@@ -87,7 +87,6 @@ async function info() {
     developerDir,
     deviceHub: developerDir ? fs.existsSync(path.join(developerDir, '..', 'Applications', 'DeviceHub.app')) : false,
     cocoapods: (await probe('pod', ['--version']))?.split('\n').pop() || null,
-    axe: (await screen.axeVersion()) || null,
     idbCompanion: (await live.findCompanion()) || null,
     hostApp: await live.hostAppRunning(),
     live: live.liveStatus(),
@@ -365,8 +364,8 @@ async function streamScreen(req, res, query) {
 async function screenStatus(query) {
   const dev = await sim.resolveDevice(query.get('device'));
   let points = null;
-  try { points = await screen.screenPoints(dev.udid); } catch { /* no frame yet */ }
-  return { device: dev, points, stream: screen.hubInfo(dev.udid), axe: (await screen.axeVersion()) || null };
+  try { points = screen.screenPoints(dev.udid); } catch { /* no frame yet */ }
+  return { device: dev, points, stream: screen.hubInfo(dev.udid) };
 }
 
 // ---- server --------------------------------------------------------------
@@ -437,6 +436,7 @@ export function startAgent({ port } = {}) {
         case 'GET /screen': return sendJson(res, 200, await screenStatus(url.searchParams));
         case 'POST /input': {
           const ev = await readJson(req, 64 * 1024);
+          try { screen.checkInput(ev); } catch (err) { throw new HttpError(400, err.message); }
           const dev = await sim.resolveDevice(ev.device);
           await screen.sendInput(dev.udid, ev);
           return sendJson(res, 200, { ok: true });

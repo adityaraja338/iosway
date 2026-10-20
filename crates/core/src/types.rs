@@ -65,8 +65,6 @@ pub struct Info {
     #[serde(default)]
     pub cocoapods: Option<String>,
     #[serde(default)]
-    pub axe: Option<String>,
-    #[serde(default)]
     pub idb_companion: Option<String>,
     /// "Device Hub" or "Simulator" when one is open on the Mac.
     #[serde(default)]
@@ -161,11 +159,9 @@ pub struct StreamInfo {
     pub last_error: Option<String>,
     #[serde(default)]
     pub size: Option<Value>,
-    #[serde(default)]
-    pub axe_failures: u64,
 }
 
-/// `GET /screen?device=` → `{ device, points, stream, axe }`.
+/// `GET /screen?device=` → `{ device, points, stream }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
     pub device: Device,
@@ -173,8 +169,6 @@ pub struct Screen {
     pub points: Option<Points>,
     #[serde(default)]
     pub stream: Option<StreamInfo>,
-    #[serde(default)]
-    pub axe: Option<String>,
 }
 
 /// `POST /sync/manifest` body: `{ project, files: { rel: sha1 } }`.

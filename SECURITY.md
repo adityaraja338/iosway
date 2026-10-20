@@ -19,7 +19,7 @@ Please report these privately:
 - Command injection through device names, project names, URLs or other input that reaches a shell or tool on either machine.
 - Bugs in the native window (`desktop/`) that a malicious agent or stream could use to attack the PC.
 
-Out of scope: problems in Xcode, the iOS Simulator, idb_companion, AXe, CocoaPods or npm packages themselves (please report those upstream), and attacks that already need the token or full control of either machine.
+Out of scope: problems in Xcode, the iOS Simulator, idb_companion, CocoaPods or npm packages themselves (please report those upstream), and attacks that already need the token or full control of either machine.
 
 ## Supported versions
 

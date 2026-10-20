@@ -153,9 +153,7 @@ async function doctorCmd(args) {
   if (info.cocoapods) ok(`CocoaPods ${info.cocoapods}`);
   else bad('CocoaPods not found on the Mac. Install it with: brew install cocoapods');
   if (info.idbCompanion) ok(`idb_companion found (real-time video and live touch)`);
-  else warn('idb_companion is not installed on the Mac, so "devbridge view" uses the slower AXe mode. Install it with: brew install facebook/fb/idb-companion');
-  if (info.axe) ok(`AXe ${info.axe} (fallback mode)`);
-  else if (!info.idbCompanion) warn('AXe is not installed either, so the window is view-only. Install one of the two.');
+  else warn('idb_companion is not installed on the Mac, so the window is slow and view-only. Install it with: brew install facebook/fb/idb-companion');
   if (info.hostApp) warn(`${info.hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`);
   ok(`Node ${info.node} on the Mac`);
   const mem = `${info.memoryGB} GB RAM, ${info.freeMemoryGB} GB free right now`;
@@ -466,8 +464,6 @@ async function streamTestCmd(args) {
   const session = await stayConnected(cfg);
   const before = await requestJson(cfg, 'GET', `/screen?${q}`);
   ok(`Device: ${before.device.name} (${before.device.runtime}, ${before.device.state})`);
-  if (before.axe) ok(`AXe ${before.axe} found on the Mac`);
-  else bad('AXe not found on the Mac; the stream will use slower simctl screenshots');
 
   const { JpegSplitter, jpegSize } = await import('./agent/screen.js');
   const started = Date.now();
@@ -499,8 +495,8 @@ async function streamTestCmd(args) {
     if (after.stream.lastError) console.log(color.dim(`  Last message from the Mac: ${after.stream.lastError}`));
   }
   if (!count) {
-    console.log(color.dim('  On the Mac, check ~/Library/Logs/devbridge-agent.log, and try AXe by hand:'));
-    console.log(color.dim(`  axe stream-video --udid ${before.device.udid} --fps 5 --format mjpeg | head -c 300000 | wc -c`));
+    console.log(color.dim('  On the Mac, check ~/Library/Logs/devbridge-agent.log, and try a screenshot by hand:'));
+    console.log(color.dim(`  xcrun simctl io ${before.device.udid} screenshot --type=jpeg /tmp/devbridge-test.jpg`));
     process.exitCode = 1;
   }
 }

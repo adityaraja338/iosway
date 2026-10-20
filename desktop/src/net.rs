@@ -224,7 +224,7 @@ impl Drop for TaskHandle {
     }
 }
 
-// The agent's multipart/x-mixed-replace JPEG stream (AXe or simctl screenshots).
+// The agent's multipart/x-mixed-replace JPEG stream (simctl screenshots).
 pub fn spawn_fallback(rt: &tokio::runtime::Handle, cfg: Config, client: reqwest::Client, udid: String, gen: u64, ui: UiSink, video: Sender<VideoCmd>) -> TaskHandle {
     TaskHandle(rt.spawn(async move {
         let client = core(&client, &cfg);

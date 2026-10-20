@@ -181,7 +181,7 @@ async fn typed_calls_send_what_node_sends() {
             ("POST", "/pasteboard") | ("POST", "/input") => Reply::json(200, json!({ "ok": true })),
             ("POST", "/record") => Reply::bytes(200, "video/mp4", b"MP4DATA".to_vec()),
             ("GET", "/screenshot") => Reply::bytes(200, "image/png", b"\x89PNG".to_vec()),
-            ("GET", "/screen") => Reply::json(200, json!({ "device": { "udid": "U1", "name": "iPhone 16", "state": "Booted", "runtime": "iOS 18.2" }, "points": null, "stream": { "mode": "axe", "frames": 3, "viewers": 0, "lastError": null, "axeFailures": 0 }, "axe": "1.0" })),
+            ("GET", "/screen") => Reply::json(200, json!({ "device": { "udid": "U1", "name": "iPhone 16", "state": "Booted", "runtime": "iOS 18.2" }, "points": null, "stream": { "mode": "screenshot", "frames": 3, "viewers": 0, "lastError": null } })),
             ("GET", "/logs") => Reply::stream("text/plain", &[(0, "line one\n"), (20, "line two\n")]),
             _ => support::not_found(req),
         }

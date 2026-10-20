@@ -75,7 +75,7 @@ devbridge CLI (Node)                                        ├─ native build:
  └─ view: starts devbridge-view.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
       └─ native window (Direct3D, hardware H.264 decode)    │    └─ hid (touch, keys, buttons)
            ├─ WebSocket /live, direct ─────────────────────▶│
-           │    ◀── H.264 frames      input events ──▶      └─ fallback view: AXe MJPEG / simctl screenshots
+           │    ◀── H.264 frames      input events ──▶      └─ fallback view: simctl screenshots    
            └─ HTTP (fallback stream, screenshots, settings)
 
 iOS dev build in the simulator loads JS from Metro on the PC: http://<pc-ip>:8081
@@ -113,8 +113,8 @@ src/agent/sim.js            simctl wrappers: list, resolve, boot, install, launc
                             location, push, screenshot, erase; showUI() opens Device Hub or Simulator
 src/agent/build.js          Dependency install, native fingerprint, prebuild/pods/xcodebuild, build cache,
                             reading the built app's Info.plist
-src/agent/screen.js         Fallback view: AXe MJPEG stream hub, structural JPEG splitter, screenshot
-                            fallback, coordinate mapping, AXe input commands
+src/agent/screen.js         Fallback view: simctl screenshot stream hub, structural JPEG splitter,
+                            coordinate mapping, input over idb_companion HID (AXe removed in 0.6)
 src/agent/live.js           Live view: idb_companion lifecycle, H.264 access-unit assembly, shared
                             sessions, GOP cache, backpressure, live HID input, keyboard mapping
 src/client/config.js        Windows config (%APPDATA%\devbridge\config.json: host, port, token)
@@ -173,7 +173,7 @@ The automated test suite is in `test/` (`npm test`). It runs the real agent agai
 - **`devbridge devices`:** lists simulators.
 - **`devbridge sim <action>`:** `boot`, `shutdown`, `erase`, `show`, `dark`, `light`, `url <link>`, `location <lat,lon|clear>`, `push [payload.json]` (uses the last-run bundle id), `screenshot [file]`.
 - **`devbridge logs [--all]`:** `simctl spawn <udid> log stream --style compact`, filtered by default to `process == "<CFBundleExecutable>"` from the last run.
-- **`devbridge doctor`:** checks pairing, agent version, macOS, Xcode, Device Hub presence, CocoaPods, idb_companion, AXe, whether Device Hub/Simulator is open, Node, RAM (warns at ≤8 GB), free disk (warns under 25 GB, a likely cause of the original freezes), local Metro, Metro reachability from the Mac (prints the Windows Firewall command if it fails), and project mode.
+- **`devbridge doctor`:** checks pairing, agent version, macOS, Xcode, Device Hub presence, CocoaPods, idb_companion, whether Device Hub/Simulator is open, Node, RAM (warns at ≤8 GB), free disk (warns under 25 GB, a likely cause of the original freezes), local Metro, Metro reachability from the Mac (prints the Windows Firewall command if it fails), and project mode.
 - **On the Mac, `devbridge-agent`:** `setup` and `doctor` (check and fix Xcode, the runtime, CocoaPods, idb_companion, the service), `status`, `pair` and `token` (reprint the pairing command), `serve`, `install`/`uninstall` (a LaunchAgent without Homebrew), `logs` and `clean`. The old `devbridge agent`, `install-agent`, `uninstall-agent` and `token` forward to it on the Mac until 0.6.
 - **`sync`:** syncs without building.
 
@@ -265,7 +265,7 @@ The agent runs as a LaunchAgent, not a system LaunchDaemon: `homebrew.mxcl.devbr
 
 ### Fallback mode: AXe and screenshots (`screen.js`)
 
-This was the first viewer (0.2.x), kept as an automatic fallback.
+This was the first viewer (0.2.x), kept as an automatic fallback. **Since 0.6 AXe is gone:** the fallback streams simctl screenshots only, and its input goes through idb_companion's HID service like the live view. The notes below are the history.
 
 - **Video:** `axe stream-video --udid <u> --fps 30 --format mjpeg`, split into JPEGs and re-served to the window as `multipart/x-mixed-replace` with `Content-Length` per part. The window parses parts by `Content-Length` and decodes with `createImageBitmap`, falling back to an `<img>` decode.
 - **Watchdog:** if AXe sends no frames for 8 s, it's force-killed (SIGTERM, then SIGKILL after 1.5 s) and the stream switches to `simctl io screenshot --type=jpeg` in a loop, capped at about 6 fps.
@@ -309,8 +309,7 @@ This was one of the user's two core needs and was designed early but never imple
 | Firewall blocks 8081 or the network is Public | App opens on the dev-client launcher; `doctor` reports the Mac can't reach Metro |
 | Mac logged out, or asleep | Agent unreachable or simulator unavailable |
 | Device Hub/Simulator open on the Mac showing the simulator | Live view gets no picture (warning after 6 s) |
-| idb_companion missing or incompatible with Xcode | Window falls back to AXe mode (slow, release-only drags) |
-| AXe missing too | Fallback is view-only via simctl screenshots |
+| idb_companion missing or incompatible with Xcode | Window falls back to simctl screenshots, view-only (input needs idb_companion) |
 | Low disk on the Mac (under ~25 GB) | macOS can swap badly and freeze; `doctor` warns |
 | Prebuild needs interactive input | Fails under `CI=1`; the error appears in the run output |
 | CocoaPods/Ruby issues (rbenv/asdf) | Add `extraPath` to `~/.devbridge/agent.json` and restart the service |
@@ -414,7 +413,7 @@ These are suggestions to evaluate, not commitments.
 - **Fingerprint:** a hash of everything affecting the native binary; decides whether to rebuild.
 - **Device Hub:** Xcode 27's replacement for Simulator.app (`com.apple.dt.Devices`).
 - **idb / idb_companion:** Meta's iOS automation tool; the companion is its macOS gRPC server.
-- **AXe:** an open-source simulator automation CLI built on idb's frameworks; used for the fallback view.
+- **AXe:** an open-source simulator automation CLI built on idb's frameworks; used for the fallback view until 0.6.
 - **Indigo / dtuhidd:** the two simulator input paths; Indigo before Xcode 27, `dtuhidd` from Xcode 27.
 - **Annex B, NAL, access unit, IDR, SPS/PPS, GOP:** H.264 byte-stream format and its parts: start-code-delimited units, a whole frame, a keyframe, the stream parameter sets, and the frames from one keyframe to the next.
 - **WebCodecs:** the browser API for hardware video decoding (`VideoDecoder`).

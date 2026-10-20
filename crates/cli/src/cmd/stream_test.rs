@@ -16,8 +16,7 @@ const SPEC: &[Opt] = &[value("device").short('d'), value("seconds")];
 
 /// Options: `-d/--device <d>`, `--seconds <n>` (default 10); no positionals.
 /// Holds a session, then, with the Node wording:
-/// 1. `client.screen(device)`: "✓ Device: {name} ({runtime}, {state})"; "✓ AXe {v} found on the Mac"
-///    or "✗ AXe not found on the Mac; the stream will use slower simctl screenshots"
+/// 1. `client.screen(device)`: "✓ Device: {name} ({runtime}, {state})"
 /// 2. `client.stream(device, 30)`: "✓ The Mac answered the stream request in {ms} ms",
 ///    dim "  Watching for {n}s…"; count frames with `mjpeg::PartParser` (first frame's
 ///    time and `jpeg_size`) for n seconds, then drop the stream
@@ -25,7 +24,7 @@ const SPEC: &[Opt] = &[value("device").short('d'), value("seconds")];
 ///    "✗ No frames arrived in {n}s ({bytes} bytes received)."
 /// 4. `client.screen` again; dim "  Mac stream mode: {mode}, frames produced: {frames}" and
 ///    "  Last message from the Mac: {lastError}" when present
-/// 5. no frames: the two dim AXe hints from cli.js, exit 1
+/// 5. no frames: the two dim hints from cli.js (the log, a screenshot by hand), exit 1
 pub async fn run(args: Vec<String>) -> Result<i32> {
     let p = args::parse(&args, SPEC, false)?;
     let cfg = ConfigStore::from_env().require()?;
@@ -39,12 +38,6 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         let before = client.screen(device).await?;
         let d = &before.device;
         out::ok(format!("Device: {} ({}, {})", d.name, d.runtime, d.state));
-        match before.axe.as_deref().filter(|a| !a.is_empty()) {
-            Some(axe) => out::ok(format!("AXe {axe} found on the Mac")),
-            None => {
-                out::bad("AXe not found on the Mac; the stream will use slower simctl screenshots")
-            }
-        }
 
         let started = Instant::now();
         let mut resp = client
@@ -100,13 +93,13 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         println!(
             "{}",
             out::dim(
-                "  On the Mac, check ~/Library/Logs/devbridge-agent.log, and try AXe by hand:"
+                "  On the Mac, check ~/Library/Logs/devbridge-agent.log, and try a screenshot by hand:"
             )
         );
         println!(
             "{}",
             out::dim(format!(
-                "  axe stream-video --udid {} --fps 5 --format mjpeg | head -c 300000 | wc -c",
+                "  xcrun simctl io {} screenshot --type=jpeg /tmp/devbridge-test.jpg",
                 before.device.udid
             ))
         );
@@ -251,21 +244,21 @@ mod tests {
     #[test]
     fn mac_stream_lines() {
         let mut s = StreamInfo {
-            mode: Some("axe".into()),
+            mode: Some("screenshot".into()),
             frames: 42,
             ..StreamInfo::default()
         };
         assert_eq!(
             stream_lines(&s),
-            ["  Mac stream mode: axe, frames produced: 42"]
+            ["  Mac stream mode: screenshot, frames produced: 42"]
         );
-        s.last_error = Some("axe exited".into());
+        s.last_error = Some("simctl screenshot failed".into());
         s.mode = None;
         assert_eq!(
             stream_lines(&s),
             [
                 "  Mac stream mode: undefined, frames produced: 42",
-                "  Last message from the Mac: axe exited"
+                "  Last message from the Mac: simctl screenshot failed"
             ]
         );
     }
