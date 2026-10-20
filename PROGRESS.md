@@ -5,10 +5,11 @@ Read this first if you are picking up the work in a new session. It says where t
 ## Where things are
 
 - **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
-- **Current milestone:** M1, the Mac agent as a brew CLI (`devbridge-agent`). Plan: `docs/plans/m1-brew-agent.md` (decisions at the bottom).
+- **Current milestone:** M2, the Rust client core and `devbridge.exe` (plan: `docs/plans/m2-rust-core.md`). M1 is done in code but not signed off: its CI run, tap repo, v0.5.0 tag and Mac checklist are with the maintainer (plan: `docs/plans/m1-brew-agent.md`).
 - **Branches:**
   - `m0-foundations`: M0, one commit (998683b). Not merged to `main`.
-  - `m1-brew-agent`: M0 plus the M1 WIP commits. **Work happens here.**
+  - `m1-brew-agent`: M0 plus the M1 WIP commits (latest c19b7ab).
+  - `m2-rust-core`: branched from `m1-brew-agent` at c19b7ab. **Work happens here.**
   - `main`: untouched since 6685877.
 - **Uncommitted edits by the maintainer:** `README.md`, `desktop/src/chrome.rs` and `desktop/src/viewer.rs` have the maintainer's own edits. Never commit, revert or reformat those hunks.
   - When README needs project changes, stage only those hunks. One way: `git apply --cached` with a patch of just your change.
@@ -40,6 +41,10 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 5. After M1 is signed off: plan M2 (Rust client core and the `devbridge.exe` CLI).
 
 ## Log
+
+### 2026-10-20: M2 started
+- Branch `m2-rust-core` from c19b7ab. Plan written: `docs/plans/m2-rust-core.md` (decisions at the bottom: drop the browser viewer; 0.6.0 and remove the Mac forwarding; OneDrive/reparse-point question pending with the maintainer, needed before W2 finishes).
+- Next: W0 workspace skeleton (one agent), then wave 1 (W1 core connection, W2 sync + golden, W3 CI/release/installer).
 
 ### 2026-10-20: M1 code review (998683b..90a62f4), all 9 fixes merged
 - Result: 140 tests, 138 pass, 2 skipped. Committed as "M1 review fixes (WIP)". New test-only seams: `cleanCmd(args, hooks)` and `DEVBRIDGE_AWAKE_RESPAWN_MS`. Items 4 (setup settle) and 7 (hourly rotation) have no test because they are timing-based.
