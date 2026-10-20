@@ -1,0 +1,57 @@
+name: Framework support request
+description: Ask for devbridge to support a framework other than Expo.
+title: "Support for <framework>"
+labels: ["framework"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        devbridge supports Expo today. Other frameworks will be added through recipes: one file per framework that says how to install, build and launch a project. This issue is where we work out what a recipe for your framework needs.
+
+  - type: input
+    id: framework
+    attributes:
+      label: Framework
+      description: Name and the version you use.
+      placeholder: "Flutter 3.35"
+    validations:
+      required: true
+
+  - type: textarea
+    id: build-run
+    attributes:
+      label: How you build and run it for iOS today
+      description: The commands you run on a Mac, and anything they need (CocoaPods, a generated Xcode project, a specific scheme or workspace).
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: dev-server
+    attributes:
+      label: Dev server and hot reload
+      description: Is there a dev server the app connects to (like Metro for Expo)? Could it run on the Windows PC with the app on the Mac's simulator loading code from it? How does hot reload work?
+    validations:
+      required: true
+
+  - type: textarea
+    id: native-changes
+    attributes:
+      label: When a native rebuild is needed
+      description: Which changes need a new native build, and which don't. Is there a way to detect it, like Expo's fingerprint?
+
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you help build the recipe?
+      options:
+        - "Yes, I can write it"
+        - "I can test it on a real Mac"
+        - "Not right now"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else

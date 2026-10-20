@@ -6,6 +6,9 @@
   "bin": {
     "devbridge": "bin/devbridge.js"
   },
+  "scripts": {
+    "test": "node --test test/auth.test.js test/sync.test.js test/run.test.js test/recipes.test.js test/protocol.test.js"
+  },
   "engines": {
     "node": ">=20"
   },

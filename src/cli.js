@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { parseArgs } from 'node:util';
-import { DEFAULT_METRO_PORT, DEFAULT_PORT, VERSION, color } from './common.js';
+import { DEFAULT_METRO_PORT, DEFAULT_PORT, PROTOCOL, VERSION, color } from './common.js';
 import { configDir, loadConfig, newClientId, requireConfig, saveConfig } from './client/config.js';
-import { localAddressTo, readBody, request, requestJson } from './client/http.js';
+import { agentProtocol, localAddressTo, macTooOld, protocolProblem, readBody, request, requestJson } from './client/http.js';
 import { holdSession } from './client/session.js';
 import { detectCng, findProjectRoot, projectId, syncProject } from './client/sync.js';
 
@@ -125,11 +125,14 @@ async function pairCmd(args) {
   if (!host || !token) throw new Error('Usage: devbridge pair <mac-ip> <token> [--port 7878] [--force]');
   const cfg = { host, port: Number(values.port || DEFAULT_PORT), token, clientId: loadConfig()?.clientId || newClientId() };
   const health = await requestJson(cfg, 'GET', '/health');
+  const problem = protocolProblem(health);
+  if (problem) throw new Error(problem);
   let paired;
   try {
     paired = await requestJson(cfg, 'POST', '/pair', { json: { force: !!values.force } });
   } catch (err) {
-    if (/No route POST \/pair/.test(err.message)) throw new Error(`The Mac runs devbridge ${health.version}. Update it to ${VERSION} and restart the agent.`);
+    // Protocol 0 covers agents from before pairing, which have no /pair.
+    if (err.statusCode === 404) throw new Error(macTooOld(health));
     throw err;
   }
   const info = await requestJson(cfg, 'GET', '/info');
@@ -157,6 +160,14 @@ async function doctorCmd(args) {
     ok(`Agent ${info.version} on macOS ${info.macos} (${info.arch})`);
   } catch (err) {
     return bad(err.message);
+  }
+  const health = await requestJson(cfg, 'GET', '/health').catch(() => null);
+  if (health) {
+    const theirs = agentProtocol(health);
+    const problem = protocolProblem(health);
+    if (problem) bad(problem);
+    else if (theirs !== PROTOCOL) warn(`Agent protocol ${theirs} (from before protocol versioning), this PC protocol ${PROTOCOL}. Most things work; update the Mac to ${VERSION} when you can.`);
+    else ok(`Protocol ${theirs} on the Mac and on this PC`);
   }
   if (info.xcode) ok(`${info.xcode}${info.deviceHub ? ', Device Hub present' : ''}`);
   else bad('Xcode not found. Install it and run: sudo xcode-select -s /Applications/Xcode.app');

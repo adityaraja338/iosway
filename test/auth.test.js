@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { rawRequest, startTestAgent } from './helpers/agent.js';
+
+let agent;
+before(async () => { agent = await startTestAgent(); });
+after(() => agent?.stop());
+
+test('/health answers without a token', async () => {
+  const res = await rawRequest(agent.port, 'GET', '/health');
+  assert.equal(res.status, 200);
+  assert.equal(JSON.parse(res.body).ok, true);
+});
+
+test('a request without a token is refused', async () => {
+  const res = await rawRequest(agent.port, 'GET', '/devices');
+  assert.equal(res.status, 401);
+});
+
+test('a request with the wrong token is refused', async () => {
+  const res = await rawRequest(agent.port, 'GET', '/devices', { authorization: `Bearer ${agent.token}x` });
+  assert.equal(res.status, 401);
+});
+
+test('POST /run with the wrong token is refused before anything runs', async () => {
+  agent.resetFakeCalls();
+  const res = await rawRequest(agent.port, 'POST', '/run', { authorization: 'Bearer nope' });
+  assert.equal(res.status, 401);
+  assert.deepEqual(agent.fakeCalls(), []);
+});
+
+test('pairing with the right token works, and the device list comes from the fake simctl', async () => {
+  const cfg = await agent.pair();
+  const { devices } = await agent.client.http.requestJson(cfg, 'GET', '/devices');
+  assert.deepEqual(devices.map((d) => d.name), ['iPad Air 13-inch (M3)', 'iPhone 17 Pro', 'iPhone 16']);
+  assert.ok(devices.every((d) => d.runtime.startsWith('iOS')), 'watchOS devices are left out');
+});

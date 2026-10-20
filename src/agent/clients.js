@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { HEARTBEAT_TIMEOUT_MS, VERSION, heartbeat } from '../common.js';
+import { HEARTBEAT_TIMEOUT_MS, PROTOCOL, VERSION, heartbeat } from '../common.js';
 import { agentHome } from './state.js';
 
 // The Mac works with one PC at a time: the one that paired last. Requests from
@@ -96,5 +96,5 @@ export function addSession(ws, client) {
     if (code === 1006) lost('dropped the connection');
     else if (sessions.delete(entry)) log(`${client.name} disconnected`);
   });
-  ws.send(JSON.stringify({ t: 'hello', version: VERSION }));
+  ws.send(JSON.stringify({ t: 'hello', version: VERSION, protocol: PROTOCOL }));
 }

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
@@ -18,9 +19,19 @@ export function agentEnv(extra = {}) {
   };
 }
 
+// Test hook: with DEVBRIDGE_FAKE_TOOLS set to a folder, a command that has a
+// <folder>/<cmd>.js script runs that script with Node instead (see test/fakes/).
+// Unset, nothing changes.
+function fakeTool(cmd, args) {
+  const dir = process.env.DEVBRIDGE_FAKE_TOOLS;
+  if (!dir) return [cmd, args];
+  const script = path.join(dir, `${path.basename(cmd)}.js`);
+  return fs.existsSync(script) ? [process.execPath, [script, ...args]] : [cmd, args];
+}
+
 export function run(cmd, args, { cwd, env, onLine, capture = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, env: env || agentEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(...fakeTool(cmd, args), { cwd, env: env || agentEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
     const out = [];
     const tail = [];
     const lines = (stream, name) => {

@@ -6,11 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import * as tar from 'tar';
 import { WebSocketServer } from 'ws';
-import { VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
+import { PROTOCOL, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
 import * as build from './build.js';
 import * as clients from './clients.js';
 import { agentEnv, run } from './exec.js';
 import * as live from './live.js';
+import { pickRecipe } from './recipes/index.js';
+import * as kit from './recipes/kit.js';
 import * as record from './record.js';
 import * as screen from './screen.js';
 import * as sim from './sim.js';
@@ -59,16 +61,6 @@ function requireProject(id) {
 function claim(label) {
   if (busy) throw new HttpError(409, `The Mac is busy (${busy}). Try again when it finishes.`);
   busy = label;
-}
-
-async function probe(url, timeoutMs = 3000) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    const text = await res.text();
-    return { ok: res.ok, status: res.status, body: text.slice(0, 200) };
-  } catch (err) {
-    return { ok: false, error: err.cause?.code || err.message };
-  }
 }
 
 async function info() {
@@ -175,9 +167,16 @@ async function syncUpload(req, project) {
 // ---- run -----------------------------------------------------------------
 
 async function runIos(req, res, body) {
-  const { project, device, metroUrl, rebuild = false, clean = false, cng = true, showUI = false } = body;
+  const { project, device, rebuild = false, clean = false, cng = true, showUI = false } = body;
+  const devServerUrl = body.devServerUrl || body.metroUrl;
   const p = requireProject(project);
-  if (!fs.existsSync(path.join(p.src, 'package.json'))) throw new HttpError(400, 'Project has not been synced yet');
+  if (!fs.existsSync(p.src)) throw new HttpError(400, 'Project has not been synced yet');
+  let recipe;
+  try {
+    recipe = pickRecipe(p.src, body.recipe);
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
   claim('build');
 
   res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' });
@@ -198,51 +197,53 @@ async function runIos(req, res, body) {
   const started = Date.now();
   const state = loadState(project);
 
+  const ctx = {
+    src: p.src,
+    derived: p.derived,
+    state,
+    options: { cng, clean, devServerUrl },
+    sim,
+    onLine,
+    step,
+    info: (msg) => emit({ t: 'info', msg }),
+    warn: (msg) => emit({ t: 'warn', msg }),
+  };
+
   try {
     step('Preparing simulator');
     const dev = await sim.resolveDevice(device);
     emit({ t: 'info', msg: `${dev.name} (${dev.runtime})` });
     if (dev.state !== 'Booted') await sim.boot(dev.udid);
     if (showUI) await sim.showUI();
+    ctx.info(`${recipe.name} project`);
 
-    step('Checking JS dependencies');
-    const installed = await build.ensureDeps(p.src, state, { onLine });
-    saveState(project, state);
-    emit({ t: 'info', msg: installed ? 'Dependencies installed' : 'Dependencies unchanged' });
+    if (recipe.deps) {
+      step('Checking JS dependencies');
+      const installed = await recipe.deps(ctx);
+      saveState(project, state);
+      emit({ t: 'info', msg: installed ? 'Dependencies installed' : 'Dependencies unchanged' });
+    }
 
     step('Fingerprinting native code');
-    const fp = await build.fingerprint(p.src, { cng });
+    const fp = await recipe.fingerprint(ctx);
     emit({ t: 'info', msg: `${fp.hash.slice(0, 12)} via ${fp.source}` });
 
     let appPath = build.cachedApp(p.builds, fp.hash);
     if (!appPath || rebuild || clean) {
       step('Building native iOS app (the slow part, only when native code changes)');
-      const built = await build.buildIos({ src: p.src, derived: p.derived, cng, clean, onLine, onStep: step });
+      const built = await recipe.build(ctx);
       appPath = build.cacheApp(built, p.builds, fp.hash);
     } else {
       emit({ t: 'info', msg: 'Native code unchanged, reusing the cached build' });
     }
 
     step('Installing app');
-    const meta = await build.readAppMeta(appPath);
+    const meta = await kit.readAppMeta(appPath);
     await sim.terminate(dev.udid, meta.bundleId);
     await sim.install(dev.udid, appPath);
 
     step('Launching');
-    if (metroUrl) {
-      const status = await probe(`${metroUrl}/status`);
-      if (!status.ok || !status.body.includes('running')) {
-        emit({ t: 'warn', msg: `The Mac can't reach Metro at ${metroUrl} (${status.error || status.status}). Is "npx expo start" running, and is port allowed in Windows Firewall?` });
-      }
-    }
-    if (meta.devClientScheme && metroUrl) {
-      const url = `${meta.devClientScheme}://expo-development-client/?url=${encodeURIComponent(metroUrl)}`;
-      await sim.openUrl(dev.udid, url);
-      emit({ t: 'info', msg: `Opened ${url}` });
-    } else {
-      await sim.launch(dev.udid, meta.bundleId);
-      if (!meta.devClientScheme) emit({ t: 'warn', msg: 'expo-dev-client was not detected, so the app was launched without a Metro URL.' });
-    }
+    await recipe.launch(ctx, { udid: dev.udid, appPath, meta });
 
     state.lastRun = { udid: dev.udid, bundleId: meta.bundleId, executable: meta.executable, at: Date.now() };
     saveState(project, state);
@@ -364,7 +365,7 @@ export function startAgent({ port } = {}) {
     const url = new URL(req.url, 'http://agent');
     const route = `${req.method} ${url.pathname}`;
     try {
-      if (route === 'GET /health') return sendJson(res, 200, { ok: true, name: 'devbridge-agent', version: VERSION, platform: process.platform });
+      if (route === 'GET /health') return sendJson(res, 200, { ok: true, name: 'devbridge-agent', version: VERSION, protocol: PROTOCOL, platform: process.platform });
       if (!checkAuth(req, cfg.token)) return sendJson(res, 401, { error: 'Bad or missing token. Pair again with "devbridge pair".' });
       const client = clients.clientOf(req);
       if (route === 'POST /pair') {
@@ -382,7 +383,7 @@ export function startAgent({ port } = {}) {
         case 'GET /probe': {
           const target = url.searchParams.get('url') || '';
           if (!/^https?:\/\//.test(target)) throw new HttpError(400, 'Only http(s) URLs can be probed');
-          return sendJson(res, 200, await probe(target));
+          return sendJson(res, 200, await kit.probe(target));
         }
         case 'POST /sync/manifest': return sendJson(res, 200, await syncManifest(await readJson(req)));
         case 'POST /sync/upload': return sendJson(res, 200, await syncUpload(req, url.searchParams.get('project')));

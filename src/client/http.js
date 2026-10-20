@@ -1,6 +1,21 @@
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
+import { PROTOCOL, VERSION } from '../common.js';
+
+// The protocol an agent reports in /health or the session hello. Agents from
+// before versioning report none and count as 0.
+export const agentProtocol = (msg) => (Number.isInteger(msg.protocol) ? msg.protocol : 0);
+export const macTooOld = (msg) => `The Mac runs devbridge ${msg.version} (protocol ${agentProtocol(msg)}). Update it to ${VERSION} and restart the agent.`;
+const pcTooOld = (msg) => `This PC runs devbridge ${VERSION} but the Mac expects protocol ${agentProtocol(msg)}. Update devbridge on this PC.`;
+
+// Null when this PC can work with the agent. Protocol 0 agents are still used
+// for what they support; a missing endpoint is reported where it's hit.
+export function protocolProblem(msg) {
+  const theirs = agentProtocol(msg);
+  if (theirs === PROTOCOL || theirs === 0) return null;
+  return theirs < PROTOCOL ? macTooOld(msg) : pcTooOld(msg);
+}
 
 // Sent with every request: the token, and which PC this is.
 export function agentHeaders(cfg) {
@@ -53,6 +68,7 @@ export async function requestJson(cfg, method, pathname, opts) {
   }
   if (res.statusCode >= 400) {
     const err = new Error(data.error || `HTTP ${res.statusCode}`);
+    err.statusCode = res.statusCode;
     err.tail = data.tail;
     throw err;
   }

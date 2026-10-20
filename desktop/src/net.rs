@@ -292,17 +292,80 @@ async fn pump(ws: Ws, mut out: Option<&mut UnboundedReceiver<String>>, mut on_me
     }
 }
 
+// Must match PROTOCOL in src/common.js. See docs/protocol.md.
+pub const PROTOCOL: u64 = 1;
+
+enum Hello {
+    Compatible,
+    // Why this window can't work with the agent.
+    Mismatch(String),
+    // The agent closed the session before saying hello (4003: paired with another PC).
+    Closed(u16, String),
+}
+
+// The agent's first /session message is { t: "hello", version, protocol }.
+// Agents from before versioning send no protocol (0) and are still used for
+// what they support. Anything unexpected is left for pump to notice.
+async fn check_hello(ws: &mut Ws) -> Hello {
+    let first = tokio::time::timeout(CONNECT_TIMEOUT, async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(text))) => return Ok(serde_json::from_str::<Value>(&text).ok()),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                Some(Ok(Message::Close(frame))) => {
+                    return Err(frame.map(|f| (u16::from(f.code), f.reason.to_string())).unwrap_or((1005, String::new())));
+                }
+                _ => return Ok(None),
+            }
+        }
+    })
+    .await;
+    let first = match first {
+        Ok(Ok(Some(first))) => first,
+        Ok(Err((code, reason))) => return Hello::Closed(code, reason),
+        _ => return Hello::Compatible,
+    };
+    if first["t"] != "hello" {
+        return Hello::Compatible;
+    }
+    let theirs = first["protocol"].as_u64().unwrap_or(0);
+    let version = first["version"].as_str().unwrap_or("?");
+    let mine = env!("CARGO_PKG_VERSION");
+    if theirs == PROTOCOL || theirs == 0 {
+        Hello::Compatible
+    } else if theirs < PROTOCOL {
+        Hello::Mismatch(format!("The Mac runs devbridge {version} (protocol {theirs}). Update it to {mine} and restart the agent."))
+    } else {
+        Hello::Mismatch(format!("This PC runs devbridge {mine} but the Mac expects protocol {theirs}. Update devbridge on this PC."))
+    }
+}
+
+fn paired_elsewhere(reason: String) -> MacState {
+    MacState::Refused(if reason.is_empty() { "This Mac was paired with another PC.".into() } else { reason })
+}
+
 // The control connection: tells the window within ~3 s when the Mac goes away,
 // and keeps retrying until it's back.
 pub async fn session_task(cfg: Config, ui: UiSink) {
     let mut last_offline: Option<String> = None;
     loop {
         match connect_ws(&cfg, "/session").await {
-            Ok(ws) => {
-                ui.send(UiEvent::Mac(MacState::Online));
-                match pump(ws, None, |_| {}).await {
+            Ok(mut ws) => {
+                let ended = match check_hello(&mut ws).await {
+                    Hello::Mismatch(msg) => {
+                        let _ = ws.close(None).await;
+                        ui.send(UiEvent::Mac(MacState::Refused(msg)));
+                        return;
+                    }
+                    Hello::Closed(code, reason) => End::Closed(code, reason),
+                    Hello::Compatible => {
+                        ui.send(UiEvent::Mac(MacState::Online));
+                        pump(ws, None, |_| {}).await
+                    }
+                };
+                match ended {
                     End::Closed(4003, reason) => {
-                        ui.send(UiEvent::Mac(MacState::Refused(if reason.is_empty() { "This Mac was paired with another PC.".into() } else { reason })));
+                        ui.send(UiEvent::Mac(paired_elsewhere(reason)));
                         return;
                     }
                     _ => {

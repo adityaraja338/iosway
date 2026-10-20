@@ -1,0 +1,197 @@
+# To do
+
+Milestones in priority order. We work on one at a time; the next starts when the current one is signed off on a real Mac. Tags in brackets say what area an item belongs to.
+
+**Next up:** M0. Safety net and seams.
+
+---
+
+# P0: Foundations
+
+## M0. Safety net and seams
+
+Goal: changes can be tested without a Mac, the two sides know which protocol they speak, and frameworks plug in through recipes.
+Done when: `npm test` passes on Windows and Linux CI, the macOS CI job runs an Expo app on a simulator, and the Mac checklist passes (first run builds, second reuses the cache, `devbridge view` works, old CLI gets the update message, pairing works).
+
+### Tests and CI
+- [x] [tests] Fake `xcrun`, `xcodebuild`, `pod`, `npx`, `plutil` and `idb_companion` as Node scripts that record calls and produce outputs; a hook in `src/agent/exec.js` (`DEVBRIDGE_FAKE_TOOLS`) so they run on Windows too.
+- [x] [tests] Integration tests with `node:test`: start the agent with a temporary `DEVBRIDGE_HOME`, pair, sync sample projects in `test/fixtures/` (Expo prebuild mode, Expo with committed `ios/`), run, and check the steps, build cache reuse, the dev-client URL and auth refusals.
+- [ ] [tests] `npm test`, and `.github/workflows/ci.yml`: tests on Linux, `cargo build` on Windows, and a macOS job that runs a small Expo app on a real simulator.
+
+### Protocol
+- [x] [protocol] Write down what both sides must agree on in `docs/protocol.md`: routes, NDJSON run events, WebSocket messages, auth headers, sync manifest and upload, file hashing, project id. Public, since recipes and clients depend on it.
+- [x] [protocol] Protocol version in `/health` and the WebSocket `hello`, checked by the CLI and the Rust window, with a clear "update the Mac" / "update this PC" message. Replaces the `No route POST /pair` sniffing in `cli.js`.
+- [x] [protocol] Keep the old protocol working for one version in both directions.
+
+### Recipes, step 1 (Expo only, no behaviour change)
+
+The generic part is already most of devbridge: sync, remote build, install and launch, the simulator window, logs and tunnels. What differs per framework is how to detect it, which files force a native build, how to build, where the `.app` ends up, and how the app reaches its dev server. Recipes hold that, so a contributor adds a framework with one file.
+
+- [x] [recipes] `src/agent/recipes/index.js`: the recipe contract (documented in the file) and the registry, `pickRecipe(src, id)`. A recipe is `{ id, name, detect(src), deps?(ctx), fingerprint(ctx), build(ctx), launch(ctx, app) }`, plus optional `session` for an interactive dev loop later.
+- [x] [recipes] `src/agent/recipes/kit.js`: shared building blocks moved out of `build.js`: JS deps from the lockfile, hashing files and folders, `pod install`, finding the workspace, `xcodebuild` for the simulator, reading `Info.plist`, checking Metro.
+- [x] [recipes] `src/agent/recipes/expo.js`: today's Expo logic (prebuild, `@expo/fingerprint`, dev-client launch) as the first recipe.
+- [x] [recipes] `build.js` keeps only the build cache (same cache keys, so existing caches still hit); `runIos` in `server.js` asks the recipe for each step.
+- [x] [recipes] Unknown project: a clear error naming the supported frameworks and pointing to CONTRIBUTING.md.
+
+### Open source basics
+- [x] [oss] LICENSE (MIT, as package.json says), CODE_OF_CONDUCT.md, SECURITY.md (the agent builds and runs code it receives, so say how to report issues privately).
+- [x] [oss] CONTRIBUTING.md skeleton: setup, tests, PR rules. "Add a framework" comes in M6.
+- [x] [oss] Issue templates (bug report, "Support for <framework>") and a PR template.
+
+---
+
+# P1: A stranger can install and connect in 5 minutes
+
+## M1. Mac agent as a brew CLI
+
+Goal: `brew install`, `brew services start`, and the Mac is ready.
+Done when: a clean Mac goes from nothing to a running agent with `brew` (or the one-line script) and `devbridge-agent setup`, and survives a reboot.
+
+- [ ] [packaging] Move the Mac half of `src/cli.js` into `bin/devbridge-agent.js` (`serve`, `token`, `pair`, `setup`, `doctor`, `status`, `clean`).
+- [ ] [packaging] Publish the agent as its own package (`devbridge-agent`): `src/agent`, `src/common.js`, `proto/`.
+- [ ] [brew] Tap repo `homebrew-devbridge` with a `devbridge-agent` formula: `depends_on "node"`, `"cocoapods"`, `"facebook/fb/idb-companion"`; npm install into `libexec`.
+- [ ] [brew] `service` block so `brew services start devbridge-agent` runs it as a user LaunchAgent; drop or wrap `src/agent/launchd.js`.
+- [ ] [brew] Check that `agentEnv()` finds `xcrun`, `pod` and `idb_companion` under brew services (`std_service_path_env`); keep `DEVBRIDGE_EXTRA_PATH` for rbenv/asdf.
+- [ ] [brew] One log location (brew's `var/log` or `~/Library/Logs`), and the README's troubleshooting section updated.
+- [ ] [setup] `devbridge-agent setup`: Xcode selected (`xcode-select`), license accepted and first launch done (`xcodebuild -runFirstLaunch`), an iOS runtime present (`xcodebuild -downloadPlatform iOS`), CocoaPods and idb_companion working, a default simulator created. Asks for sudo only where needed.
+- [ ] [setup] One-line install for people without Homebrew: installs Homebrew if missing, then the formula, starts the service and runs `devbridge-agent pair`.
+- [ ] [setup] `doctor` checks Xcode at runtime (not in the formula), "Wake for network access", and warns when a reboot would leave the Mac at the login screen (no auto-login, FileVault on).
+- [ ] [setup] Keep the Mac awake while a PC is connected or a build runs (a `caffeinate -i` assertion).
+- [ ] [setup] `devbridge-agent clean`: old builds, `DerivedData`, unavailable simulators, with a disk-space summary.
+- [ ] [docs] README setup steps for brew.
+
+## M2. Rust client core and optional CLI
+
+Goal: the Windows side no longer needs Node for devbridge, and the window and the CLI share one core.
+Done when: `devbridge.exe` does everything the Node CLI does today, `devbridge-view.exe` runs on the core, and CI publishes prebuilt exes.
+
+- [ ] [core] Rust library crate `devbridge-core`: config, pairing, sync (ignore rules, hashing, tar upload), run ios with its build output stream, sim actions, logs, doctor. Ported from `src/client/*` and the Windows half of `src/cli.js` (about 900 lines).
+- [ ] [core] Keep `devbridge-core` free of Windows-only code, so a Linux client later only needs a new simulator window (the current one is Direct3D).
+- [ ] [cli] Optional `devbridge.exe` CLI on the core, same commands as today.
+- [ ] [core] `devbridge-view.exe` uses the core for config and the agent connection.
+- [ ] [tests] A test that runs the Rust client against the real agent (with fake tools).
+- [ ] [ci] Prebuilt `devbridge-view.exe` and `devbridge.exe` from CI; no Rust toolchain for users. The Node client stays until M4.
+
+## M3. Connect without IPs, tokens or firewall rules
+
+Goal: pick your Mac from a list, type a 6-digit code, and the app reaches Metro and your backend with no firewall or `.env` changes.
+Done when: pairing a new PC takes no typing besides the code, and a fresh Windows install runs the app on the simulator with no firewall rule.
+
+- [ ] [pairing] Agent advertises `_devbridge._tcp` over Bonjour (`dns-sd -R` on the Mac, no new dependency). TXT record: agent id, Mac name, protocol version, port.
+- [ ] [pairing] The core browses for agents (`mdns-sd`). Handle Windows Firewall for UDP 5353; keep `devbridge pair <ip>` as the manual fallback.
+- [ ] [pairing] Pairing by short code: `devbridge-agent pair` opens a pairing window (about 2 minutes) and shows a 6-digit code; on the PC, pick the Mac and type the code.
+- [ ] [pairing] Limit attempts (about 3 wrong codes closes the window) and make codes single-use.
+- [ ] [pairing] On success the agent issues a per-PC token that the client stores; the user never sees it. Replaces the single global token in `agent.json`.
+- [ ] [pairing] `devbridge-agent unpair` / list paired PCs; keep the one-PC-at-a-time rule and `--force`.
+- [ ] [network] Tunnel Metro over the agent connection: the agent listens on the Mac's `localhost:8081` and forwards each TCP connection to Metro on the PC, so the dev client opens `http://localhost:8081`. Removes the 8081 firewall rule, the "network must be Private" step and the wrong-NIC problem (VPN, WSL, Hyper-V). Keep direct LAN mode as an option.
+- [ ] [network] `devbridge reverse 3000`: the same tunnel for backend ports, like `adb reverse`, so `localhost:3000` in the iOS app reaches the PC.
+- [ ] [network] In direct mode: pick the PC address on the interface that routes to the Mac.
+- [ ] [setup] Wake-on-LAN from the PC when the Mac doesn't answer.
+
+---
+
+# P2: Product polish and the standout feature
+
+## M4. Windows GUI app
+
+Goal: the app is the product; the CLI is an optional extra.
+Done when: a new user installs one MSI, follows the wizard and runs their app, without a terminal.
+
+- [ ] [gui] Main window with Tauri 2 (Rust + WebView2): Macs (discover, pair, status), projects (pick a folder, Run iOS, build log), devices, settings. Tray icon and start at login.
+- [ ] [gui] Keep the simulator window native (Direct3D, `desktop/`), launched by the app as `devbridge-view.exe`.
+- [ ] [gui] First-run wizard: find the Mac, pair with the code, run the checks with a fix button for each, pick the project, first build.
+- [ ] [gui] Build progress by stage (dependencies, prebuild, pods, compile) instead of raw output, explaining that the first build takes several minutes.
+- [ ] [gui] Mac status: versions, Xcode, idb_companion, disk space, connected PC, log tail. Offer missing installs through the agent where no sudo is needed ("idb_companion is missing: Install").
+- [ ] [gui] Dev server status (Metro on 8081 for Expo), with an optional "Start Metro" for the selected project.
+- [ ] [gui] Backend ports to tunnel (`reverse`), as a list.
+- [ ] [gui] "Copy diagnostics": versions, doctor results and recent logs from both machines in one bundle.
+- [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`devbridge-agent clean`).
+- [ ] [installer] Tauri's MSI/NSIS built in CI, signed exes, Windows Firewall rule added where still needed, auto-update, "Add the CLI to PATH" option. Published on winget.
+- [ ] [gui] Retire the Node client and the browser viewer (`src/client/view.js`, `viewer.html`).
+
+## M5. AI agents drive the simulator
+
+Goal: an agent on the PC (Claude Code, Cursor, others) builds the app, looks at the screen, reads the UI, taps through flows and checks the result, like Claude Code with an attached simulator on a Mac. Most of it maps onto idb_companion calls in `proto/idb.proto`: `screenshot`, `accessibility_info`, `accessibility_action`, `accessibility_quiescence`, `hid`, `launch`/`terminate`, `open_url`, `crash_list`/`crash_show`, `approve`, `ls`/`pull`/`push`, `xctest_run`.
+Done when: Claude Code, through the MCP server, can run the app, sign in through a flow by element labels, and report what it saw.
+
+- [ ] [mcp] `devbridge mcp`: a stdio MCP server on the PC that talks to the agent over the existing connection. The app has a "Connect to Claude Code / Cursor / VS Code" button that writes the MCP config.
+- [ ] [mcp] Tools:
+  - [ ] `run_app` (sync, build if needed, install, launch; returns the build result and errors), `list_devices`, `boot_device`
+  - [ ] `screenshot` (PNG, optionally scaled down to save tokens), `describe_ui` (accessibility tree as compact JSON: role, label, value, frame, enabled)
+  - [ ] `tap` / `long_press` / `swipe` / `type_text` / `press_button` (home, lock, volume), by coordinates or by element (label, accessibility id, text)
+  - [ ] `wait_for` (element appears or disappears, or the UI goes idle via `accessibility_quiescence`)
+  - [ ] `open_url`, `set_appearance`, `set_location`, `grant_permission`, `send_push`, `reset_app` / `erase_device`
+  - [ ] `logs` (since the last call, filtered to the app), `crashes` (with the crash report), `pull_file` from the app's container
+  - [ ] `record_start` / `record_stop` for a video of what the agent did
+- [ ] [mcp] Structured results and clear errors ("element 'Sign in' not found; visible buttons: ..."), never just "failed".
+- [ ] [mcp] Agent activity in the simulator window: a banner "Claude is controlling this simulator", a dot where it taps, and a Stop button.
+- [ ] [mcp] Safety: only the paired Mac, an optional read-only mode (screenshot, describe, logs), every action logged.
+- [ ] [cli] `--json` on every command (run, devices, sim, logs, doctor) with stable fields and exit codes.
+- [ ] [cli] `devbridge ui describe`, `devbridge ui tap --label "Sign in"`, `devbridge ui wait --label "Welcome"`, `devbridge screenshot --out file.png`.
+- [ ] [docs] `AGENTS.md` / a Claude Code skill explaining the loop: run the app, describe UI, act, wait, screenshot, check logs.
+
+---
+
+# P3: Open to every framework
+
+## M6. Universal: recipes for contributors
+
+Goal: anyone can add a framework by adding one recipe, with tests that don't need a Mac. Expo stays the only framework we build ourselves.
+Done when: a contributor can follow CONTRIBUTING.md to add a recipe, and any project that builds with a command works through `devbridge.json`.
+
+- [ ] [recipes] The run request carries `devServerUrl` (still accepting `metroUrl` from older clients) and an optional `recipe` id; `--recipe` in the CLI, a picker in the app.
+- [ ] [recipes] `GET /recipes` so the app can list what the Mac supports.
+- [ ] [recipes] The client stops assuming `package.json`: find the project root by any marker (`package.json`, `pubspec.yaml`, `*.xcodeproj`, `devbridge.json`), and the recipe says what not to sync (Expo's prebuild mode skips `ios/`).
+- [ ] [recipes] `devbridge.json` at the project root: recipe, scheme, configuration, workspace, extra build args, pre/post steps, sync ignores, ports to tunnel.
+- [ ] [recipes] A `custom` recipe built only from `devbridge.json` steps (install / prepare / build / app path).
+- [ ] [recipes] Watch mode (sync on save) as a core feature, since Flutter and native projects have no JS dev server pushing changes.
+- [ ] [recipes] App wording and the wizard talk about "projects" and "dev servers", not Metro.
+- [ ] [oss] CONTRIBUTING.md "Add a framework": the contract, the kit helpers, a copy-paste recipe skeleton, how to test on a Mac, and a checklist (detection doesn't steal other projects, fingerprint covers every native input, README section, sample project).
+- [ ] [tests] Per-recipe tests with the fake tools and a sample project in `test/fixtures/<recipe>/`; detection checked against every other fixture.
+- [ ] [oss] README "Supported frameworks" table (supported / community / wanted); `good first issue` labels on the recipes below.
+
+Recipes for contributors, roughly in order:
+- [ ] Bare React Native: `pod install` + `xcodebuild`; with the Metro tunnel the debug build's default `localhost:8081` just works.
+- [ ] Native iOS (Swift/SwiftUI/Objective-C): pick the workspace or project, scheme and configuration; build, install, launch, logs.
+- [ ] Capacitor / Ionic: `npx cap sync ios` + build; live reload through the dev server on the PC (Vite etc.) over the tunnel.
+- [ ] Flutter: `flutter run` runs on the Mac and the agent relays its session to the PC (hot reload `r`, hot restart `R`, logs), with sync on save triggering hot reload. `flutter run -d ios` doesn't work from Windows.
+- [ ] Kotlin Multiplatform: Gradle builds the shared framework on the Mac, then `xcodebuild`.
+- [ ] .NET MAUI: `dotnet build -t:Run -f net*-ios` on the Mac (lower priority; Visual Studio has its own "Pair to Mac").
+
+---
+
+# P4: Beyond running the app
+
+## M7. Testing
+
+Goal: tests that agents and people can write and run from the PC.
+
+- [ ] [testing] Maestro flows on the Mac from the PC (`devbridge test flow.yaml`).
+- [ ] [testing] XCUITest bundles through `xctest_run`, with results back on the PC.
+- [ ] [testing] Screenshot comparison: baselines per device and appearance, differences reported as images.
+- [ ] [testing] Repeatable screens: fixed status bar (`simctl status_bar override`: 9:41, full battery), fixed locale and appearance, permissions granted up front.
+
+## M8. Xcode-level tools on Windows
+
+Goal: what Xcode users get and Windows users don't.
+
+- [ ] [tools] Hover inspector in the window: label, accessibility id and frame under the mouse (same data as `describe_ui`), plus an accessibility audit (missing labels, small tap targets).
+- [ ] [tools] Browse the app's container (documents, caches, SQLite, AsyncStorage, `UserDefaults`), pull and push files.
+- [ ] [tools] Crash reports on the PC, symbolicated, linked to the run that crashed.
+- [ ] [tools] Several simulators side by side (iPhone SE, Pro Max, iPad) running the same build.
+- [ ] [tools] Media and data for testing: photos and videos in the library, contacts, a GPX route for location.
+- [ ] [tools] Explain build failures: match common Xcode, CocoaPods and signing errors to a short explanation and a fix, with "Ask your AI agent" handing it the log.
+
+## M9. Ship and reach
+
+Goal: from running on a simulator to shipping, on any Mac.
+
+- [ ] [ship] Archive and upload to TestFlight from the PC (designed in section 9 of the brief), with an App Store Connect API key stored on the Mac.
+- [ ] [ship] Signing made simple: create or fetch certificates and profiles with the API key; explain each signing error in plain words.
+- [ ] [ship] App Store screenshots: run a flow on every required device size and appearance, save the set on the PC.
+- [ ] [devices] Physical iPhones over the Mac (install, launch, logs, screen via `devicectl`).
+- [ ] [remote] Tailscale support built in, and a guide for rented Macs (AWS EC2 Mac, MacStadium, Scaleway), with TLS (Hardening, section 14 of the brief).
+- [ ] [remote] With TLS: use the pairing step to pin the agent's certificate (or run a PAKE such as SPAKE2), so the code also authenticates the channel.
+- [ ] [remote] Share one Mac across a small team: one simulator per PC, queued builds.
+- [ ] [start] "New project" in the app: create an Expo app with `expo-dev-client` ready to run, and open it on the simulator in one step.
+- [ ] [start] A short in-app tour of the simulator window (gestures, shortcuts, record, screenshot).

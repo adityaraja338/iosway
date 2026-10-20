@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
 import { heartbeat } from '../common.js';
-import { agentHeaders } from './http.js';
+import { agentHeaders, protocolProblem } from './http.js';
 
 // A control connection to the Mac, kept open while a long-running command runs.
 // Both sides send heartbeats, so a lost connection is noticed within about 3 s.
@@ -33,6 +33,20 @@ export function openSession(cfg, { reconnect = false, onState = () => {} } = {})
       if (res.statusCode === 401 || res.statusCode === 403) refused = msg;
       else if (res.statusCode === 404) refused = 'The Mac runs an older devbridge agent. Update it on the Mac and restart the agent.';
       sock.terminate();
+    });
+    sock.on('message', (data) => {
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      if (msg.t !== 'hello') return;
+      const problem = protocolProblem(msg);
+      if (problem) {
+        refused = problem;
+        sock.close();
+      }
     });
     sock.on('error', () => { /* followed by close */ });
     sock.on('close', (code, reason) => {
