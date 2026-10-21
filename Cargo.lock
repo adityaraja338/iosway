@@ -111,7 +111,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "devbridge-cli"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "devbridge-core",
  "futures-util",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "devbridge-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "flate2",
  "futures-util",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "devbridge-view"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "devbridge-core",
  "embed-manifest",

@@ -6,7 +6,7 @@ native Windows window (`desktop/`) are built on, and the Node client (`src/cli.j
 `src/client/`). It is written from the code; if the two disagree, the code wins and
 this file needs fixing.
 
-Protocol version described here: **1** (devbridge 0.4.0, unchanged in 0.5.0 and 0.6.0). Items marked
+Protocol version described here: **1** (devbridge 0.4.0, unchanged through 0.6.1). Items marked
 **(unverified)** are read from the code but not confirmed against a real Mac.
 
 Since 0.5.0 the agent ships as its own command, `devbridge-agent` (Homebrew
