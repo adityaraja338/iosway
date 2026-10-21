@@ -1,5 +1,6 @@
-//! The help text: Node's `HELP` in src/cli.js word for word, without the browser
-//! viewer's `--browser` and `--no-open` lines (decision Q1). Keep the two in step.
+//! The help text: Node's commands plus the M3 ones (pairing with a code,
+//! `unpair`, `reverse`, `tunnel`, `wake`, `run ios --direct`), without the
+//! browser viewer's `--browser` and `--no-open` lines (decision Q1).
 
 use devbridge_core::VERSION;
 
@@ -12,8 +13,13 @@ pub fn help() -> String {
 On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-agent (see README)
 
 On Windows (inside your Expo project):
-  devbridge pair <mac-ip> <token>   Connect this PC to the Mac (the Mac works with one PC)
+  devbridge pair                    Find the Mac on this network and pair with the code that
+                                    \"devbridge-agent pair\" shows on the Mac
+  devbridge pair <mac-ip>           The same, for the Mac at this address
+      --code <digits>               Give the code here instead of typing it
       --force                       Take the Mac over even if another PC is using it
+  devbridge pair <mac-ip> <token>   Pair with the Mac's shared token (devbridge 0.6 Macs)
+  devbridge unpair                  Forget the Mac, on this PC and on the Mac
   devbridge doctor                  Check the Mac, Metro and the network
   devbridge devices                 List iOS simulators on the Mac
   devbridge sync                    Copy changed project files to the Mac
@@ -22,10 +28,15 @@ On Windows (inside your Expo project):
       --rebuild                     Force a native build
       --clean                       Clean prebuild and Xcode build folders
       --metro-port <port>           Metro port on this PC (default 8081)
-      --metro-host <ip>             Override the IP the Mac uses to reach Metro
+      --direct                      The Mac reaches Metro on this PC's address, not through the tunnel
+      --metro-host <ip>             Override the IP the Mac uses to reach Metro (implies --direct)
       --verbose                     Show the full build output
       --show-mac                    Also open Device Hub/Simulator on the Mac
   devbridge run android             Run \"npx expo run:android\" on this PC
+  devbridge reverse <port>          Make localhost:<port> on the Mac reach this PC (your backend)
+      --list | --remove <port> | --remove-all
+  devbridge tunnel [stop]           Show the background tunnel to the Mac, or stop it
+  devbridge wake                    Wake the Mac with Wake-on-LAN
   devbridge sim <action> [value]    boot | shutdown | erase | show | dark | light |
                                     url <link> | location <lat,lon|clear> |
                                     push [payload.json] | screenshot [file.png]
@@ -53,5 +64,22 @@ mod tests {
         assert!(h.starts_with(&format!("devbridge {VERSION} — ")));
         assert!(!h.contains("--browser") && !h.contains("--no-open"));
         assert!(h.ends_with("light\n"));
+    }
+
+    #[test]
+    fn the_m3_commands() {
+        let h = help();
+        for cmd in [
+            "devbridge pair  ",
+            "devbridge pair <mac-ip>  ",
+            "--code <digits>",
+            "devbridge unpair",
+            "devbridge reverse <port>",
+            "devbridge tunnel [stop]",
+            "devbridge wake",
+            "--direct",
+        ] {
+            assert!(h.contains(cmd), "{cmd}");
+        }
     }
 }

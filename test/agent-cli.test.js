@@ -431,7 +431,8 @@ test('pair shows a code, waits, and says which PC paired; pcs, unpair and token 
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   const exited = once(child, 'exit');
-  await waitFor(() => /Pairing code: \d{3} \d{3}/.test(out), 15000);
+  // The code and the instruction are two writes, which can arrive apart.
+  await waitFor(() => /Pairing code: \d{3} \d{3}/.test(out) && /type this code\./.test(out), 15000);
   assert.match(out, /On your Windows PC, run devbridge pair and type this code\./);
   const code = /Pairing code: (\d{3}) (\d{3})/.exec(out).slice(1).join('');
   // Spaces and dashes are allowed in what the PC sends.

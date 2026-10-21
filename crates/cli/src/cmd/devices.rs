@@ -13,7 +13,7 @@ use crate::out;
 ///   where state is green "Booted " (with a trailing space) or dim "Shutdown"
 ///   (anything not "Booted" shows "Shutdown"). Padding counts UTF-16 units (`padEnd`).
 pub async fn run(args: Vec<String>) -> Result<i32> {
-    let cfg = ConfigStore::from_env().require()?;
+    let cfg = super::ready(&ConfigStore::from_env()).await?;
     let all = args.iter().any(|a| a == "--all");
     let devices = Client::new(cfg).devices(all).await?;
     for line in lines(&devices) {

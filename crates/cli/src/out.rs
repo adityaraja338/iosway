@@ -13,11 +13,20 @@ use devbridge_core::Error;
 /// Prints `question` (no newline), reads one line from stdin and returns it
 /// trimmed; None when stdin isn't a terminal (or at EOF). For `pair`'s "Which
 /// Mac? [1-n]: ", "Code: " and "Take it over? [y/N] ", shared with the `view`
-/// 1/2 prompt (W5).
-#[allow(dead_code)] // W0 skeleton; W5 uses it.
+/// 1/2 prompt. It blocks this thread while it waits.
 pub fn prompt(question: &str) -> Option<String> {
-    let _ = question;
-    todo!("W5")
+    use std::io::{BufRead, Write};
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        return None;
+    }
+    print!("{question}");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    match stdin.lock().read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line.trim().to_string()),
+    }
 }
 
 /// Whether to colour, decided once.

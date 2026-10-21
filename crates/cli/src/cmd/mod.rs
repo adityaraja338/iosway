@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use devbridge_core::session::{Session, SessionState};
-use devbridge_core::{Config, Error, Result};
+use devbridge_core::{Config, ConfigStore, Error, Result};
 
 use crate::out;
 
@@ -39,6 +39,16 @@ pub(crate) fn port_arg(value: Option<&str>, name: &str, default: u16) -> Result<
             ))
         }),
     }
+}
+
+/// `pairing::ensure_ready`, which every command that talks to the Mac calls
+/// instead of `store.require()`: it re-finds a moved Mac, wakes a sleeping one
+/// and swaps a shared token for this PC's own. Its notes are printed dim.
+pub(crate) async fn ready(store: &ConfigStore) -> Result<Config> {
+    devbridge_core::pairing::ensure_ready(store, |note| {
+        println!("{}", out::dim(note.message()));
+    })
+    .await
 }
 
 /// The current directory, where the project is looked for.

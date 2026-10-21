@@ -37,6 +37,31 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-21: M3 W5 merged (the CLI and core doctor)
+- **What landed:** every command in plan section 5:
+  - `pair` (discovery, code, `--code`, `--force`), `unpair`
+  - `run ios` in tunnel mode by default (`--direct`, `DEVBRIDGE_NETWORK`), `reverse`, `tunnel` (status, `stop`, the hidden `serve` helper), `wake`
+  - `ensure_ready` notes, new help, Unix `spawn_detached`/`pid_alive`/`kill`
+  - `doctor` compares the protocol with the supported range
+- **Smoke-tested** against the real agent with fakes, every command (log in the scratchpad `w5smoke/run3.log`). The interactive prompts weren't exercised (no terminal).
+- **Fixed while finishing:**
+  - the detached tunnel helper inherited the caller's stdout pipe (`devbridge run ios | …` hung); handle inheritance is now cleared
+  - `run ios` checks `/health` early (fixed `transcript_lost_connection`)
+  - the port-busy message names the Mac port; several Macs found without a terminal gives a clear error
+- **Flaky npm tests fixed (this session):**
+  - `runtime.flushStatus` gave up when Windows refused the rename (another process reading the status file), so a Bonjour status update could be lost and `serving()` timed out. It now retries every 50 ms.
+  - `agent-cli.test.js` waited for the code line but not the instruction line after it.
+  - `npm test` passed 3 runs in a row; `agent-cli.test.js` 10 in a row.
+- **Results:** npm 237 (236 pass, 1 skipped); cargo cli 43, core 99, discovery 9 (1 ignored), golden 3, protocol 37, session 11, tunnel 11; clippy (Windows and Linux) and fmt clean; the window builds.
+- **e2e:** 7 pass, 5 fail, 3 ignored. The 5 failures are intended changes in what the Rust CLI prints or need harness changes; all of them are W7's:
+  - `basics`: new help lines and the `pair` wording without a terminal
+  - `doctor`: new lines; the harness needs `DEVBRIDGE_MDNS_TARGET`
+  - `run_ios_and_logs`, `run_ios_failing_build` and `lost_during_a_build`: tunnel mode collides with the harness's port on the same machine; set `DEVBRIDGE_TUNNEL_PORT_OFFSET` (or `DEVBRIDGE_NETWORK=direct` for the twins)
+- **For W7:**
+  - teardown must stop the detached tunnel helpers (`tunnel stop`, or kill the pid in `tunnel-state.json`)
+  - core changes: `pairing::unpair` should treat a 401 from `DELETE /pair` as "the Mac already forgot this PC"; the `NotPaired` text and `doctor`'s not-paired line should become "Run: devbridge pair"; `Note::Moved` should say host:port
+- **For the review:** `clients.js` `save()` has the same give-up-on-failed-rename pattern (only a risk on Windows, and the in-memory db is rewritten in full on the next save).
+
 ### 2026-10-21: M3 wave 2 running (base 3247b8e)
 - W6 merged: the window sends one Wake-on-LAN packet when the Mac becomes unreachable (`desktop/src/net.rs`); Node client fixes for 0.7 agents (`src/cli.js`, `src/client/http.js` and `session.js`); `test/node-client-m3.test.js`.
 - W5 (the CLI and core `doctor.rs`) was cut off by a quota limit after writing all 18 files. Its build, CLI unit tests (40), clippy (Windows and Linux) and fmt pass. A new agent is finishing it in the same worktree, `.claude/worktrees/agent-a55977851ce0f9270`: review against plan section 5, a smoke test against the real agent with fakes, the report.

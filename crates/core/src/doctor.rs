@@ -8,11 +8,13 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use crate::client::Client;
-use crate::config::ConfigStore;
+use crate::config::{Config, ConfigStore, TokenKind};
+use crate::discovery;
 use crate::error::Result;
 use crate::metro;
 use crate::sync::{detect_cng, find_project_root};
-use crate::version::{agent_protocol, protocol_problem, PROTOCOL, VERSION};
+use crate::types::{Health, Info};
+use crate::version::{agent_protocol, protocol_problem, Features, PROTOCOL, VERSION};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoctorOptions {
@@ -50,8 +52,9 @@ pub struct DoctorReport {
 /// 1. no config: Bad `Not paired. Run "devbridge pair <mac-ip> <token>" (the Mac prints this command).`, stop.
 ///    Then `store.require()` (errors propagate), Ok `Paired with {host}:{port}`.
 /// 2. `GET /info`; error: Bad `{err}`, stop. Else Ok `Agent {version} on macOS {macos} ({arch})`.
-/// 3. `GET /health` (errors ignored): Bad `protocol_problem`, or if the protocol
-///    isn't PROTOCOL, Warn `Agent protocol {theirs} (from before protocol versioning), this PC protocol {PROTOCOL}. Most things work; update the Mac to {VERSION} when you can.`,
+/// 3. `GET /health` (errors ignored): Bad `protocol_problem` (outside
+///    `[MIN_AGENT_PROTOCOL, PROTOCOL]`), or if the protocol is in that range but
+///    below PROTOCOL, Warn `Agent protocol {theirs}, this PC protocol {PROTOCOL}. Everything works except pairing with a code, the tunnel and devbridge reverse; update the Mac to {VERSION} when you can.`,
 ///    else Ok `Protocol {theirs} on the Mac and on this PC`.
 /// 4. Xcode: Ok `{xcode}` + `, Device Hub present` if deviceHub, else Bad
 ///    `Xcode not found. Install it and run: sudo xcode-select -s /Applications/Xcode.app`.
@@ -76,6 +79,18 @@ pub struct DoctorReport {
 /// 13. project from `cwd`: Ok `Project: {root} (prebuild mode, ios/ is generated on the Mac)` or
 ///     `Project: {root} (ios/ folder is synced from this PC)`; none: Warn
 ///     `Not inside a project folder, so project checks were skipped.`
+/// 14. (M3, Rust only) against a protocol-1 agent only Ok
+///     `Network: direct (the Mac runs devbridge {v}; update it on the Mac for the tunnel)`.
+///     Otherwise:
+///     - Ok `This PC has its own token`, or Warn `This PC still uses the Mac's shared token (switched on the next command)`
+///     - with an agent id, `discovery::find`: Ok `Bonjour: found {macName} on this network`, or
+///       Warn `Bonjour: {macName} isn't advertising on this network; pairing by address still works`
+///     - `DEVBRIDGE_NETWORK=direct`: Ok `Network: direct (DEVBRIDGE_NETWORK=direct)`. Else Ok
+///       `Network: tunnel (…)`, then `GET /tunnel/ports`: Ok `Tunnel: connected, {n} port[s]`
+///       (and Bad `Tunnel port {p}: {error}` for each failed port), then for the Metro port a
+///       `/probe` of `http://localhost:{macPort}/status`; or Warn that Metro isn't in the
+///       tunnel, or that the tunnel isn't running
+///     - `wake` from `/info` is saved when it changed; Ok `Wake-on-LAN: {mac}` or Warn `No Wake-on-LAN address saved`
 ///
 /// Numbers print as JS prints them (16, 7.5). The CLI exits 0 whatever the lines
 /// say (decision Q3); only a propagated error exits 1.
@@ -114,12 +129,14 @@ pub async fn doctor(
         js_opt(&info.arch)
     ));
 
-    if let Ok(health) = client.health().await {
-        let theirs = agent_protocol(&health);
-        if let Some(problem) = protocol_problem(&health) {
+    let health = client.health().await.ok();
+    if let Some(health) = &health {
+        let theirs = agent_protocol(health);
+        if let Some(problem) = protocol_problem(health) {
             out.bad(problem);
-        } else if theirs != i64::from(PROTOCOL) {
-            out.warn(format!("Agent protocol {theirs} (from before protocol versioning), this PC protocol {PROTOCOL}. Most things work; update the Mac to {VERSION} when you can."));
+        } else if theirs < i64::from(PROTOCOL) {
+            // In this PC's range ([MIN_AGENT_PROTOCOL, PROTOCOL]), but older.
+            out.warn(format!("Agent protocol {theirs}, this PC protocol {PROTOCOL}. Everything works except pairing with a code, the tunnel and devbridge reverse; update the Mac to {VERSION} when you can."));
         } else {
             out.ok(format!("Protocol {theirs} on the Mac and on this PC"));
         }
@@ -181,31 +198,10 @@ pub async fn doctor(
         if remote.ok {
             out.ok(format!("The Mac can reach Metro at {url}"));
         } else {
-            // Node: `remote.error || remote.status`
-            let why = match truthy(&remote.error) {
-                Some(e) => e.to_string(),
-                None => remote
-                    .status
-                    .map_or_else(|| "undefined".into(), |s| s.to_string()),
-            };
             // EHOSTUNREACH comes from macOS's Local Network privacy blocking the
             // agent; Windows Firewall drops packets, which times out instead.
-            let details = if why.contains("EHOSTUNREACH") {
-                vec![
-                    "  macOS keeps the agent off your network. On the Mac, turn on node in".into(),
-                    "  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent".into(),
-                ]
-            } else {
-                vec![
-                    "  Allow it in Windows Firewall (PowerShell as admin):".into(),
-                    format!("  New-NetFirewallRule -DisplayName \"Metro {p}\" -Direction Inbound -Protocol TCP -LocalPort {p} -Action Allow -Profile Private"),
-                ]
-            };
-            out.push(
-                Level::Bad,
-                format!("The Mac can't reach Metro at {url} ({why})."),
-                details,
-            );
+            let (text, details) = metro::unreachable_metro(&url, &probe_why(&remote), p);
+            out.push(Level::Bad, text, details);
         }
     }
 
@@ -221,7 +217,143 @@ pub async fn doctor(
         )),
         Err(_) => out.warn("Not inside a project folder, so project checks were skipped."),
     }
+
+    connection_checks(store, &cfg, &client, &info, health.as_ref(), p, &mut out).await?;
     Ok(out.report)
+}
+
+/// `DEVBRIDGE_NETWORK`: Some(true) for "direct", Some(false) for "tunnel",
+/// None when unset, empty or anything else. `--direct` and `--metro-host`
+/// on `run ios` also mean direct.
+pub fn direct_from_env() -> Option<bool> {
+    match std::env::var("DEVBRIDGE_NETWORK")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "direct" => Some(true),
+        "tunnel" => Some(false),
+        _ => None,
+    }
+}
+
+/// The M3 lines, after the checks above: the token, Bonjour, the network mode
+/// (with the tunnel's state and a check of Metro through it), and
+/// Wake-on-LAN. The saved `wake` is refreshed from `/info` on the way.
+async fn connection_checks<F: FnMut(&DoctorLine)>(
+    store: &ConfigStore,
+    cfg: &Config,
+    client: &Client,
+    info: &Info,
+    health: Option<&Health>,
+    metro_port: u16,
+    out: &mut Lines<F>,
+) -> Result<()> {
+    let features = health.map(Features::of).unwrap_or_default();
+    let version = health
+        .and_then(|h| h.version.clone())
+        .unwrap_or_else(|| info.version.clone());
+    if !features.own_tokens {
+        out.ok(format!(
+            "Network: direct (the Mac runs devbridge {version}; update it on the Mac for the tunnel)"
+        ));
+        return Ok(());
+    }
+
+    if cfg.token_kind == Some(TokenKind::Pc) {
+        out.ok("This PC has its own token");
+    } else {
+        out.warn("This PC still uses the Mac's shared token (switched on the next command)");
+    }
+
+    let name = truthy(&cfg.mac_name)
+        .or(truthy(&info.mac_name))
+        .unwrap_or(&cfg.host)
+        .to_string();
+    let agent_id = cfg
+        .agent_id
+        .clone()
+        .or_else(|| health.and_then(|h| h.agent_id.clone()));
+    if let Some(id) = agent_id.filter(|id| !id.is_empty()) {
+        match discovery::find(&id, discovery::DEFAULT_TIMEOUT).await {
+            Ok(Some(_)) => out.ok(format!("Bonjour: found {name} on this network")),
+            _ => out.warn(format!(
+                "Bonjour: {name} isn't advertising on this network; pairing by address still works"
+            )),
+        }
+    }
+
+    if direct_from_env() == Some(true) {
+        out.ok("Network: direct (DEVBRIDGE_NETWORK=direct)");
+    } else {
+        out.ok(
+            "Network: tunnel (the Mac reaches Metro and devbridge reverse ports on its localhost)",
+        );
+        match client.tunnel_ports().await {
+            Ok(t) if t.connected => {
+                out.ok(format!(
+                    "Tunnel: connected, {} port{}",
+                    t.ports.len(),
+                    if t.ports.len() == 1 { "" } else { "s" }
+                ));
+                for p in &t.ports {
+                    if let Some(e) = truthy(&p.error) {
+                        out.bad(format!("Tunnel port {}: {e}", p.port));
+                    }
+                }
+                match t.ports.iter().find(|p| p.port == metro_port && p.listening) {
+                    Some(m) => {
+                        let url =
+                            metro::tunnel_url(if m.mac_port != 0 { m.mac_port } else { m.port });
+                        let remote = client.probe(&format!("{url}/status")).await?;
+                        if remote.ok {
+                            out.ok(format!("The Mac reaches Metro through the tunnel at {url}"));
+                        } else {
+                            out.bad(format!(
+                                "The Mac can't reach Metro through the tunnel at {url} ({}). Is Metro running on this PC (port {metro_port})?",
+                                probe_why(&remote)
+                            ));
+                        }
+                    }
+                    None => out.warn(format!(
+                        "Metro (port {metro_port}) isn't in the tunnel; devbridge run ios adds it"
+                    )),
+                }
+            }
+            Ok(_) => out.warn(
+                "The tunnel isn't running (devbridge run ios or devbridge reverse starts it)",
+            ),
+            Err(e) => out.warn(format!("Couldn't read the tunnel's state: {e}")),
+        }
+    }
+
+    let mut wake = cfg.wake.clone();
+    if let Some(fresh) = info.wake.clone().filter(|w| !w.mac.is_empty()) {
+        if wake.as_ref() != Some(&fresh) {
+            let mut saved = store.load().unwrap_or_else(|| cfg.clone());
+            if saved.host == cfg.host {
+                saved.wake = Some(fresh.clone());
+                store.save(&saved)?;
+            }
+            wake = Some(fresh);
+        }
+    }
+    match wake.filter(|w| !w.mac.is_empty()) {
+        Some(w) => out.ok(format!("Wake-on-LAN: {}", w.mac)),
+        None => out.warn("No Wake-on-LAN address saved"),
+    }
+    Ok(())
+}
+
+/// Node's `remote.error || remote.status`.
+fn probe_why(remote: &crate::types::Probe) -> String {
+    match truthy(&remote.error) {
+        Some(e) => e.to_string(),
+        None => remote
+            .status
+            .map_or_else(|| "undefined".into(), |s| s.to_string()),
+    }
 }
 
 /// Collects the lines and reports each as it comes.
