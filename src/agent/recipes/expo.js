@@ -67,7 +67,8 @@ export async function launch({ options: { devServerUrl }, sim, info, warn }, { u
   if (devServerUrl) {
     const metro = await kit.metroRunning(devServerUrl);
     if (!metro.ok) {
-      warn(`The Mac can't reach Metro at ${devServerUrl} (${metro.error}). Is "npx expo start" running, and is port allowed in Windows Firewall?`);
+      const port = URL.canParse(devServerUrl) ? new URL(devServerUrl).port || '80' : '8081';
+      warn(`The Mac can't reach Metro at ${devServerUrl} (${metro.error}). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`);
     }
   }
   // expo-dev-client registers an "exp+<slug>" scheme.
