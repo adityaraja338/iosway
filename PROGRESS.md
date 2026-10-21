@@ -30,7 +30,7 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Next steps
 
-1. (done) M2 in code: waves 0–3, the code review and its fixes.
+1. (done) M2 in code, released as 0.6.1, and the M1 and M2 checklists passed on a real Mac (2026-10-21).
 2. Hand over to the maintainer:
    - **M1:** push `m1-brew-agent` for CI, create the tap repo and `TAP_TOKEN`, tag `v0.5.0`, and run the Mac checklist (`docs/plans/m1-brew-agent.md`)
    - **M2:** CI is green on draft PR #1, and v0.5.0 and v0.6.0 are released. Next: the checklist (`docs/plans/m2-rust-core.md` section 7), with `install.ps1` from the v0.6.0 release.
@@ -38,6 +38,40 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 4. After M2 is signed off: plan M3 (discovery, code pairing, the Metro tunnel).
 
 ## Log
+
+### 2026-10-21: M1 and M2 checklists passed on a real Mac (0.6.1)
+- **Setup:** Mac mini, macOS 26.6.2, Xcode 27, iOS 27 simulators. PC on Windows 11. Test app: a fresh Expo 58 app with `expo-dev-client`.
+- **How:**
+  - The Mac steps ran over SSH (a temporary key, `~/.ssh/devbridge_mac_test`, limited to this PC; remove it from the Mac's `authorized_keys` and turn off Remote Login when done).
+  - The repo is private, so `install.ps1` ran from the downloaded zip (`DEVBRIDGE_ZIP_URL=file://`), and brew installed from its cache (the tgz placed at `brew --cache`).
+- **M1:** all items passed. Item 9 (old `devbridge agent` forwarding) no longer applies since 0.6.
+  - The second `setup` run is clean, and only `sh.brew.devbridge-agent` is loaded.
+  - `status` and `doctor` look right.
+  - keep-awake: the pc and build holds are taken, and caffeinate is released 2 min after the windows close.
+  - The agent is back after a reboot and login.
+  - `clean` freed 102.5 MB of old builds.
+  - A second `serve` steps aside, and `install` refuses.
+- **M2:** all items passed except `run android` (no Android SDK).
+  - Install via the zip; `doctor` is the same in both CLIs.
+  - Node→Rust sync uploads 0.
+  - `run ios`: 161 s the first time, 1 s cached, and Fast Refresh works.
+  - Broken build: tail, "Full log", exit 1.
+  - Window: video, tap, swipe, typing, the 1/2 prompt both ways, and recovery after an Ethernet cut. `logs` reported the loss within about 2 s.
+  - `sim`, `logs` and `stream-test` work.
+  - `pair --force` from another client stops `logs` and the windows.
+  - After `npm uninstall -g devbridge` everything still works.
+  - Fallback input (POST /input through idb_companion) works.
+- **Bugs found and fixed in 0.6.1:**
+  - newer Homebrew's service label `sh.brew.devbridge-agent`
+  - iOS 27 asking "Open in <app>?" for the dev-client URL (launch first)
+  - EHOSTUNREACH is macOS Local Network privacy, not Windows Firewall: the agent (node under launchd) needs Local Network on (System Settings › Privacy & Security › Local Network)
+  - the port in the Metro warning
+- **Follow-ups (0.6.2 or later):**
+  - Launching before `openurl` leaves a brief red "React Native Runtime is shutting down" toast; a short wait between the two may avoid it.
+  - "Saved to" mixes slashes when `DEVBRIDGE_CLIENT_HOME` uses `/`.
+  - The README's Windows requirements still list Node 20 for devbridge itself.
+  - `TAP_TOKEN`, and making the repo public, so the documented one-liners and brew work for others.
+- **Left:** merge PR #1 so the `macos-simulator` job runs from `main` (the last M0 item), then M3.
 
 ### 2026-10-20: v0.5.0 and v0.6.0 released
 - **v0.5.0** is at `2d04288` on `m1-brew-agent`, which got the Linux test fixes and the awake race fix from M2 (`2e57065`, `2d04288`) so the release's `npm test` passes. The tag was moved once: the first v0.5.0 run failed before publishing. Assets: the tgz and `install.sh`. The tap is skipped (no `TAP_TOKEN`).

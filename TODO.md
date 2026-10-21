@@ -2,7 +2,7 @@
 
 Milestones in priority order. We work on one at a time; the next starts when the current one is signed off on a real Mac. Tags in brackets say what area an item belongs to.
 
-**Next up:** the maintainer steps for M1 (CI on a Mac, the tap repo, v0.5.0, the Mac checklist) and M2 (CI for the Windows exes, v0.6.0, the Windows checklist). Then M3.
+**Next up:** merge PR #1 into `main` so the `macos-simulator` CI job runs (the last M0 item). Then M3.
 
 ---
 
@@ -50,10 +50,10 @@ Done when: a clean Mac goes from nothing to a running agent with `brew` (or the 
 - [x] [packaging] Move the Mac half of `src/cli.js` into `bin/devbridge-agent.js` and `src/agent/cli.js` (`serve`, `token`, `pair`, `setup`, `doctor`, `status`, `clean`, plus `install`, `uninstall`, `logs` and `--json`). On the Mac, `devbridge agent`, `install-agent`, `uninstall-agent` and `token` forward to it with a notice until 0.6.
 - [x] [packaging] Ship the agent as `devbridge-agent`: one package with two bins and one version (0.5.0). The formula installs the `npm pack` tgz from the GitHub release instead of an npm package.
 - [x] [brew] `devbridge-agent` formula (template in `packaging/homebrew/`, filled by `scripts/render-formula.mjs`): `depends_on "node"` and `"cocoapods"`; npm install into `libexec`. idb_companion isn't a dependency, so a broken third-party tap can't break `brew install`; `setup` installs it.
-- [ ] [brew] Tap repo `adityaraja338/homebrew-devbridge` and the `TAP_TOKEN` secret. Not created yet; `release.yml` updates the tap once they exist.
+- [x] [brew] Tap repo `adityaraja338/homebrew-devbridge` (created 2026-10-21; 0.6.0 and 0.6.1 committed by hand). Still open: the `TAP_TOKEN` secret, so `release.yml` updates the tap itself.
 - [x] [brew] `service` block so `brew services start devbridge-agent` runs it as a user LaunchAgent; `launchd.js` replaced by `service.js` (`install`/`uninstall` without Homebrew).
 - [x] [brew] `agentEnv()` puts `DEVBRIDGE_EXTRA_PATH`, `agent.json` `extraPath` (for rbenv/asdf), Homebrew and Node's folder first on PATH.
-- [ ] [brew] Check on a real Mac in CI that the installed formula finds `xcrun`, `pod` and `idb_companion` under brew services (`std_service_path_env`, the `std_npm_args` layout). Not verified yet.
+- [x] [brew] Check on a real Mac that the installed formula finds `xcrun`, `pod` and `idb_companion` under brew services: `setup --check` all ✓ (macOS 26.6, Xcode 27, 2026-10-21).
 - [x] [brew] One log location, `~/Library/Logs/devbridge-agent.log` (rotated at 10 MB), and the README's troubleshooting section updated.
 - [x] [setup] `devbridge-agent setup`: Xcode selected (`xcode-select`), license accepted and first launch done (`xcodebuild -runFirstLaunch`), an iOS runtime present (`xcodebuild -downloadPlatform iOS`), CocoaPods and idb_companion working, a default simulator created, the service started, the old LaunchAgent removed. Asks for sudo once, only where needed.
 - [x] [setup] One-line install (`install.sh`) for people without Homebrew: installs Homebrew if missing, then the formula, runs setup, starts the service and runs `devbridge-agent pair`.
@@ -62,7 +62,7 @@ Done when: a clean Mac goes from nothing to a running agent with `brew` (or the 
 - [x] [setup] `devbridge-agent clean`: old builds, `DerivedData`, unavailable simulators, with a disk-space summary.
 - [x] [setup] One agent at a time: a second `serve` steps aside, and `install` refuses when Homebrew manages the agent.
 - [x] [docs] README setup steps for brew, the Mac commands, and moving from `install-agent`; CONTRIBUTING for testing the formula and releasing.
-- [ ] [release] First release, v0.5.0 (published 2026-10-20, from `m1-brew-agent`; the tap isn't updated until it and `TAP_TOKEN` exist); then the Mac checklist (install, setup twice, reboot, keep-awake, clean, moving from `install-agent`).
+- [x] [release] First release, v0.5.0 (published 2026-10-20), then the Mac checklist, passed on 0.6.1 on 2026-10-21 (moving from `install-agent` is gone since 0.6).
 
 ## M2. Rust client core and optional CLI
 
@@ -75,7 +75,7 @@ Done when: `devbridge.exe` does everything the Node CLI does today, `devbridge-v
 - [x] [core] `devbridge-view.exe` uses the core for config and the agent connection.
 - [x] [tests] A test that runs the Rust client against the real agent (with fake tools): `crates/cli/tests/e2e.rs`, Node vs Rust transcripts.
 - [x] [ci] Prebuilt `devbridge-view.exe` and `devbridge.exe` from CI; no Rust toolchain for users. The Node client stays until M4. `devbridge-windows-x64.zip` and `install.ps1`, in `ci.yml` and `release.yml`. Not run yet: needs the branch pushed and a tag.
-- [ ] [release] CI green on PR #1 and v0.6.0 published (2026-10-20, with `devbridge-windows-x64.zip` and `install.ps1`). Left: the M2 checklist on a Windows PC and a Mac (`docs/plans/m2-rust-core.md` section 7).
+- [x] [release] CI green on PR #1; v0.6.0 and v0.6.1 published. The M2 checklist passed on 2026-10-21 (`run android` skipped: no Android SDK on the test PC).
 
 ## M3. Connect without IPs, tokens or firewall rules
 
