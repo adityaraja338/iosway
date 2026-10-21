@@ -6,14 +6,25 @@
 //! - every command: [`ensure_ready`] instead of `store.require()`
 
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use crate::client::Client;
-use crate::config::{new_client_id, Config, ConfigStore};
+use crate::config::{new_client_id, Config, ConfigStore, TokenKind};
 use crate::error::{Error, Result};
-use crate::types::Info;
-use crate::version::{mac_too_old, protocol_problem};
+use crate::types::{Health, Info, RotateResponse};
+use crate::version::{mac_too_old, protocol_problem, Features};
+
+/// The `/health` checks of [`pair_with_code`] and [`ensure_ready`].
+pub const HEALTH_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long [`ensure_ready`] looks for a moved Mac with discovery.
+pub const FIND_TIMEOUT: Duration = Duration::from_secs(2);
+/// An own token older than this is rotated by [`ensure_ready`] (Q12).
+pub const ROTATE_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The JSON timeout of the calls [`ensure_ready`] and [`unpair`] make on the
+/// way (rotation, `/info`, `DELETE /pair`): short, since every command waits.
+const SIDE_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the user gave `pair <ip> <token>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,17 +81,16 @@ pub struct PairOutcome {
 /// 5. save a fresh config of {host, port, token, clientId}: like Node, other keys
 ///    of the old file belong to the old pairing and are not kept
 ///
-/// M3 (W4): against a protocol-2 agent it then calls `rotate_token` and saves
-/// `tokenKind: pc`, `tokenIssuedAt`, `agentId`, `macName` and `wake` too; the
-/// printed output stays the same. Against a protocol-1 agent it saves as today.
+/// Against a protocol-2 agent it then calls `POST /token/rotate` (the swap for
+/// this PC's own token) and saves `tokenKind: pc`, `tokenIssuedAt`, `agentId`,
+/// `macName` and `wake` too; the printed output stays the same. If the swap
+/// fails, the shared token is saved as above and [`ensure_ready`] tries again
+/// on the next command. Against a protocol-1 agent it saves as today. When the
+/// Mac's id is known, `tunnel.json` is reset for it (`tunnel_files::reset_for`).
 pub async fn pair(store: &ConfigStore, req: PairRequest) -> Result<PairOutcome> {
     // Node: `loadConfig()?.clientId || newClientId()`
-    let client_id = store
-        .load()
-        .map(|c| c.client_id)
-        .filter(|id| !id.is_empty())
-        .unwrap_or_else(new_client_id);
-    let cfg = Config::new(req.host.clone(), req.port, req.token, client_id);
+    let client_id = saved_client_id(store);
+    let mut cfg = Config::new(req.host.clone(), req.port, req.token, client_id);
     let client = Client::new(cfg.clone());
     let health = client.health().await?;
     if let Some(problem) = protocol_problem(&health) {
@@ -93,17 +103,69 @@ pub async fn pair(store: &ConfigStore, req: PairRequest) -> Result<PairOutcome> 
         Err(e) => return Err(e),
     };
     let info = client.info().await?;
+    let own_tokens = Features::of(&health).own_tokens;
+    if own_tokens {
+        let rotated = client
+            .clone()
+            .with_json_timeout(SIDE_CALL_TIMEOUT)
+            .rotate_token()
+            .await;
+        if let Ok(r) = rotated {
+            apply_rotation(&mut cfg, &r, &health);
+            cfg.wake = info.wake.clone();
+        }
+    }
     let file = store.save(&cfg)?;
+    if let Some(id) = &cfg.agent_id {
+        crate::tunnel_files::reset_for(store, id)?;
+    }
     Ok(PairOutcome {
         host: req.host,
-        agent_version: health.version.unwrap_or_else(|| "undefined".into()),
+        agent_version: health.version.clone().unwrap_or_else(|| "undefined".into()),
         // Node prints it only when truthy.
         previous: paired.previous.filter(|p| !p.is_empty()),
+        mac_name: own_tokens
+            .then(|| non_empty(health.mac_name.as_deref()).or_else(|| cfg.mac_name.clone()))
+            .flatten(),
+        agent_id: own_tokens
+            .then(|| non_empty(health.agent_id.as_deref()).or_else(|| cfg.agent_id.clone()))
+            .flatten(),
         info,
         file,
-        mac_name: None,
-        agent_id: None,
     })
+}
+
+/// The saved `clientId`, else a new one.
+fn saved_client_id(store: &ConfigStore) -> String {
+    store
+        .load()
+        .map(|c| c.client_id)
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(new_client_id)
+}
+
+fn non_empty(s: Option<&str>) -> Option<String> {
+    s.filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// Puts a `POST /token/rotate` answer into the config: the new token,
+/// `tokenKind: pc`, `tokenIssuedAt` (now, if the agent sent none), and the
+/// Mac's id and name (from the answer, else `/health`, else as they were).
+fn apply_rotation(cfg: &mut Config, r: &RotateResponse, health: &Health) {
+    cfg.token = r.token.clone();
+    cfg.token_kind = Some(TokenKind::Pc);
+    cfg.token_issued_at = Some(
+        non_empty(Some(&r.issued_at)).unwrap_or_else(|| crate::time::iso_string(SystemTime::now())),
+    );
+    if let Some(id) = non_empty(Some(&r.agent_id)).or_else(|| non_empty(health.agent_id.as_deref()))
+    {
+        cfg.agent_id = Some(id);
+    }
+    if let Some(name) =
+        non_empty(Some(&r.mac_name)).or_else(|| non_empty(health.mac_name.as_deref()))
+    {
+        cfg.mac_name = Some(name);
+    }
 }
 
 /// "The Mac runs devbridge {v}, which pairs with a token. Update it on the Mac (brew upgrade devbridge-agent && brew services restart devbridge-agent), or pair with: devbridge pair <mac-ip> <token> (devbridge-agent token on the Mac prints it)."
@@ -117,14 +179,60 @@ pub fn pairs_with_a_token(version: &str) -> String {
 /// 2. `POST /pair/code {code, force}` with the saved `clientId` (or a new one).
 ///    Errors come back as `Error::Agent` with their `code` for the CLI to word:
 ///    `wrong-code` (`details()["attemptsLeft"]`), `pairing-locked`,
-///    `pairing-closed`, `in-use` (`details()["by"]`)
-/// 3. `GET /info` with the new token
+///    `pairing-closed`, `in-use` (`details()["by"]`); a 404 (no such route) is
+///    `pairs_with_a_token` as for protocol 1
+/// 3. `GET /info` with the new token (a failure here doesn't undo the
+///    pairing: the info is left empty)
 /// 4. save a config of {host, port, token, clientId, agentId, macName,
 ///    tokenKind: pc, tokenIssuedAt, wake}, and reset `tunnel.json` if the
 ///    agent id changed (`tunnel_files::reset_for`)
 pub async fn pair_with_code(store: &ConfigStore, req: CodePairRequest) -> Result<PairOutcome> {
-    let _ = (store, req);
-    todo!("W4")
+    let health = Client::probe_health(&req.host, req.port, HEALTH_TIMEOUT).await?;
+    if let Some(problem) = protocol_problem(&health) {
+        return Err(Error::Protocol(problem));
+    }
+    let version = health.version.clone().unwrap_or_else(|| "undefined".into());
+    if !Features::of(&health).code_pairing {
+        return Err(Error::Protocol(pairs_with_a_token(&version)));
+    }
+    let mut cfg = Config::new(req.host.clone(), req.port, "", saved_client_id(store));
+    let paired = match Client::new(cfg.clone())
+        .with_json_timeout(SIDE_CALL_TIMEOUT)
+        .pair_code(&req.code, req.force)
+        .await
+    {
+        Ok(p) => p,
+        Err(e) if e.status() == Some(404) && e.code().is_none() => {
+            return Err(Error::Protocol(pairs_with_a_token(&version)))
+        }
+        Err(e) => return Err(e),
+    };
+    cfg.token = paired.token.clone();
+    cfg.token_kind = Some(TokenKind::Pc);
+    cfg.token_issued_at = Some(crate::time::iso_string(SystemTime::now()));
+    cfg.agent_id =
+        non_empty(Some(&paired.agent_id)).or_else(|| non_empty(health.agent_id.as_deref()));
+    cfg.mac_name =
+        non_empty(Some(&paired.mac_name)).or_else(|| non_empty(health.mac_name.as_deref()));
+    let info = Client::new(cfg.clone())
+        .with_json_timeout(SIDE_CALL_TIMEOUT)
+        .info()
+        .await
+        .unwrap_or_default();
+    cfg.wake = info.wake.clone();
+    let file = store.save(&cfg)?;
+    if let Some(id) = &cfg.agent_id {
+        crate::tunnel_files::reset_for(store, id)?;
+    }
+    Ok(PairOutcome {
+        host: req.host,
+        agent_version: version,
+        previous: paired.previous.filter(|p| !p.is_empty()),
+        info,
+        file,
+        mac_name: cfg.mac_name.clone(),
+        agent_id: cfg.agent_id.clone(),
+    })
 }
 
 /// What [`unpair`] did.
@@ -139,13 +247,41 @@ pub struct Unpaired {
     pub mac_forgot: bool,
 }
 
-/// `devbridge unpair`: `DELETE /pair` (an unreachable Mac or a 401 is not an
-/// error, see [`Unpaired::mac_forgot`]), then saves config.json without `host`,
-/// `token` and the Mac's keys, keeping `clientId`. `Error::NotPaired` when there
-/// is no pairing.
+/// `devbridge unpair`: `DELETE /pair` (any failure, such as an unreachable Mac,
+/// a 401 or a 404 from a 0.6 agent, is not an error, see
+/// [`Unpaired::mac_forgot`]), then saves config.json without `host`, `token`
+/// and the Mac's keys, keeping `clientId` (and keys this client doesn't know).
+/// A `tunnel.json` that exists is cleared and marked `stop`, so a running
+/// helper exits. `Error::NotPaired` when there is no pairing.
 pub async fn unpair(store: &ConfigStore) -> Result<Unpaired> {
-    let _ = store;
-    todo!("W4")
+    let cfg = store.require()?;
+    let mac_name = non_empty(cfg.mac_name.as_deref()).unwrap_or_else(|| cfg.host.clone());
+    let mac_forgot = Client::new(cfg.clone())
+        .with_json_timeout(SIDE_CALL_TIMEOUT)
+        .unpair_self()
+        .await
+        .is_ok();
+    let mut left = cfg;
+    left.host = String::new();
+    left.token = String::new();
+    left.agent_id = None;
+    left.mac_name = None;
+    left.token_kind = None;
+    left.token_issued_at = None;
+    left.wake = None;
+    store.save(&left)?;
+    if crate::tunnel_files::tunnel_file(store).exists() {
+        let file = crate::tunnel_files::TunnelFile {
+            agent_id: None,
+            ports: Vec::new(),
+            stop: true,
+        };
+        crate::tunnel_files::save(store, &file)?;
+    }
+    Ok(Unpaired {
+        mac_name,
+        mac_forgot,
+    })
 }
 
 /// Something [`ensure_ready`] did on the way, which the CLI prints dim.
@@ -173,21 +309,195 @@ impl Note {
 /// What every command calls instead of `store.require()`:
 /// 1. `store.require()`
 /// 2. `/health` (1.5 s)
-/// 3. if unreachable and `agent_id` is set: `discovery::find` (2 s); a Mac at a
-///    new address is saved (`Note::Moved`) and step 2 is retried
+/// 3. if it failed (or answered with another `agentId`) and `agent_id` is set:
+///    `discovery::find` (2 s); a Mac at a new address is saved (`Note::Moved`)
+///    and step 2 is retried
 /// 4. if still unreachable (timeout, EHOSTUNREACH or ENETUNREACH, not
 ///    ECONNREFUSED) and `wake` is set: `Note::Waking`, `wake::send`, then
-///    `wake::wait_awake` (30 s)
-/// 5. against protocol 2 or more: `rotate_token` when `token_kind != Pc`
+///    `wake::wait_awake` (30 s), and step 2 again
+/// 5. a `/health` with a protocol this PC can't work with is
+///    `Error::Protocol` (`protocol_problem`)
+/// 6. against protocol 2 or more: `rotate_token` when `token_kind != Pc`
 ///    (`Note::OwnToken`), or silently when `token_issued_at` is over 30 days
-///    old; and `wake`, `agentId`, `macName` refreshed from `/info` when missing
-/// 6. the config (as saved)
+///    old (or missing); `agentId` and `macName` filled in from `/health` when
+///    missing, and `wake` from `/info` after a rotation or when those were
+///    missing. A failed rotation or `/info` is left for the next command.
+/// 7. the config (as saved)
 ///
 /// An unreachable Mac is not an error here: the command's own request then
 /// fails with the usual message.
-pub async fn ensure_ready(store: &ConfigStore, on_note: impl FnMut(Note)) -> Result<Config> {
-    let _ = (store, on_note);
-    todo!("W4")
+pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) -> Result<Config> {
+    let mut cfg = store.require()?;
+    let mut health = health_of(&cfg).await;
+
+    let other_mac = |h: &Result<Health>, cfg: &Config| match (h, &cfg.agent_id) {
+        (Err(_), Some(_)) => true,
+        (Ok(h), Some(want)) => h.agent_id.as_ref().is_some_and(|id| id != want),
+        _ => false,
+    };
+    if other_mac(&health, &cfg) {
+        let want = cfg.agent_id.clone().unwrap_or_default();
+        if let Ok(Some(found)) = crate::discovery::find(&want, FIND_TIMEOUT).await {
+            let to = found.host.to_string();
+            if to != cfg.host || found.port != cfg.port {
+                let from = std::mem::replace(&mut cfg.host, to.clone());
+                cfg.port = found.port;
+                store.save(&cfg)?;
+                on_note(Note::Moved { from, to });
+                health = health_of(&cfg).await;
+            }
+        }
+    }
+
+    if let (Err(e), Some(wake)) = (&health, cfg.wake.clone()) {
+        if is_asleep_error(e) {
+            on_note(Note::Waking);
+            let _ = crate::wake::send(&wake).await;
+            if crate::wake::wait_awake(&cfg, crate::wake::WAIT).await {
+                health = health_of(&cfg).await;
+            }
+        }
+    }
+
+    let Ok(health) = health else {
+        return Ok(cfg);
+    };
+    if let Some(problem) = protocol_problem(&health) {
+        return Err(Error::Protocol(problem));
+    }
+    if !Features::of(&health).own_tokens {
+        return Ok(cfg);
+    }
+
+    let mut changed = false;
+    let missing_ids = cfg.agent_id.is_none() || cfg.mac_name.is_none();
+    let client = Client::new(cfg.clone()).with_json_timeout(SIDE_CALL_TIMEOUT);
+    let swap = cfg.token_kind != Some(TokenKind::Pc);
+    let rotate = swap || rotation_due(cfg.token_issued_at.as_deref(), SystemTime::now());
+    let mut rotated = false;
+    if rotate {
+        if let Ok(r) = client.rotate_token().await {
+            if !r.token.is_empty() {
+                apply_rotation(&mut cfg, &r, &health);
+                changed = true;
+                rotated = true;
+                if swap {
+                    on_note(Note::OwnToken);
+                }
+            }
+        }
+    }
+    if cfg.agent_id.is_none() {
+        cfg.agent_id = non_empty(health.agent_id.as_deref());
+        changed |= cfg.agent_id.is_some();
+    }
+    if cfg.mac_name.is_none() {
+        cfg.mac_name = non_empty(health.mac_name.as_deref());
+        changed |= cfg.mac_name.is_some();
+    }
+    if (rotated || missing_ids) && cfg.wake.is_none() {
+        let client = Client::new(cfg.clone()).with_json_timeout(SIDE_CALL_TIMEOUT);
+        if let Ok(Some(wake)) = client.info().await.map(|i| i.wake) {
+            cfg.wake = Some(wake);
+            changed = true;
+        }
+    }
+    if changed {
+        store.save(&cfg)?;
+    }
+    Ok(cfg)
+}
+
+/// `GET /health` with [`HEALTH_TIMEOUT`].
+async fn health_of(cfg: &Config) -> Result<Health> {
+    Client::new(cfg.clone())
+        .with_json_timeout(HEALTH_TIMEOUT)
+        .health()
+        .await
+}
+
+/// Whether a failed `/health` looks like a sleeping (or absent) Mac rather
+/// than one that answered: a timeout, EHOSTUNREACH or ENETUNREACH. A refused
+/// connection means the Mac is up and the agent isn't, so no Wake-on-LAN.
+fn is_asleep_error(e: &Error) -> bool {
+    use std::io::ErrorKind;
+    match e {
+        Error::Unreachable { code, .. } => *code != "ECONNREFUSED",
+        Error::Timeout { .. } => true,
+        Error::Io(io) => matches!(
+            io.kind(),
+            ErrorKind::TimedOut | ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable
+        ),
+        _ => false,
+    }
+}
+
+/// Whether a token issued at `issued_at` (ISO time) is due for rotation at
+/// `now`: more than [`ROTATE_AFTER`] old, or the time is missing or unreadable.
+pub fn rotation_due(issued_at: Option<&str>, now: SystemTime) -> bool {
+    let Some(issued) = issued_at.and_then(parse_iso_ms) else {
+        return true;
+    };
+    let now_ms = match now.duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_millis() as i64,
+        Err(_) => return false,
+    };
+    now_ms - issued > ROTATE_AFTER.as_millis() as i64
+}
+
+/// Milliseconds since 1970 of an ISO time as JS writes it
+/// (`YYYY-MM-DDTHH:MM:SS[.sss]Z`, or with a `±HH:MM` offset). None if malformed.
+fn parse_iso_ms(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let (date, rest) = s.split_once('T')?;
+    let mut d = date.splitn(3, '-');
+    let y: i64 = d.next()?.parse().ok()?;
+    let m: i64 = d.next()?.parse().ok()?;
+    let day: i64 = d.next()?.parse().ok()?;
+    let (time, offset_min) = if let Some(t) = rest.strip_suffix('Z') {
+        (t, 0)
+    } else {
+        let at = rest.rfind(['+', '-'])?;
+        let (t, off) = rest.split_at(at);
+        let sign = if off.starts_with('-') { -1 } else { 1 };
+        let (oh, om) = off[1..].split_once(':')?;
+        (
+            t,
+            sign * (oh.parse::<i64>().ok()? * 60 + om.parse::<i64>().ok()?),
+        )
+    };
+    let mut t = time.splitn(3, ':');
+    let hh: i64 = t.next()?.parse().ok()?;
+    let mm: i64 = t.next()?.parse().ok()?;
+    let sec = t.next()?;
+    let (ss, frac) = sec.split_once('.').unwrap_or((sec, ""));
+    let ss: i64 = ss.parse().ok()?;
+    let ms: i64 = if frac.is_empty() {
+        0
+    } else {
+        let digits: String = frac.chars().take(3).collect();
+        if !frac.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        format!("{digits:0<3}").parse().ok()?
+    };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let days = days_from_civil(y, m, day);
+    Some(((days * 86_400 + hh * 3600 + mm * 60 + ss) - offset_min * 60) * 1000 + ms)
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 #[cfg(test)]
@@ -211,5 +521,62 @@ mod tests {
         );
         assert!(pairs_with_a_token("0.6.2")
             .starts_with("The Mac runs devbridge 0.6.2, which pairs with a token."));
+    }
+
+    #[test]
+    fn iso_times_parse_like_js() {
+        let at = |ms: u64| UNIX_EPOCH + Duration::from_millis(ms);
+        for ms in [0, 951_782_400_000, 1_700_000_000_123, 1_709_251_199_999] {
+            let iso = crate::time::iso_string(at(ms));
+            assert_eq!(parse_iso_ms(&iso), Some(ms as i64), "{iso}");
+        }
+        assert_eq!(
+            parse_iso_ms("2023-11-14T22:13:20Z"),
+            Some(1_700_000_000_000)
+        );
+        assert_eq!(
+            parse_iso_ms("2023-11-14T23:13:20.5+01:00"),
+            Some(1_700_000_000_500)
+        );
+        for bad in [
+            "",
+            "yesterday",
+            "2023-13-01T00:00:00Z",
+            "2023-11-14",
+            "2023-11-14T22:13Z",
+        ] {
+            assert_eq!(parse_iso_ms(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn rotation_is_due_after_30_days() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let ago = |days: u64| crate::time::iso_string(now - Duration::from_secs(days * 86_400));
+        assert!(!rotation_due(Some(&ago(1)), now));
+        assert!(!rotation_due(Some(&ago(30)), now));
+        assert!(rotation_due(Some(&ago(31)), now));
+        assert!(rotation_due(None, now));
+        assert!(rotation_due(Some("garbage"), now));
+    }
+
+    #[test]
+    fn which_failures_wake_the_mac() {
+        let unreachable = |code| Error::Unreachable {
+            host: "h".into(),
+            port: 1,
+            code,
+        };
+        assert!(is_asleep_error(&unreachable("ETIMEDOUT")));
+        assert!(is_asleep_error(&unreachable("EHOSTUNREACH")));
+        assert!(!is_asleep_error(&unreachable("ECONNREFUSED")));
+        assert!(is_asleep_error(&Error::Timeout {
+            host: "h".into(),
+            port: 1
+        }));
+        assert!(is_asleep_error(&Error::Io(
+            std::io::ErrorKind::NetworkUnreachable.into()
+        )));
+        assert!(!is_asleep_error(&Error::agent(500, None, vec![], None)));
     }
 }

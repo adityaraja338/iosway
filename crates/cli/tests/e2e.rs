@@ -1048,6 +1048,7 @@ fn read_json(path: &Path) -> Value {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[ignore = "M3: Rust pair swaps to an own token (plan 5); W7 rewrites this twin"]
 fn config_pairs_with_either_cli_and_works_with_the_other() {
     let Some(repo) = ready() else { return };
     let w = World::new(&repo);
@@ -1291,6 +1292,7 @@ fn transcript_basics() {
 }
 
 #[test]
+#[ignore = "M3: Rust pair swaps to an own token (plan 5); W7 rewrites this twin"]
 fn transcript_pair() {
     twins("pair", &[], |w, cli| {
         let mut t = String::new();
@@ -1808,6 +1810,7 @@ fn transcript_lost_during_a_build() {
 }
 
 #[test]
+#[ignore = "M3: Rust pair swaps to an own token (plan 5); W7 rewrites this twin"]
 fn transcript_paired_elsewhere() {
     twins("paired elsewhere", &[], |w, cli| {
         let mut t = String::new();

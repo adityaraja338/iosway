@@ -27,7 +27,7 @@ sha1 = "0.10.6"
 simple-dns = "0.12"
 tar = "0.4.44"
 tempfile = "3"
-tokio = "1.41.1"
+tokio = "1.48.0"
 tokio-tungstenite = "0.24.0"
 windows-sys = "0.61"
 

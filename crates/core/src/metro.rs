@@ -86,18 +86,119 @@ pub struct DirectHost {
     pub problem: Option<String>,
 }
 
+/// How long [`direct_host`] waits for each `/probe` answer: the agent's own
+/// fetch gives up after 3 s, plus time for the answer to come back.
+pub const DIRECT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What `doctor` and [`direct_host`] say when the Mac can't reach Metro at
+/// `url` (port `port`) because of `why` (`/probe`'s error, or its status):
+/// "The Mac can't reach Metro at {url} ({why})." and two detail lines, each
+/// with two leading spaces. For EHOSTUNREACH (macOS Local Network privacy
+/// keeping the agent off the network):
+/// - "  macOS keeps the agent off your network. On the Mac, turn on node in"
+/// - "  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent"
+///
+/// Otherwise (Windows Firewall drops the packets, which times out):
+/// - "  Allow it in Windows Firewall (PowerShell as admin):"
+/// - "  New-NetFirewallRule -DisplayName \"Metro {port}\" -Direction Inbound -Protocol TCP -LocalPort {port} -Action Allow -Profile Private"
+pub fn unreachable_metro(url: &str, why: &str, port: u16) -> (String, Vec<String>) {
+    let details = if why.contains("EHOSTUNREACH") {
+        vec![
+            "  macOS keeps the agent off your network. On the Mac, turn on node in".into(),
+            "  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent".into(),
+        ]
+    } else {
+        vec![
+            "  Allow it in Windows Firewall (PowerShell as admin):".into(),
+            format!("  New-NetFirewallRule -DisplayName \"Metro {port}\" -Direction Inbound -Protocol TCP -LocalPort {port} -Action Allow -Profile Private"),
+        ]
+    };
+    (
+        format!("The Mac can't reach Metro at {url} ({why})."),
+        details,
+    )
+}
+
+/// The candidates of [`direct_host`] after the route address: this PC's
+/// other IPv4 addresses on the same subnet as the Mac. None when the Mac's
+/// host isn't an IPv4 address (a name, IPv6) or is loopback.
+fn same_subnet_addresses(mac_host: &str, route: &str) -> Vec<String> {
+    let Ok(IpAddr::V4(mac)) = mac_host.parse::<IpAddr>() else {
+        return Vec::new();
+    };
+    if mac.is_loopback() {
+        return Vec::new();
+    }
+    crate::netif::ipv4_interfaces()
+        .into_iter()
+        .filter(|i| crate::netif::same_subnet(i.addr, mac, i.netmask))
+        .map(|i| i.addr.to_string())
+        .filter(|ip| ip != route)
+        .fold(Vec::new(), |mut out, ip| {
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+            out
+        })
+}
+
 /// Picks the PC address the Mac can reach Metro on. Candidates:
 /// [`local_address_to`] (the route the OS picks), then this PC's other IPv4
 /// addresses on the Mac's subnet (`netif`). All are checked at once through
-/// `/probe?url=http://<ip>:<port>/status` (3 s); the first in candidate order
-/// that answers wins. If none answers, the route address with a `problem`.
+/// `/probe?url=http://<ip>:<port>/status` ([`DIRECT_PROBE_TIMEOUT`]); the
+/// first in candidate order that answers wins (`reachable: Some(true)`). If
+/// none answers, the route address with `reachable: Some(false)` and a
+/// `problem`: [`unreachable_metro`]'s lines joined with "\n", for the route
+/// address's probe. When no probe could be made at all (the agent didn't
+/// answer `/probe`), the route address's error is returned. Errors from
+/// [`local_address_to`] are returned as they are.
 pub async fn direct_host(
     client: &crate::client::Client,
     cfg: &Config,
     port: u16,
 ) -> Result<DirectHost> {
-    let _ = (client, cfg, port);
-    todo!("W4")
+    let route = local_address_to(cfg).await?;
+    let mut candidates = vec![route.clone()];
+    candidates.extend(same_subnet_addresses(&cfg.host, &route));
+    let probes = candidates.iter().map(|ip| async move {
+        let url = format!("{}/status", metro_url(ip, port));
+        match tokio::time::timeout(DIRECT_PROBE_TIMEOUT, client.probe(&url)).await {
+            Ok(r) => r,
+            Err(_) => Ok(crate::types::Probe {
+                ok: false,
+                error: Some("no answer from the Mac's check".into()),
+                ..Default::default()
+            }),
+        }
+    });
+    let mut results = futures_util::future::join_all(probes).await;
+    if let Some(i) = results.iter().position(|r| r.as_ref().is_ok_and(|p| p.ok)) {
+        return Ok(DirectHost {
+            ip: candidates.swap_remove(i),
+            reachable: Some(true),
+            problem: None,
+        });
+    }
+    let why = match results.swap_remove(0) {
+        Err(e) => return Err(e),
+        // Node: `remote.error || remote.status`
+        Ok(p) => match p.error.filter(|e| !e.is_empty()) {
+            Some(e) => e,
+            None => p
+                .status
+                .map_or_else(|| "undefined".into(), |s| s.to_string()),
+        },
+    };
+    let (headline, details) = unreachable_metro(&metro_url(&route, port), &why, port);
+    let problem = std::iter::once(headline)
+        .chain(details)
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(DirectHost {
+        ip: route,
+        reachable: Some(false),
+        problem: Some(problem),
+    })
 }
 
 #[cfg(test)]

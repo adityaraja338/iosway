@@ -1,6 +1,7 @@
 // Starts a real agent in this process, with fake Mac tools (test/fakes/) and
 // temp folders for both the agent's and the client's state. One agent per test
 // file: node --test runs each file in its own process.
+import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -14,7 +15,12 @@ export const testDir = path.dirname(here);
 export const fixturesDir = path.join(testDir, 'fixtures');
 const fakesDir = path.join(testDir, 'fakes');
 
-export async function startTestAgent() {
+// Options:
+// - sharedToken: an agent.json with a shared token, as on a Mac upgraded from
+//   0.6 (default true: the Node client pairs with it). false: a fresh install.
+// - env: more environment for the agent (DEVBRIDGE_PAIRING_MS, ...).
+// - files: { name: object } written as JSON into the agent's folder first (client.json, ...).
+export async function startTestAgent({ sharedToken = true, env = {}, files = {} } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-test-'));
   const fakeLog = path.join(tmp, 'fake-calls.jsonl');
   // Must be set before the agent and client modules are imported: they read it once.
@@ -27,29 +33,62 @@ export async function startTestAgent() {
   });
   delete process.env.DEVBRIDGE_PORT;
   delete process.env.DEVBRIDGE_FAKE_FAIL;
+  Object.assign(process.env, env);
   fs.writeFileSync(fakeLog, '');
+  fs.mkdirSync(path.join(tmp, 'agent'), { recursive: true });
+  for (const [name, value] of Object.entries(files)) fs.writeFileSync(path.join(tmp, 'agent', name), JSON.stringify(value));
+  if (sharedToken) {
+    fs.mkdirSync(path.join(tmp, 'agent'), { recursive: true });
+    // Like 0.6's agent.json; a token that can't start with "-".
+    fs.writeFileSync(path.join(tmp, 'agent', 'agent.json'), JSON.stringify({ token: `t${crypto.randomBytes(24).toString('base64url')}`, port: 7878 }));
+  }
 
   const { startAgent } = await import('../../src/agent/server.js');
   const server = startAgent({ port: '0' });
   if (!server.listening) await once(server, 'listening');
   const { port } = server.address();
-  const { token } = JSON.parse(fs.readFileSync(path.join(tmp, 'agent', 'agent.json'), 'utf8'));
+  const agentJson = () => JSON.parse(fs.readFileSync(path.join(tmp, 'agent', 'agent.json'), 'utf8'));
+  const { token = null, adminToken, agentId } = agentJson();
   const client = await clientModules();
+  const adminHeaders = { authorization: `Bearer ${adminToken}` };
 
   return {
     tmp,
     port,
     token,
+    adminToken,
+    agentId,
+    agentJson,
     client,
     agentHome: path.join(tmp, 'agent'),
     // The way "devbridge pair" does it: health, pair, info, then save the config.
-    async pair() {
-      const cfg = { host: '127.0.0.1', port, token, clientId: client.config.newClientId() };
+    async pair({ clientId = client.config.newClientId(), force = false } = {}) {
+      const cfg = { host: '127.0.0.1', port, token, clientId };
       await client.http.requestJson(cfg, 'GET', '/health');
-      await client.http.requestJson(cfg, 'POST', '/pair', { json: { force: false } });
+      await client.http.requestJson(cfg, 'POST', '/pair', { json: { force } });
       await client.http.requestJson(cfg, 'GET', '/info');
       client.config.saveConfig(cfg);
       return cfg;
+    },
+    // A Mac-local admin call: { status, body }.
+    admin(method, pathname, json) {
+      return api(port, method, pathname, { headers: adminHeaders, json });
+    },
+    // Code pairing as a protocol-2 PC: opens a window (unless `code` is given),
+    // POST /pair/code, and returns { status, body, cfg } where cfg has the
+    // PC's own token when it worked.
+    async pairWithCode({ clientId = client.config.newClientId(), name = 'PC-CODE', code, force } = {}) {
+      if (code === undefined) code = (await this.admin('POST', '/admin/pairing', {})).body.code;
+      const res = await api(port, 'POST', '/pair/code', {
+        headers: { 'x-devbridge-client': clientId, 'x-devbridge-client-name': name, 'x-devbridge-protocol': '2' },
+        json: force === undefined ? { code } : { code, force },
+      });
+      const cfg = { host: '127.0.0.1', port, token: res.body.token || null, clientId, name };
+      return { ...res, cfg };
+    },
+    // A request as a PC (cfg from pair or pairWithCode): { status, body }.
+    as(cfg, method, pathname, { json, protocol = '2', headers = {} } = {}) {
+      return api(port, method, pathname, { headers: { ...pcHeaders(cfg, protocol), ...headers }, json });
     },
     // Each call to a fake tool, in order: { cmd, args, cwd }.
     fakeCalls() {
@@ -73,6 +112,37 @@ export async function startTestAgent() {
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
     },
   };
+}
+
+// The headers a PC sends (protocol null: none, like the Node client).
+export function pcHeaders(cfg, protocol = '2') {
+  return {
+    authorization: `Bearer ${cfg.token}`,
+    'x-devbridge-client': cfg.clientId,
+    'x-devbridge-client-name': cfg.name || 'TEST-PC',
+    ...(protocol ? { 'x-devbridge-protocol': String(protocol) } : {}),
+  };
+}
+
+// A JSON request: { status, body } (body parsed when it is JSON, else { text }).
+export function api(port, method, pathname, { headers = {}, json } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port, method, path: pathname,
+      headers: { ...headers, ...(json !== undefined ? { 'content-type': 'application/json' } : {}) },
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString();
+        let body;
+        try { body = JSON.parse(text); } catch { body = { text }; }
+        resolve({ status: res.statusCode, body, headers: res.headers });
+      });
+    });
+    req.on('error', reject);
+    req.end(json !== undefined ? JSON.stringify(json) : undefined);
+  });
 }
 
 async function clientModules() {

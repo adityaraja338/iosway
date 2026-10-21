@@ -36,16 +36,26 @@ export function macosVersion() {
 }
 
 // The Mac's name for pairing and Bonjour: `scutil --get ComputerName`, else
-// os.hostname() without ".local". W0 skeleton: the hostname only; W2 adds scutil.
+// os.hostname() without ".local".
 export async function computerName() {
-  return os.hostname().replace(/\.local$/i, '');
+  return (await probe('scutil', ['--get', 'ComputerName'])) || os.hostname().replace(/\.local$/i, '');
 }
 
 // Wake-on-LAN details of the interface a request came in on: the interface in
 // os.networkInterfaces() whose IPv4 address equals `localAddress`
-// (req.socket.localAddress, with any ::ffff: prefix removed):
-// { mac, interface, address, netmask }, else null. W0 skeleton: always null; W2 writes it.
-export function wakeInfo(localAddress) {
-  void localAddress;
+// (req.socket.localAddress; an IPv4-mapped "::ffff:" prefix is removed):
+// { mac, interface, address, netmask }, else null (an IPv6 or loopback address,
+// no such interface, or one without a hardware address).
+export function wakeInfo(localAddress, interfaces = os.networkInterfaces()) {
+  const address = String(localAddress || '').replace(/^::ffff:/i, '');
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return null;
+  for (const [name, addrs] of Object.entries(interfaces || {})) {
+    for (const a of addrs || []) {
+      const v4 = a.family === 'IPv4' || a.family === 4;
+      if (!v4 || a.internal || a.address !== address) continue;
+      if (!a.mac || /^(00:){5}00$/.test(a.mac)) return null;
+      return { mac: a.mac.toLowerCase(), interface: name, address, netmask: a.netmask || null };
+    }
+  }
   return null;
 }

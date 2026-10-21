@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -120,5 +123,70 @@ describe('POST /run with a recipe id', () => {
     assert.equal(done?.ok, true, done?.error);
     assert.ok(events.some((e) => e.t === 'info' && e.msg === 'Expo project'));
     assert.ok(events.some((e) => e.t === 'info' && e.msg.includes(encodeURIComponent(metro.url))), 'devServerUrl reaches the dev client');
+  });
+});
+
+// expo.launch's Metro warning in its three wordings (docs/protocol.md, "Tunnel
+// mode"). No exp+ scheme in meta, so launch skips the openurl and its wait.
+describe('the Metro warning: tunnel, no tunnel, direct', () => {
+  async function launchWarnings(devServerUrl, tunnel) {
+    const warns = [];
+    const launched = [];
+    const ctx = {
+      options: { devServerUrl },
+      sim: { launch: async (udid, bundleId) => launched.push([udid, bundleId]), openUrl: async () => assert.fail('no openurl without exp+') },
+      info: () => {},
+      warn: (msg) => warns.push(msg),
+      ...(tunnel === undefined ? {} : { tunnel }),
+    };
+    await expo.launch(ctx, { udid: 'UDID', meta: { bundleId: 'com.test.app', urlSchemes: [] } });
+    assert.deepEqual(launched, [['UDID', 'com.test.app']]);
+    return warns.filter((w) => !w.includes('expo-dev-client'));
+  }
+  const listeningOn = (port) => ({ listening: (p) => p === port });
+  // A port nothing listens on: refused at once on 127.0.0.1 and ::1.
+  async function closedPort() {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1');
+    await once(s, 'listening');
+    const { port } = s.address();
+    await new Promise((r) => s.close(r));
+    return port;
+  }
+
+  test('tunnel up: Metro on the PC didn\'t answer through the tunnel', async () => {
+    const port = Number(new URL(metro.url).port);
+    for (const url of [`http://localhost:${port}`, metro.url]) {
+      const warns = await launchWarnings(url, listeningOn(port));
+      assert.deepEqual(warns, ['Metro on the PC didn\'t answer through the tunnel (HTTP 503). Is "npx expo start" running on the PC?'], url);
+    }
+  });
+
+  test('a localhost URL with no tunnel on its port: run ios again, or devbridge tunnel', async () => {
+    const port = await closedPort();
+    const want = [`No tunnel from the PC for port ${port}. Run devbridge run ios again, or devbridge tunnel to check it.`];
+    assert.deepEqual(await launchWarnings(`http://localhost:${port}`, listeningOn(port + 1)), want);
+    // Without ctx.tunnel the recipe asks tunnel.js, where no PC has this port.
+    assert.deepEqual(await launchWarnings(`http://localhost:${port}`), want);
+  });
+
+  test('direct mode keeps the Windows Firewall wording', async () => {
+    const port = new URL(metro.url).port;
+    assert.deepEqual(await launchWarnings(metro.url, listeningOn(-1)), [
+      `The Mac can't reach Metro at ${metro.url} (HTTP 503). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`,
+    ]);
+    assert.match(expo.metroWarning('http://192.168.1.5:8081', 'EHOSTUNREACH', listeningOn(8081)), /Local Network/);
+  });
+
+  test('no warning when Metro answers through localhost', async () => {
+    const server = http.createServer((req, res) => res.end(req.url === '/status' ? 'packager-status:running' : ''));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const { port } = server.address();
+      assert.deepEqual(await launchWarnings(`http://127.0.0.1:${port}`, listeningOn(port)), []);
+    } finally {
+      await new Promise((r) => { server.closeAllConnections(); server.close(r); });
+    }
   });
 });

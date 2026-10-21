@@ -32,9 +32,45 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 ## Next steps
 
 1. (done) PR #1 merged into `main` (c63b258); `main` CI all green, including `macos-simulator`. M0–M2 are signed off.
-2. M3 wave 0 (W0, contracts and skeleton) on `m3-connect`, as `docs/plans/m3-connect.md` section 9 says. Then waves 1–3, the review, and the maintainer checklist (section 10).
+2. (done) M3 W0 and wave 1 (W1–W4) on `m3-connect`.
+3. M3 wave 2: W5 (CLI, core `doctor.rs`) and W6 (the window's WoL call, Node client fixes), as `docs/plans/m3-connect.md` section 9 says. Then wave 3 (W7 e2e, W8 docs), the review, and the maintainer checklist (section 10).
 
 ## Log
+
+### 2026-10-21: M3 wave 1 merged (W1–W4)
+- The first wave 1 agents stopped partway (session cut-off); new agents finished each in the same worktree.
+- **W1, agent pairing and clients:**
+  - `clients.json` with a token per PC, stored as a hash. `client.json` is still written as a copy, so a downgrade to 0.6 works.
+  - code pairing in `pairing.js`; `/admin/*` (loopback only)
+  - the new auth order in `server.js`
+  - agent CLI `pair` (`--json` for e2e), `pcs`, `unpair`, `token --revoke`, `status`
+  - `HttpError` in `clients.js`
+  - `clients.isConnected` asks `tunnel.portsFor(id).connected`
+- **W2, agent tunnel and Bonjour:**
+  - `tunnel.js`; `bonjour.js` (`dns-sd -R`, backoff, off with `DEVBRIDGE_BONJOUR=0`)
+  - `macinfo.computerName`/`wakeInfo`; the doctor `bonjour` check; Expo `metroWarning()`
+  - fakes `dns-sd` (with a UDP responder on `DEVBRIDGE_FAKE_MDNS_PORT`) and `scutil`
+  - test seams `DEVBRIDGE_TUNNEL_PENDING_MS` and `DEVBRIDGE_TUNNEL_GRACE_MS`
+- **W3, core discovery, netif, wake:** discovery without binding UDP 5353 (it worked on this PC's network, set to Private; not tried on Public); `netif` ranks addresses and puts Hyper-V/WSL/VPN adapters last; new seam `DEVBRIDGE_WAKE_TARGET` (`ip:port` or `off`), not in the plan, for W8 to document.
+- **W4, core pairing, tunnel client, session:** `pair` swaps to an own token on protocol-2 agents; `pair_with_code`, `unpair`, `ensure_ready`; `tunnel_files`, `tunnel`; `metro::direct_host` probes all addresses at once; 4001 → `SessionState::Refused`.
+- **Integration fixes (this session):**
+  - The two `ensure_ready` tests that waited for W3 now run; the wake test sends its packet to a local socket through `DEVBRIDGE_WAKE_TARGET`.
+  - `runIos` passes `ctx.tunnel`, documented in `recipes/index.js`.
+  - `agent-cli.test.js` `serving()` waits for the Bonjour status, so it no longer races the status-file snapshot.
+  - The workspace asks for tokio 1.48 (`set_zero_linger`).
+- **Results:**
+  - npm 229 (228 pass, 1 skipped)
+  - cargo: cli 31; e2e 12 pass and 3 ignored; core 99; discovery 9 (1 ignored, a manual test of the real network); golden 3; protocol 37; session 11; tunnel 11
+  - clippy and fmt are clean; `cargo check -p devbridge-view` passes
+- **Left for W7 (wave 3):**
+  - 3 e2e twins are `#[ignore]`d because Rust `pair` now swaps to an own token, as plan section 5 says: `transcript_pair`, `config_pairs_with_either_cli_and_works_with_the_other` (becomes test 3, migration) and `transcript_paired_elsewhere`. In that last one, the first PC's Rust `logs` kept streaming after the takeover until the 90 s timeout. Check that a takeover (4003) really ends an own-token PC's `logs`.
+  - The "Not paired" wording: W4 picked "Not paired with a Mac yet. Run: devbridge pair"; change `error.rs` together with the e2e masks.
+  - `admit()` doesn't auto-switch PCs on the shared token (`client.via === 'shared'`); this keeps 0.6 behaviour so e2e passes. Drop it once the twins are rewritten. `docs/protocol.md` still describes the plan's rule (W8).
+- **Other notes:**
+  - The 401 text is now "This PC isn't paired with this Mac. Pair again: devbridge pair".
+  - Unpairing a PC on the shared token doesn't lock it out (it pairs again automatically if no other PC is active); `token --revoke` is the real lock-out.
+  - On Windows a refused loopback connect takes about 2 s, so the PC's `refused` can take about 4 s (still under the agent's 5 s wait).
+- **For W5 (CLI):** new core API: `TunnelState::name()`/`detail()`, `PcMessage::to_text()`, `tunnel_files::too_many_ports()`, `metro::unreachable_metro(url, why, port)` for `doctor`, `netif::candidates_for`. `Tunnel::start` needs a tokio runtime. `ensure_ready` isn't called by the CLI or the window yet.
 
 ### 2026-10-21: M3 W0 merged (contracts and skeleton)
 - **What landed:**

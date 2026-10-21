@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -6,13 +5,16 @@ import path from 'node:path';
 import * as tar from 'tar';
 import { WebSocketServer } from 'ws';
 import { MIN_CLIENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, negotiateProtocol, sha1File } from '../common.js';
+import * as admin from './admin.js';
 import * as awake from './awake.js';
 import * as bonjour from './bonjour.js';
 import * as build from './build.js';
 import * as clients from './clients.js';
+import { HttpError } from './clients.js';
 import { spawnTool } from './exec.js';
 import * as live from './live.js';
-import { developerDir as findDeveloperDir, freeDiskGB, macosVersion, probe, xcodeVersion } from './macinfo.js';
+import { developerDir as findDeveloperDir, freeDiskGB, macosVersion, probe, wakeInfo, xcodeVersion } from './macinfo.js';
+import * as pairing from './pairing.js';
 import { pickRecipe } from './recipes/index.js';
 import * as kit from './recipes/kit.js';
 import * as record from './record.js';
@@ -21,16 +23,9 @@ import * as screen from './screen.js';
 import { retireLegacyJob } from './service.js';
 import * as sim from './sim.js';
 import * as tunnel from './tunnel.js';
-import { agentHome, loadAgentConfig, loadState, pairCommand, projectPaths, saveState } from './state.js';
+import { agentHome, loadAgentConfig, loadState, macName, macNameNow, pairCommand, projectPaths, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
-
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
 
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -50,12 +45,6 @@ async function readJson(req, limit = 64 * 1024 * 1024) {
   } catch {
     throw new HttpError(400, 'Invalid JSON body');
   }
-}
-
-function checkAuth(req, token) {
-  const given = Buffer.from(req.headers.authorization || '');
-  const expected = Buffer.from(`Bearer ${token}`);
-  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
 function requireProject(id) {
@@ -80,8 +69,12 @@ function claim(label) {
   };
 }
 
-async function info() {
+// GET /info. `req` and `client` give the M3 fields that depend on the caller.
+async function info(req, client, cfg) {
   const developerDir = await findDeveloperDir();
+  const local = String(req.socket.localAddress || '').replace(/^::ffff:/, '');
+  let wake = null;
+  try { wake = wakeInfo(local) || null; } catch { /* unknown interface */ }
   return {
     version: VERSION,
     macos: await macosVersion(),
@@ -99,6 +92,12 @@ async function info() {
     freeMemoryGB: Number((os.freemem() / 1e9).toFixed(1)),
     freeDiskGB: await freeDiskGB(),
     awake: awake.awakeStatus(),
+    agentId: cfg.agentId,
+    macName: macNameNow(),
+    pcs: clients.list().length,
+    wake,
+    tunnel: tunnel.portsFor(client.id),
+    bonjour: bonjour.status(),
   };
 }
 
@@ -218,6 +217,7 @@ async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, d
     state,
     options: { cng, clean, devServerUrl },
     sim,
+    tunnel: { listening: (port) => tunnel.listening(port) },
     onLine,
     step,
     info: (msg) => emit({ t: 'info', msg }),
@@ -385,32 +385,61 @@ const protocolOf = (req) => negotiateProtocol(req.headers[PROTOCOL_HEADER], prot
 
 export function startAgent({ port } = {}) {
   const cfg = loadAgentConfig();
+  clients.startServing({ sharedToken: cfg.token });
+  macName(); // asked once at start, so /health soon has it
   const listenPort = Number(port || process.env.DEVBRIDGE_PORT || cfg.port);
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://agent');
     const route = `${req.method} ${url.pathname}`;
     try {
+      // The order of checks: docs/protocol.md, "Order of checks".
+      // 1. /health: no checks.
       if (route === 'GET /health') {
         const { min, max } = protocolRange();
         return sendJson(res, 200, {
           ok: true, name: 'devbridge-agent', version: VERSION, protocol: protocolOf(req),
-          protocolMin: min, protocolMax: max, platform: process.platform,
+          protocolMin: min, protocolMax: max, agentId: cfg.agentId, macName: macNameNow(),
+          pairing: pairing.status().open, platform: process.platform,
         });
       }
-      if (!checkAuth(req, cfg.token)) return sendJson(res, 401, { error: 'Bad or missing token. Pair again with "devbridge pair".' });
-      const client = clients.clientOf(req);
-      if (route === 'POST /pair') {
+      // 2. The Mac-local admin API (loopback and the admin token).
+      if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
+        return await admin.handle(req, res, { url, adminToken: cfg.adminToken });
+      }
+      // 3. Pairing with a code: no bearer token, a valid client id.
+      if (route === 'POST /pair/code') {
+        const client = clients.clientOf(req);
         if (!client) throw new HttpError(400, 'This PC runs an older devbridge. Update devbridge on this PC and run "devbridge pair" again.');
         const body = await readJson(req, 64 * 1024);
-        return sendJson(res, 200, { ok: true, ...clients.pair(client, { force: !!body.force }) });
+        const paired = pairing.tryCode(client, body.code, body.force === true);
+        return sendJson(res, 200, {
+          ok: true, token: paired.token, agentId: cfg.agentId, macName: macNameNow(),
+          previous: paired.previous, active: true,
+        });
       }
-      const rejected = clients.rejectReason(client);
-      if (rejected) return sendJson(res, 403, { error: rejected, code: 'other-client' });
-      clients.track(req.socket);
+      // 4-6. The bearer token and the client id.
+      const { client, via } = clients.authenticate(req);
+      // 7. The pairing routes.
+      if (route === 'POST /pair') {
+        const body = await readJson(req, 64 * 1024);
+        return sendJson(res, 200, { ok: true, ...clients.claim(client, { force: body.force === true, via }) });
+      }
+      if (route === 'DELETE /pair') {
+        clients.unpair(client.id, 'unpaired itself');
+        return sendJson(res, 200, { ok: true });
+      }
+      if (route === 'POST /token/rotate') {
+        const { token, issuedAt } = clients.rotate(client, via);
+        return sendJson(res, 200, { token, agentId: cfg.agentId, macName: macNameNow(), issuedAt });
+      }
+      // 8. Admission: the active PC, or a switch to this one.
+      clients.admit(client);
+      // 9. The route; the socket is remembered so it can be cut.
+      clients.track(req.socket, client.id, via);
 
       switch (route) {
-        case 'GET /info': return sendJson(res, 200, await info());
+        case 'GET /info': return sendJson(res, 200, await info(req, client, cfg));
         case 'GET /devices': return sendJson(res, 200, { devices: await sim.listDevices({ all: url.searchParams.has('all') }) });
         case 'GET /probe': {
           const target = url.searchParams.get('url') || '';
@@ -465,13 +494,14 @@ export function startAgent({ port } = {}) {
       }
     } catch (err) {
       if (res.headersSent) return res.end();
-      sendJson(res, err.status || 500, { error: err.message, tail: err.tail });
+      sendJson(res, err.status || 500, { error: err.message, ...(err.body || {}), tail: err.tail });
     }
   });
 
   server.requestTimeout = 0; // builds can take a long time
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {
+      clients.stopAll();
       tunnel.stopAll();
       bonjour.stop();
       screen.stopAll();
@@ -492,16 +522,22 @@ export function startAgent({ port } = {}) {
       socket.destroy();
     };
     if (!['/live', '/session', '/tunnel', '/tunnel/data'].includes(url.pathname)) return refuse('404 Not Found', `No route ${url.pathname}`);
-    if (!checkAuth(req, cfg.token)) return refuse('401 Unauthorized', 'The Mac rejected the token. Pair again.');
-    const client = clients.clientOf(req);
-    const rejected = clients.rejectReason(client);
-    if (rejected) return refuse('403 Forbidden', rejected);
-    clients.track(socket, client.id);
+    // The same checks as for requests (steps 4-8), refused as bare responses.
+    let client;
+    let via;
+    try {
+      ({ client, via } = clients.authenticate(req));
+      clients.admit(client);
+    } catch (err) {
+      const status = err.status || 500;
+      return refuse(`${status} ${http.STATUS_CODES[status] || 'Error'}`, err.message);
+    }
+    clients.track(socket, client.id, via);
     socket.setNoDelay(true);
     if (url.pathname === '/tunnel/data') return tunnel.handleData(req, socket, head, client);
     const protocol = protocolOf(req);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      if (url.pathname === '/session') return clients.addSession(ws, client, { protocol });
+      if (url.pathname === '/session') return clients.addSession(ws, client, { protocol, via });
       if (url.pathname === '/tunnel') return tunnel.attachControl(ws, client, { protocol });
       heartbeat(ws); // a silent drop closes the viewer, which lifts a finger still held down
       live.attachViewer(ws, { device: url.searchParams.get('device'), quality: url.searchParams.get('quality') })
@@ -530,12 +566,14 @@ export function startAgent({ port } = {}) {
     console.log(color.bold(`devbridge agent ${VERSION} listening on port ${boundPort}`));
     console.log(`Data folder: ${agentHome}`);
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
-    console.log('\nPair from your Windows PC with:');
-    for (const a of addrs.length ? addrs : ['<mac-ip>']) {
-      console.log(color.cyan(`  ${pairCommand(a, cfg.token, boundPort)}`));
+    console.log(`\nPair a PC: run ${color.cyan('devbridge-agent pair')} on this Mac, then ${color.cyan('devbridge pair')} on the PC.`);
+    if (cfg.token) {
+      console.log('PCs with devbridge 0.6 can still pair with the shared token (removed in 0.8):');
+      for (const a of addrs.length ? addrs : ['<mac-ip>']) {
+        console.log(color.cyan(`  ${pairCommand(a, cfg.token, boundPort)}`));
+      }
     }
-    // W1 passes agent.json's agentId and state.macName() here.
-    bonjour.start({ port: boundPort, agentId: cfg.agentId, macName: os.hostname().replace(/\.local$/i, '') });
+    macName().then((name) => bonjour.start({ port: boundPort, agentId: cfg.agentId, macName: name }));
   });
   return server;
 }
