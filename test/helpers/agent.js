@@ -15,6 +15,11 @@ export const testDir = path.dirname(here);
 export const fixturesDir = path.join(testDir, 'fixtures');
 const fakesDir = path.join(testDir, 'fakes');
 
+// No keep-alive in the tests' HTTP requests (these helpers and the Node client):
+// the agent destroys a replaced or unpaired PC's sockets 300 ms later, and a
+// pooled socket reused by a later request in that window was reset (ECONNRESET).
+http.globalAgent = new http.Agent({ keepAlive: false });
+
 // Options:
 // - sharedToken: an agent.json with a shared token, as on a Mac upgraded from
 //   0.6 (default true: the Node client pairs with it). false: a fresh install.
@@ -47,6 +52,18 @@ export async function startTestAgent({ sharedToken = true, env = {}, files = {} 
   const server = startAgent({ port: '0' });
   if (!server.listening) await once(server, 'listening');
   const { port } = server.address();
+  // The agent asks scutil for the Mac's name and then starts dns-sd in the
+  // background; wait for both, so their fake calls don't land in a test's log
+  // after it was reset. The server chained bonjour.start onto macName() first,
+  // so once it resolves the state is "starting" (or "off").
+  const { macName } = await import('../../src/agent/state.js');
+  const bonjour = await import('../../src/agent/bonjour.js');
+  await macName();
+  for (const end = Date.now() + 10000; bonjour.status().state === 'starting';) {
+    if (Date.now() > end) throw new Error(`Bonjour didn't settle: ${JSON.stringify(bonjour.status())}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  fs.writeFileSync(fakeLog, '');
   const agentJson = () => JSON.parse(fs.readFileSync(path.join(tmp, 'agent', 'agent.json'), 'utf8'));
   const { token = null, adminToken, agentId } = agentJson();
   const client = await clientModules();
