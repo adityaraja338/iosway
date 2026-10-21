@@ -38,7 +38,7 @@ function sandbox(extraEnv = {}) {
   return {
     env,
     plist: path.join(launchAgents, 'com.devbridge.agent.plist'),
-    brewPlist: path.join(launchAgents, 'homebrew.mxcl.devbridge-agent.plist'),
+    brewPlist: path.join(launchAgents, 'sh.brew.devbridge-agent.plist'),
     run: (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env, timeout: 30000 }),
     calls: () => {
       try {

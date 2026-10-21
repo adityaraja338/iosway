@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { color } from '../common.js';
 import { run, spawnTool } from './exec.js';
-import { BREW_LABEL, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, installedViaBrew, uid } from './paths.js';
+import { LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, uid } from './paths.js';
 import { readStatus } from './runtime.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-agent.js');
@@ -77,7 +77,7 @@ async function bootout(label) {
 // this process too, so it goes last, detached. Returns true when it retired it.
 export function retireLegacyJob(other = readStatus()) {
   if (process.env.XPC_SERVICE_NAME !== LEGACY_LABEL) return false;
-  if (other?.manager !== 'brew' && !fs.existsSync(plistPath(BREW_LABEL))) return false;
+  if (other?.manager !== 'brew' && !brewPlist()) return false;
   const file = plistPath(LEGACY_LABEL);
   try {
     if (fs.existsSync(file)) fs.renameSync(file, `${file}.disabled`);
@@ -100,7 +100,7 @@ export async function installCmd(args = []) {
     return 64;
   }
   // Two services for one agent would fight over the port.
-  if (installedViaBrew() || fs.existsSync(plistPath(BREW_LABEL))) {
+  if (installedViaBrew() || brewPlist()) {
     console.error(color.yellow('Homebrew manages this agent, so a separate LaunchAgent isn\'t needed.'));
     console.error(`Start it with: ${color.cyan('brew services start devbridge-agent')}`);
     return 1;
@@ -141,7 +141,7 @@ export async function uninstallCmd(args = []) {
     console.log(color.green('Agent stopped and removed.'));
     if (hadFile) console.log(`  Removed ${file}`);
   }
-  if (fs.existsSync(plistPath(BREW_LABEL))) {
+  if (brewPlist()) {
     console.log(`Homebrew still manages an agent. Stop it with: ${color.cyan('brew services stop devbridge-agent')}`);
   }
   return 0;

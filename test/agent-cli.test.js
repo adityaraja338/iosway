@@ -224,7 +224,7 @@ test('the old com.devbridge.agent job retires itself when brew runs the agent', 
   t.after(() => agent.stop());
   const launchAgents = path.join(agent.env.HOME, 'Library', 'LaunchAgents');
   const legacy = path.join(launchAgents, 'com.devbridge.agent.plist');
-  const brewPlist = path.join(launchAgents, 'homebrew.mxcl.devbridge-agent.plist');
+  const brewPlist = path.join(launchAgents, 'sh.brew.devbridge-agent.plist');
   fs.mkdirSync(launchAgents, { recursive: true });
   const legacyEnv = { ...agent.env, XPC_SERVICE_NAME: 'com.devbridge.agent' };
   const serveAsLegacy = () => spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: legacyEnv, timeout: 30000 });

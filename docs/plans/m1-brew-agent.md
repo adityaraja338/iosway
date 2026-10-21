@@ -126,7 +126,7 @@ Setup covers xcode-select through `service`, plus `wake-for-network`.
 ## Mac checklist (M1 sign-off)
 1. Install with the one-liner or brew; the token stays the same.
 2. `setup --check`, then `setup`: one sudo prompt at most, and a second run changes nothing.
-3. Only `homebrew.mxcl.devbridge-agent` is loaded, and the PC still connects without pairing again.
+3. Only the brew service (`sh.brew.devbridge-agent`; `homebrew.mxcl.devbridge-agent` in older Homebrew) is loaded, and the PC still connects without pairing again.
 4. `status` and `doctor` look right.
 5. `run ios` and `view` from the PC: the caffeinate assertion is held, then released about 2 minutes after closing.
 6. After a reboot and login, the agent is back and the PC's `doctor` passes.

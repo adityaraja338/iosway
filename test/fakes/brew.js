@@ -4,7 +4,8 @@
 //   tap <tap>               logged
 //   --prefix [formula], --version
 //   services start|stop|restart|run|list [--json] [formula]
-//       loads/unloads homebrew.mxcl.<formula> in state.launchctl (shared with the fake launchctl).
+//       loads/unloads <brewLabelPrefix><formula> in state.launchctl (shared with the fake launchctl);
+//       the prefix is sh.brew. as in current Homebrew, or homebrew.mxcl. as before it.
 //       Plist files are not written.
 import { fail, isRoot, readState, start, writeState } from './_lib.js';
 
@@ -58,7 +59,8 @@ switch (args[0]) {
 }
 
 function services(cmd, name = 'devbridge-agent', json = false) {
-  const label = `homebrew.mxcl.${name}`;
+  const prefix = readState().brewLabelPrefix;
+  const label = `${prefix}${name}`;
   const file = `~/Library/LaunchAgents/${label}.plist`;
   const loaded = readState().launchctl;
   const startIt = () => writeState((s) => ({ launchctl: { ...s.launchctl, [label]: { domain: 'gui/501', plist: file, pid: 41000 } } }));
@@ -85,13 +87,13 @@ function services(cmd, name = 'devbridge-agent', json = false) {
       break;
     case 'list': case undefined: {
       // devbridge-agent is always listed (it's the installed formula), plus any other started service.
-      const names = new Set(['devbridge-agent', ...Object.keys(loaded).filter((l) => l.startsWith('homebrew.mxcl.')).map((l) => l.slice(14))]);
+      const names = new Set(['devbridge-agent', ...Object.keys(loaded).filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length))]);
       const rows = [...names].map((n) => {
-        const job = loaded[`homebrew.mxcl.${n}`];
-        return { name: n, status: job ? 'started' : 'none', user: job ? 'adi' : null, file: job ? `~/Library/LaunchAgents/homebrew.mxcl.${n}.plist` : null, pid: job?.pid ?? null };
+        const job = loaded[`${prefix}${n}`];
+        return { name: n, status: job ? 'started' : 'none', user: job ? 'adi' : null, file: job ? `~/Library/LaunchAgents/${prefix}${n}.plist` : null, pid: job?.pid ?? null };
       });
       if (json) {
-        console.log(JSON.stringify(rows.map((r) => ({ ...r, service_name: `homebrew.mxcl.${r.name}`, running: !!r.pid, loaded: !!r.pid, exit_code: r.pid ? null : 0 })), null, 2));
+        console.log(JSON.stringify(rows.map((r) => ({ ...r, service_name: `${prefix}${r.name}`, running: !!r.pid, loaded: !!r.pid, exit_code: r.pid ? null : 0 })), null, 2));
       } else {
         console.log(['Name            Status  User File', ...rows.map((r) => `${r.name.padEnd(15)} ${r.status.padEnd(7)} ${(r.user || '').padEnd(4)} ${r.file || ''}`.trimEnd())].join('\n'));
       }

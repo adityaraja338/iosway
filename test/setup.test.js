@@ -18,7 +18,7 @@ const runner = path.join(here, 'helpers', 'run-setup.mjs');
 const fakesDir = path.join(here, 'fakes');
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-setup-'));
 
-const BREW_JOB = { 'homebrew.mxcl.devbridge-agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/homebrew.mxcl.devbridge-agent.plist', pid: 41000 } };
+const BREW_JOB = { 'sh.brew.devbridge-agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/sh.brew.devbridge-agent.plist', pid: 41000 } };
 const FRESH = {
   xcodeSelected: false, license: false, firstLaunch: false, runtime: false,
   podInstalled: false, idbInstalled: false, devices: {}, womp: 0,
@@ -323,7 +323,7 @@ test('doctor: the old LaunchAgent next to the brew one warns, with a fix that re
   const m = mac();
   const dir = path.join(m.home, 'Library', 'LaunchAgents');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'homebrew.mxcl.devbridge-agent.plist'), '<plist/>');
+  fs.writeFileSync(path.join(dir, 'sh.brew.devbridge-agent.plist'), '<plist/>');
   fs.writeFileSync(path.join(dir, 'com.devbridge.agent.plist'), '<plist/>');
   const c = byId(json(await m.run('doctor', ['--json'])));
   assert.equal(c['legacy-agent'].status, 'warn');
@@ -338,6 +338,14 @@ test('doctor: brew services loaded but nothing answering is fixed with a restart
   assert.equal(c.service.status, 'fail');
   assert.match(c.service.detail, /loaded but nothing answers/);
   assert.deepEqual(c.service.fix.commands, [['brew', 'services', 'restart', 'devbridge-agent']]);
+});
+
+test('doctor: a brew service under the older homebrew.mxcl. label counts as a service too', async () => {
+  const old = { 'homebrew.mxcl.devbridge-agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/homebrew.mxcl.devbridge-agent.plist', pid: 41000 } };
+  const res = await mac({ launchctl: old, brewLabelPrefix: 'homebrew.mxcl.' }).run('doctor', ['--json']);
+  const c = byId(json(res));
+  assert.equal(c.service.status, 'ok', c.service.detail);
+  assert.match(c.service.detail, /brew services/);
 });
 
 test('setup refuses to run as root', async () => {

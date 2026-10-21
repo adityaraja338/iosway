@@ -14,7 +14,7 @@ import { VERSION } from '../common.js';
 import { run } from './exec.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
-import { BREW_LABEL, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, installedViaBrew, isMac, uid } from './paths.js';
+import { BREW_LABELS, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, isBrewLabel, isMac, uid } from './paths.js';
 import { agentHealth as health, agentPort } from './runtime.js';
 import { listDevices } from './sim.js';
 
@@ -88,6 +88,12 @@ async function findXcodeApps() {
 // the same, as isLoaded(label); this copy keeps checks.js independent of it.)
 async function launchdLoaded(label) {
   return (await tryRun('launchctl', ['print', `gui/${uid()}/${label}`])).code === 0;
+}
+
+// The brew service's label if launchd has it loaded (either name), else null.
+async function loadedBrewLabel() {
+  const loaded = await Promise.all(BREW_LABELS.map(launchdLoaded));
+  return BREW_LABELS.find((_, i) => loaded[i]) || null;
 }
 
 const plistFile = (label) => path.join(LAUNCH_AGENTS_DIR, `${label}.plist`);
@@ -320,7 +326,7 @@ export const CHECKS = [
       const legacy = plistFile(LEGACY_LABEL);
       // Installed with brew but not started as a service yet counts too: the old
       // agent would keep answering, and the brew one would never take over.
-      const brewManaged = installedViaBrew() || fs.existsSync(plistFile(BREW_LABEL));
+      const brewManaged = installedViaBrew() || Boolean(brewPlist());
       if (!brewManaged || !fs.existsSync(legacy)) return { ok: true, detail: 'None' };
       return {
         ok: false,
@@ -346,9 +352,9 @@ export const CHECKS = [
     async check() {
       const port = agentPort();
       const [h, brewLoaded, legacyLoaded, brew] = await Promise.all([
-        health(port), launchdLoaded(BREW_LABEL), launchdLoaded(LEGACY_LABEL), brewPresent(),
+        health(port), loadedBrewLabel(), launchdLoaded(LEGACY_LABEL), brewPresent(),
       ]);
-      const label = brewLoaded ? BREW_LABEL : legacyLoaded ? LEGACY_LABEL : null;
+      const label = brewLoaded || (legacyLoaded ? LEGACY_LABEL : null);
       const data = { port, label, brew, running: h?.version || null };
       if (h && h.name !== 'devbridge-agent') {
         return { ok: false, detail: `Port ${port} is used by something else, not devbridge-agent.`, data };
@@ -367,14 +373,14 @@ export const CHECKS = [
       commands: (ctx, result) => {
         // Loaded but not answering: often it exited because another agent held
         // the port (a clean exit, so launchd left it down). Restart it.
-        if (result.data?.label === BREW_LABEL) return [['brew', 'services', 'restart', 'devbridge-agent']];
+        if (isBrewLabel(result.data?.label)) return [['brew', 'services', 'restart', 'devbridge-agent']];
         if (result.data?.label) return [[process.execPath, AGENT_BIN, 'install']];
         return result.data?.brew && installedViaBrew()
           ? [['brew', 'services', 'start', 'devbridge-agent']]
           : [[process.execPath, AGENT_BIN, 'install']];
       },
     },
-    manual: (ctx, result) => (result.data?.label === BREW_LABEL
+    manual: (ctx, result) => (isBrewLabel(result.data?.label)
       ? `Look at ${LOG_FILE}, then run: brew services restart devbridge-agent`
       : result.data?.label ? `Look at ${LOG_FILE}, then run: devbridge-agent install` : null),
   },

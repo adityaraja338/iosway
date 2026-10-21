@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { VERSION, color } from '../common.js';
-import { BREW_LABEL, LEGACY_LABEL, LOG_FILE, isMac } from './paths.js';
+import { LEGACY_LABEL, LOG_FILE, isBrewLabel, isMac } from './paths.js';
 import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, writeStatus } from './runtime.js';
 import { loadAgentConfig, pairCommand } from './state.js';
 
@@ -119,7 +119,7 @@ async function runningAgent(port) {
 
 
 function managerOf(env = process.env) {
-  if (env.XPC_SERVICE_NAME === BREW_LABEL) return 'brew';
+  if (isBrewLabel(env.XPC_SERVICE_NAME)) return 'brew';
   if (env.XPC_SERVICE_NAME === LEGACY_LABEL) return 'launchd';
   return 'foreground';
 }

@@ -258,12 +258,12 @@ test('brew: install, services, prefix, and no root', withBox({ podInstalled: fal
 
   assert.match(box.run('brew', ['services', 'list']).out, /^devbridge-agent\s+none/m);
   assert.match(box.run('brew', ['services', 'start', 'devbridge-agent']).out, /Successfully started/);
-  assert.equal(box.run('launchctl', ['print', 'gui/501/homebrew.mxcl.devbridge-agent']).code, 0);
+  assert.equal(box.run('launchctl', ['print', 'gui/501/sh.brew.devbridge-agent']).code, 0);
   assert.match(box.run('brew', ['services', 'list']).out, /^devbridge-agent\s+started\s+adi/m);
   assert.equal(JSON.parse(box.run('brew', ['services', 'list', '--json']).out)[0].status, 'started');
   assert.equal(box.run('brew', ['services', 'restart', 'devbridge-agent']).code, 0);
   assert.equal(box.run('brew', ['services', 'stop', 'devbridge-agent']).code, 0);
-  assert.equal(box.run('launchctl', ['print', 'gui/501/homebrew.mxcl.devbridge-agent']).code, 113);
+  assert.equal(box.run('launchctl', ['print', 'gui/501/sh.brew.devbridge-agent']).code, 113);
 }));
 
 test('a fake in state.missing acts as not installed', withBox({ missing: ['brew'] }, (box) => {
