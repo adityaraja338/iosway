@@ -31,7 +31,7 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Next steps
 
-1. The maintainer merges PR #1 into `main`; then watch `main`'s CI, including `macos-simulator` (M0's last item).
+1. (done) PR #1 merged into `main` (c63b258); `main` CI all green, including `macos-simulator`. M0–M2 are signed off.
 2. M3 wave 0 (W0, contracts and skeleton) on `m3-connect`, as `docs/plans/m3-connect.md` section 9 says. Then waves 1–3, the review, and the maintainer checklist (section 10).
 
 ## Log

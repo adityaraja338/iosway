@@ -2,7 +2,7 @@
 
 Milestones in priority order. We work on one at a time; the next starts when the current one is signed off on a real Mac. Tags in brackets say what area an item belongs to.
 
-**Next up:** merge PR #1 into `main` so the `macos-simulator` CI job runs (the last M0 item). Then M3.
+**Next up:** M3 (plan: `docs/plans/m3-connect.md`, branch `m3-connect`). M0–M2 are done and merged into `main`.
 
 ---
 
@@ -16,7 +16,7 @@ Done when: `npm test` passes on Windows and Linux CI, the macOS CI job runs an E
 ### Tests and CI
 - [x] [tests] Fake `xcrun`, `xcodebuild`, `pod`, `npx`, `plutil` and `idb_companion` as Node scripts that record calls and produce outputs; a hook in `src/agent/exec.js` (`DEVBRIDGE_FAKE_TOOLS`) so they run on Windows too.
 - [x] [tests] Integration tests with `node:test`: start the agent with a temporary `DEVBRIDGE_HOME`, pair, sync sample projects in `test/fixtures/` (Expo prebuild mode, Expo with committed `ios/`), run, and check the steps, build cache reuse, the dev-client URL and auth refusals.
-- [ ] [tests] `npm test`, and `.github/workflows/ci.yml`: tests on Linux, `cargo build` on Windows, and a macOS job that runs a small Expo app on a real simulator.
+- [x] [tests] `npm test`, and `.github/workflows/ci.yml`: tests on Linux, `cargo build` on Windows, and a macOS job that runs a small Expo app on a real simulator. All green on `main` after PR #1 (2026-10-21).
 
 ### Protocol
 - [x] [protocol] Write down what both sides must agree on in `docs/protocol.md`: routes, NDJSON run events, WebSocket messages, auth headers, sync manifest and upload, file hashing, project id. Public, since recipes and clients depend on it.
