@@ -63,6 +63,13 @@ export async function build({ src, derived, options: { cng, clean }, onLine, ste
   });
 }
 
+// How long the dev client gets between "simctl launch" and the openurl. Opening
+// the URL tears down the JS runtime the launch started; doing it while that
+// runtime is still starting shows a red "[runtime not ready]: React Native Runtime
+// is shutting down" toast for a few seconds (seen on iOS 27). A guess, not
+// measured: it should outlast the launcher's start-up on a normal Mac.
+export const LAUNCH_SETTLE_MS = 1500;
+
 export async function launch({ options: { devServerUrl }, sim, info, warn }, { udid, meta }) {
   if (devServerUrl) {
     const metro = await kit.metroRunning(devServerUrl);
@@ -82,6 +89,7 @@ export async function launch({ options: { devServerUrl }, sim, info, warn }, { u
     // Launch first: iOS 27 answers an openurl for an app that isn't in front with
     // an "Open in <app>?" alert, and nothing happens until someone taps Open.
     await sim.launch(udid, meta.bundleId);
+    await new Promise((resolve) => setTimeout(resolve, LAUNCH_SETTLE_MS));
     await sim.openUrl(udid, url);
     info(`Opened ${url}`);
   } else {

@@ -55,7 +55,7 @@ export const DEFAULT_STATE = {
 export function start(cmd) {
   const args = process.argv.slice(2);
   if (process.env.DEVBRIDGE_FAKE_LOG) {
-    fs.appendFileSync(process.env.DEVBRIDGE_FAKE_LOG, `${JSON.stringify({ cmd, args, cwd: process.cwd() })}\n`);
+    fs.appendFileSync(process.env.DEVBRIDGE_FAKE_LOG, `${JSON.stringify({ cmd, args, cwd: process.cwd(), at: Date.now() })}\n`);
   }
   const failing = (process.env.DEVBRIDGE_FAKE_FAIL || '').split(',').map((s) => s.trim());
   if (failing.includes(cmd)) {

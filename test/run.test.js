@@ -59,7 +59,10 @@ describe('expo-cng: first run', () => {
     assert.match(install.args[3], /DevbridgeCng\.app$/);
   });
 
-  test('opens the dev client with the exp+<slug> scheme and the Metro URL', () => {
+  test('opens the dev client with the exp+<slug> scheme and the Metro URL', async () => {
+    // Imported here, not at the top: agent modules read their data folder when
+    // loaded, and startTestAgent points it at a temp folder first.
+    const { LAUNCH_SETTLE_MS } = await import('../src/agent/recipes/expo.js');
     const open = first.calls.find((c) => label(c) === 'simctl openurl');
     assert.deepEqual(open.args.slice(2), [IPHONE, `exp+devbridge-cng://expo-development-client/?url=${encodeURIComponent(metro.url)}`]);
     // Launched first, so iOS doesn't ask "Open in <app>?" for the URL.
@@ -67,6 +70,9 @@ describe('expo-cng: first run', () => {
     assert.ok(launch, 'the app is launched before the URL is opened');
     assert.deepEqual(launch.args.slice(2, 3), [IPHONE]);
     assert.ok(inOrder(labels(first.calls), ['simctl launch', 'simctl openurl']));
+    // ...and given time to start its JS runtime, which the URL tears down (else a
+    // red "React Native Runtime is shutting down" toast).
+    assert.ok(open.at - launch.at >= LAUNCH_SETTLE_MS, `openurl came ${open.at - launch.at} ms after launch`);
   });
 
   test('builds the prebuilt workspace for the simulator', () => {
