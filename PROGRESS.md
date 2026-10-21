@@ -5,12 +5,13 @@ Read this first if you are picking up the work in a new session. It says where t
 ## Where things are
 
 - **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
-- **Current milestone:** M2, the Rust client core and `devbridge.exe` (plan: `docs/plans/m2-rust-core.md`). It is done in code and reviewed; its CI run, the v0.6.0 tag and the checklist are with the maintainer. M1 is done in code but not signed off either: its CI run, tap repo, v0.5.0 tag and Mac checklist are with the maintainer (plan: `docs/plans/m1-brew-agent.md`).
+- **Current milestone:** M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
 - **Branches:**
-  - `m0-foundations`: M0, one commit (998683b). Not merged to `main`.
-  - `m1-brew-agent`: M0 plus the M1 WIP commits (latest c19b7ab).
-  - `m2-rust-core`: branched from `m1-brew-agent` at c19b7ab. **Work happens here.**
-  - `main`: untouched since 6685877.
+  - `m3-connect`: cut from `m2-rust-core` at 6c7506d (v0.6.2). **Work happens here.**
+  - `m2-rust-core`: M0+M1+M2, the head of PR adityaraja338/devbridge#1 to `main`. Don't commit to it any more.
+  - `m1-brew-agent`: v0.5.0 (2d04288). `main`: untouched until PR #1 is merged.
+- **Releases by hand:** the repo is private and `TAP_TOKEN` isn't set. After a release, update the tap (adityaraja338/homebrew-devbridge) with the workflow's `devbridge-agent-formula` artifact, after checking its sha256 against the tgz. On the Mac, put the tgz at `brew --cache adityaraja338/devbridge/devbridge-agent` before `brew upgrade`. On the PC, run `install.ps1` with `DEVBRIDGE_ZIP_URL=file://…`.
+- **The real Mac:** `aadi@192.168.29.148` (Mac mini, macOS 26.6, Xcode 27). SSH from this PC with `-i ~/.ssh/devbridge_mac_test -o IdentitiesOnly=yes` (a temporary key the maintainer will remove later). `gh` needs `GH_TOKEN=$(gh auth token --user adityaraja338)`.
 - **Uncommitted edits by the maintainer:** `README.md`, `desktop/src/chrome.rs` and `desktop/src/viewer.rs` have the maintainer's own edits. Never commit, revert or reformat those hunks.
   - When README needs project changes, stage only those hunks. One way: `git apply --cached` with a patch of just your change.
 - **Tests:** `npm test` (runs `scripts/test.mjs`, which finds `test/*.test.js`). These run on Windows and Linux with fake Mac tools (`test/fakes/`, documented at the top of `test/fakes/_lib.js`). Rust: `cargo check --release` in `desktop/`.
@@ -30,12 +31,8 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Next steps
 
-1. (done) M2 in code, released as 0.6.1, and the M1 and M2 checklists passed on a real Mac (2026-10-21).
-2. Hand over to the maintainer:
-   - **M1:** push `m1-brew-agent` for CI, create the tap repo and `TAP_TOKEN`, tag `v0.5.0`, and run the Mac checklist (`docs/plans/m1-brew-agent.md`)
-   - **M2:** CI is green on draft PR #1, and v0.5.0 and v0.6.0 are released. Next: the checklist (`docs/plans/m2-rust-core.md` section 7), with `install.ps1` from the v0.6.0 release.
-3. Still open from M0: the CI run and the M0 Mac checklist.
-4. After M2 is signed off: plan M3 (discovery, code pairing, the Metro tunnel).
+1. The maintainer merges PR #1 into `main`; then watch `main`'s CI, including `macos-simulator` (M0's last item).
+2. M3 wave 0 (W0, contracts and skeleton) on `m3-connect`, as `docs/plans/m3-connect.md` section 9 says. Then waves 1–3, the review, and the maintainer checklist (section 10).
 
 ## Log
 
