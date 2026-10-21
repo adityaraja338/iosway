@@ -337,7 +337,10 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
     let mut cfg = store.require()?;
     let mut health = health_of(&cfg).await;
 
+    // A refused connection means the Mac is there and only the agent isn't
+    // running: no point looking for it elsewhere (and every command would wait).
     let other_mac = |h: &Result<Health>, cfg: &Config| match (h, &cfg.agent_id) {
+        (Err(Error::Unreachable { code, .. }), _) if *code == "ECONNREFUSED" => false,
         (Err(_), Some(_)) => true,
         (Ok(h), Some(want)) => h.agent_id.as_ref().is_some_and(|id| id != want),
         _ => false,
@@ -385,14 +388,37 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
     let rotate = swap || rotation_due(cfg.token_issued_at.as_deref(), SystemTime::now());
     let mut rotated = false;
     if rotate {
-        if let Ok(r) = client.rotate_token().await {
-            if !r.token.is_empty() {
-                apply_rotation(&mut cfg, &r, &health);
-                changed = true;
-                rotated = true;
-                if swap {
-                    on_note(Note::OwnToken);
+        // Only one devbridge process on this PC rotates at a time (a second
+        // terminal, the tunnel helper). Without that, two would both rotate and
+        // the one that saved last could keep a token the Mac only accepts for the
+        // grace period, or not at all.
+        if let Some(_lock) = RotateLock::take(store).await {
+            match store.load() {
+                // Another process rotated while this one waited: use its token.
+                Some(latest) if latest.token != cfg.token => {
+                    cfg.token = latest.token;
+                    cfg.token_kind = latest.token_kind;
+                    cfg.token_issued_at = latest.token_issued_at;
+                    if cfg.wake.is_none() {
+                        cfg.wake = latest.wake;
+                    }
                 }
+                _ => {
+                    if let Ok(r) = client.rotate_token().await {
+                        if !r.token.is_empty() {
+                            apply_rotation(&mut cfg, &r, &health);
+                            changed = true;
+                            rotated = true;
+                            if swap {
+                                on_note(Note::OwnToken);
+                            }
+                        }
+                    }
+                }
+            }
+            // Saved while the lock is held, so the next process reads the new token.
+            if changed {
+                store.save(&cfg)?;
             }
         }
     }
@@ -418,6 +444,53 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
 }
 
 /// `GET /health` with [`HEALTH_TIMEOUT`].
+/// `<config dir>/rotate.lock`, held while a process rotates and saves its token.
+/// Made with `create_new`; one older than [`RotateLock::STALE`] is left from a
+/// process that died and is taken over. Removed on drop.
+struct RotateLock(PathBuf);
+
+impl RotateLock {
+    const STALE: Duration = Duration::from_secs(30);
+    const WAIT: Duration = Duration::from_secs(5);
+
+    /// The lock, or None when another process held it for longer than
+    /// [`RotateLock::WAIT`] (the rotation is then left for the next command).
+    async fn take(store: &ConfigStore) -> Option<RotateLock> {
+        let path = store.dir().join("rotate.lock");
+        let end = std::time::Instant::now() + Self::WAIT;
+        loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Some(RotateLock(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .map(|t| t.elapsed().unwrap_or_default() > Self::STALE)
+                        .unwrap_or(false);
+                    if stale {
+                        let _ = std::fs::remove_file(&path);
+                        continue;
+                    }
+                    if std::time::Instant::now() >= end {
+                        return None;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+impl Drop for RotateLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 async fn health_of(cfg: &Config) -> Result<Health> {
     Client::new(cfg.clone())
         .with_json_timeout(HEALTH_TIMEOUT)

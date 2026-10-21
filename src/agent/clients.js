@@ -136,14 +136,29 @@ let dirty = false;
 let lastWrite = 0;
 let touchTimer = null;
 
+// A failed write (Windows refuses the rename while another process has the file
+// open) is retried, so a pairing or a new token is never lost on disk; the error
+// is logged once it has failed SAVE_RETRIES times in a row.
+const SAVE_RETRIES = 20;
+const SAVE_RETRY_MS = 50;
+let saveFailures = 0;
+let retryTimer = null;
 function save() {
   dirty = false;
   lastWrite = now();
   if (touchTimer) { clearTimeout(touchTimer); touchTimer = null; }
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   try {
     writeDb(db);
+    saveFailures = 0;
   } catch (err) {
-    console.error(`Could not write ${FILE}: ${err.message}`);
+    saveFailures += 1;
+    if (saveFailures === SAVE_RETRIES) console.error(`Could not write ${FILE}: ${err.message}`);
+    dirty = true; // the exit hook tries once more
+    if (saveFailures < SAVE_RETRIES * 10) {
+      retryTimer = setTimeout(() => { retryTimer = null; save(); }, SAVE_RETRY_MS);
+      retryTimer.unref();
+    }
   }
 }
 
@@ -484,7 +499,17 @@ export function pairWithCode(client) {
 // Through its own token: a new one, and the old one stays valid for 7 days.
 // Returns { token, issuedAt }.
 export function rotate(client, via = client.via) {
-  if (via !== 'pc') return issueToken(client, 'shared');
+  if (via !== 'pc') {
+    // The shared token doesn't say which PC is calling: anyone who has it can
+    // claim any client id. So it only gets a PC its first own token; a PC that
+    // already has one keeps it (else a second client could lock it out and take
+    // its identity). A PC that went back to the shared token (re-paired by the
+    // Node CLI, say) keeps working on it.
+    if (find(client.id)?.tokenHash) {
+      throw new HttpError(409, 'This PC already has its own token for the Mac. Pair again with a code to get a new one: devbridge pair', { code: 'has-own-token' });
+    }
+    return issueToken(client, 'shared');
+  }
   const rec = find(client.id);
   const token = newToken();
   rec.prevTokenHash = rec.tokenHash;

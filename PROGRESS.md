@@ -37,6 +37,17 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-21: M3 code review (6c7506d..f095801), fixes merged
+- **Fixed:**
+  1. **Shared-token rotation:** `POST /token/rotate` through the shared token could replace any PC's own token (the shared token doesn't say which PC is calling), locking that PC out and taking its identity. It's now **409 `has-own-token`** for a PC that already has one. A PC re-paired by the Node CLI keeps working on the shared token; a code gives it a new own token. Test in `auth.test.js`; the e2e migration test is updated to match.
+  2. **Rotation race:** two devbridge commands at once (a second terminal, the tunnel helper) could both rotate, and the one that saved last could keep a token the Mac only accepted for the grace period, or not at all. `ensure_ready` now rotates under `<config dir>/rotate.lock`, reloads inside it, and uses another process's fresh token instead of rotating again. Test `two_commands_at_once_rotate_only_once`.
+  3. **ECONNREFUSED:** `ensure_ready` no longer runs discovery (2 s) when the saved address refuses (the agent is stopped, the Mac is there).
+  4. **`clients.js` `save()`:** retries a failed write, as `runtime.flushStatus` does.
+- **Not fixed, documented in SECURITY.md:** discovery follows any answer that carries the Mac's (public) id, so a device on the LAN could pose as a moved Mac and receive the PC's token. This needs the Mac to prove its identity (M9: TLS or PAKE).
+- **Open:** one unidentified npm test failure in about 12 full runs during this work; couldn't reproduce it in 10 more runs. Watch CI.
+- **Results:** npm 239 (238 pass, 1 skipped); cargo cli 43, e2e 22 (3 runs in a row), core 99, protocol 38, and the rest as before; clippy (Windows and Linux) and fmt clean.
+- **Next:** release 0.7.0 by hand, then the checklist in plan section 10 on the real Mac (over SSH where possible) and this PC.
+
 ### 2026-10-21: M3 wave 3 merged (W7 e2e, W8 docs)
 - **W8 (docs):**
   - `docs/protocol.md` is final for 0.7, checked against the code; README covers pairing by code, the tunnel, `reverse`, `tunnel`, `wake`, Direct mode and the new troubleshooting entries; CONTRIBUTING has the test seams; SECURITY and the Windows README are updated

@@ -1550,7 +1550,10 @@ fn config_migrates_to_an_own_token_and_works_with_either_cli() {
     assert_eq!(fs::read_to_string(pc.join("config.json")).unwrap(), before);
 
     // Pairing again with Node: the shared token and four keys again (Node
-    // writes a fresh config), the same client id; devbridge.exe swaps again.
+    // writes a fresh config), the same client id. devbridge.exe keeps working,
+    // but doesn't swap again: the Mac won't replace an own token through the
+    // shared token (409 has-own-token), since that token doesn't prove which PC
+    // is asking.
     add_future_key(&pc);
     let out = w.pair(Cli::Node, &pc, &[]);
     assert!(
@@ -1562,7 +1565,14 @@ fn config_migrates_to_an_own_token_and_works_with_either_cli() {
     assert_eq!(cfg.as_object().unwrap().len(), 4, "{cfg}");
     assert_eq!(cfg["clientId"], id.as_str());
     let out = w.run(Cli::Rust, &pc, &elsewhere, &["devices"]);
-    assert!(out.stdout.starts_with(own_token_note), "{}", out.all());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(!out.stdout.contains(own_token_note), "{}", out.all());
+    assert!(out.stdout.contains("iPhone 17 Pro"), "{}", out.stdout);
+    let cfg = read_json(&pc.join("config.json"));
+    assert!(
+        cfg.get("tokenKind").is_none(),
+        "still on the shared token: {cfg}"
+    );
 
     // Paired by devbridge.exe with the token path: its own token at once.
     let pc = w.pc("paired-by-rust");
@@ -1587,7 +1597,9 @@ fn config_migrates_to_an_own_token_and_works_with_either_cli() {
             "{cli:?} pair kept an unknown key"
         );
         assert_eq!(cfg["clientId"], id.as_str(), "{cli:?}");
-        assert_eq!(cfg["tokenKind"].is_string(), cli == Cli::Rust, "{cfg}");
+        // This PC already has its own token on the Mac, so neither CLI swaps to
+        // a new one through the shared token (409 has-own-token); a code does.
+        assert!(cfg.get("tokenKind").is_none(), "{cli:?}: {cfg}");
     }
 
     // A config without a clientId (from before pairing records) gets one from

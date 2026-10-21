@@ -10,6 +10,8 @@ The agent on the Mac accepts a project's source code from a paired PC, installs 
 
 **Traffic.** Traffic between the PC and the Mac is plain HTTP and WebSocket, and stays so until encryption comes (M9). Anyone on the same network can read the pairing code as it's typed, the tokens, your source code, the tunnel's traffic and the simulator video. Use devbridge on a network you trust. To reach the Mac from elsewhere, use Tailscale or WireGuard; don't forward the agent's port on your router.
 
+**Finding a Mac that moved.** When the Mac doesn't answer at its saved address, the PC looks for it with Bonjour and follows any answer that carries the Mac's id (which is public: the Mac advertises it). Nothing proves that answer comes from the real Mac until encryption comes (M9), so a device on your network could pose as the Mac while it's away and receive this PC's token. The PC says so when it happens ("The Mac moved to …; saved."); if you didn't expect it, run `devbridge-agent unpair` for this PC on the Mac and pair again.
+
 **The tunnel.** For Metro and `devbridge reverse`, the agent listens on the Mac's loopback only (`127.0.0.1` and `::1`), never on the network. But any program or other user logged in to the Mac can connect to those ports while the tunnel is up, and so reach Metro or your backend on the PC. On the PC, the tunnel helper only connects to `localhost` ports that this PC asked for (its allowlist in `tunnel.json`), so a Mac can't make the PC connect anywhere else.
 
 These are known limits. If you have a concrete way to improve them, please open a normal issue or pull request.

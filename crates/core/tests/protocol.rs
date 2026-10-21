@@ -1159,6 +1159,26 @@ async fn ensure_ready_swaps_a_shared_token_once() {
 }
 
 #[tokio::test]
+async fn two_commands_at_once_rotate_only_once() {
+    // A second terminal (or the tunnel helper) runs ensure_ready at the same
+    // moment: the rotation lock makes the second use the first one's token
+    // instead of rotating again (which could leave one of them on a token the
+    // Mac no longer accepts).
+    let (agent, rotations) = mac_agent(Some(2)).await;
+    let (_dir, store) = shared_pairing(&agent);
+    let (a, b) = tokio::join!(ensure_ready(&store, |_| {}), ensure_ready(&store, |_| {}));
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!(rotations.load(Ordering::SeqCst), 1);
+    assert_eq!(a.token, "own-1");
+    assert_eq!(b.token, "own-1");
+    assert_eq!(store.load().unwrap().token, "own-1");
+    assert!(
+        !store.dir().join("rotate.lock").exists(),
+        "the lock is removed"
+    );
+}
+
+#[tokio::test]
 async fn ensure_ready_rotates_an_own_token_after_30_days_silently() {
     let (agent, rotations) = mac_agent(Some(2)).await;
     let (_dir, store) = temp_store();

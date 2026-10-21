@@ -209,6 +209,17 @@ test('rotation: the shared token gets a PC its own token; an own token is replac
   }
 });
 
+test('the shared token can\'t replace the own token of a PC that has one (a second client claiming its id)', async () => {
+  const pc = await agent.pair();
+  const own = { ...pc, token: (await agent.as(pc, 'POST', '/token/rotate')).body.token };
+  // Someone else with the shared token, sending this PC's client id.
+  const r = await agent.as(pc, 'POST', '/token/rotate');
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'has-own-token');
+  assert.equal(r.body.token, undefined, 'no token handed out');
+  assert.equal((await agent.as(own, 'GET', '/devices')).status, 200, 'the PC keeps working with its own token');
+});
+
 test('token --revoke (POST /admin/token/revoke): shared-token PCs get 401, and 4001 on open sessions', async () => {
   const old = await agent.pair();
   const s = await session(old, { protocol: null });
