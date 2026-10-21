@@ -1,0 +1,268 @@
+# Progress log
+
+Read this first if you are picking up the work in a new session. It says where things stand, how the work is run, and what's next. Update it after every step (newest entry at the top of "Log").
+
+## Where things are
+
+- **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
+- **Current milestone:** M2, the Rust client core and `devbridge.exe` (plan: `docs/plans/m2-rust-core.md`). It is done in code and reviewed; its CI run, the v0.6.0 tag and the checklist are with the maintainer. M1 is done in code but not signed off either: its CI run, tap repo, v0.5.0 tag and Mac checklist are with the maintainer (plan: `docs/plans/m1-brew-agent.md`).
+- **Branches:**
+  - `m0-foundations`: M0, one commit (998683b). Not merged to `main`.
+  - `m1-brew-agent`: M0 plus the M1 WIP commits (latest c19b7ab).
+  - `m2-rust-core`: branched from `m1-brew-agent` at c19b7ab. **Work happens here.**
+  - `main`: untouched since 6685877.
+- **Uncommitted edits by the maintainer:** `README.md`, `desktop/src/chrome.rs` and `desktop/src/viewer.rs` have the maintainer's own edits. Never commit, revert or reformat those hunks.
+  - When README needs project changes, stage only those hunks. One way: `git apply --cached` with a patch of just your change.
+- **Tests:** `npm test` (runs `scripts/test.mjs`, which finds `test/*.test.js`). These run on Windows and Linux with fake Mac tools (`test/fakes/`, documented at the top of `test/fakes/_lib.js`). Rust: `cargo check --release` in `desktop/`.
+  - A full `cargo build` fails while the maintainer's simulator window is open, because Windows locks the exe. Don't close it.
+
+## How the work is run
+
+1. **Plan the milestone.** A Plan agent writes the milestone plan to `docs/plans/<milestone>.md`. Open questions go to the maintainer, and the answers are recorded in the plan.
+2. **Waves of workstreams.** Each workstream is a subagent in a git worktree with a self-contained brief: files it owns, files it must not touch, tests, done-when. Workstreams run in parallel only when their files don't overlap.
+   - **Gotcha:** agent worktrees start from `main`, not the current branch. Every brief starts with `git reset --hard <latest WIP commit>` and `npm ci`.
+3. **Merge.** Take each worktree's work with `git add -A && git diff --cached --binary > patch` in the worktree, then `git apply --index patch` in the main checkout. Run `npm test`, remove the worktree, and make a WIP commit on the milestone branch so the next wave can start from it.
+4. **Review.** Run `/code-review` on the milestone diff and fix what holds up.
+5. **Maintainer steps.** Push the branch for CI, do the outward-facing steps (repos, tokens, tags), and run the Mac checklist (in the plan).
+6. **Close.** Tick TODO.md, update the docs, and set "Next up".
+
+Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Don't push, create repos, tag or publish without the maintainer saying so.
+
+## Next steps
+
+1. (done) M2 in code, released as 0.6.1, and the M1 and M2 checklists passed on a real Mac (2026-10-21).
+2. Hand over to the maintainer:
+   - **M1:** push `m1-brew-agent` for CI, create the tap repo and `TAP_TOKEN`, tag `v0.5.0`, and run the Mac checklist (`docs/plans/m1-brew-agent.md`)
+   - **M2:** CI is green on draft PR #1, and v0.5.0 and v0.6.0 are released. Next: the checklist (`docs/plans/m2-rust-core.md` section 7), with `install.ps1` from the v0.6.0 release.
+3. Still open from M0: the CI run and the M0 Mac checklist.
+4. After M2 is signed off: plan M3 (discovery, code pairing, the Metro tunnel).
+
+## Log
+
+### 2026-10-21: M1 and M2 checklists passed on a real Mac (0.6.1)
+- **Setup:** Mac mini, macOS 26.6.2, Xcode 27, iOS 27 simulators. PC on Windows 11. Test app: a fresh Expo 58 app with `expo-dev-client`.
+- **How:**
+  - The Mac steps ran over SSH (a temporary key, `~/.ssh/devbridge_mac_test`, limited to this PC; remove it from the Mac's `authorized_keys` and turn off Remote Login when done).
+  - The repo is private, so `install.ps1` ran from the downloaded zip (`DEVBRIDGE_ZIP_URL=file://`), and brew installed from its cache (the tgz placed at `brew --cache`).
+- **M1:** all items passed. Item 9 (old `devbridge agent` forwarding) no longer applies since 0.6.
+  - The second `setup` run is clean, and only `sh.brew.devbridge-agent` is loaded.
+  - `status` and `doctor` look right.
+  - keep-awake: the pc and build holds are taken, and caffeinate is released 2 min after the windows close.
+  - The agent is back after a reboot and login.
+  - `clean` freed 102.5 MB of old builds.
+  - A second `serve` steps aside, and `install` refuses.
+- **M2:** all items passed except `run android` (no Android SDK).
+  - Install via the zip; `doctor` is the same in both CLIs.
+  - Node→Rust sync uploads 0.
+  - `run ios`: 161 s the first time, 1 s cached, and Fast Refresh works.
+  - Broken build: tail, "Full log", exit 1.
+  - Window: video, tap, swipe, typing, the 1/2 prompt both ways, and recovery after an Ethernet cut. `logs` reported the loss within about 2 s.
+  - `sim`, `logs` and `stream-test` work.
+  - `pair --force` from another client stops `logs` and the windows.
+  - After `npm uninstall -g devbridge` everything still works.
+  - Fallback input (POST /input through idb_companion) works.
+- **Bugs found and fixed in 0.6.1:**
+  - newer Homebrew's service label `sh.brew.devbridge-agent`
+  - iOS 27 asking "Open in <app>?" for the dev-client URL (launch first)
+  - EHOSTUNREACH is macOS Local Network privacy, not Windows Firewall: the agent (node under launchd) needs Local Network on (System Settings › Privacy & Security › Local Network)
+  - the port in the Metro warning
+- **Follow-ups (0.6.2 or later):**
+  - Launching before `openurl` leaves a brief red "React Native Runtime is shutting down" toast; a short wait between the two may avoid it.
+  - "Saved to" mixes slashes when `DEVBRIDGE_CLIENT_HOME` uses `/`.
+  - The README's Windows requirements still list Node 20 for devbridge itself.
+  - `TAP_TOKEN`, and making the repo public, so the documented one-liners and brew work for others.
+- **Left:** merge PR #1 so the `macos-simulator` job runs from `main` (the last M0 item), then M3.
+
+### 2026-10-20: v0.5.0 and v0.6.0 released
+- **v0.5.0** is at `2d04288` on `m1-brew-agent`, which got the Linux test fixes and the awake race fix from M2 (`2e57065`, `2d04288`) so the release's `npm test` passes. The tag was moved once: the first v0.5.0 run failed before publishing. Assets: the tgz and `install.sh`. The tap is skipped (no `TAP_TOKEN`).
+- **v0.6.0** is at `2da99e1` on `m2-rust-core` and is the latest release. Assets: the tgz, `devbridge-windows-x64.zip` with its `.sha256`, `install.ps1` and `install.sh`.
+- **Left for the maintainer:** the tap repo and `TAP_TOKEN` (then rerun the release jobs, or copy the formula artifact by hand), and the M1 and M2 checklists.
+
+### 2026-10-20: CI green on PR #1 (5219d0d); AXe dropped
+- **Pushed `m2-rust-core`, draft PR adityaraja338/devbridge#1 to `main`.** `main` has no workflows, so only a PR runs `ci.yml`. The active `gh` account (`adityarajaryan-skillrev`) can't see the repo; use `GH_TOKEN=$(gh auth token --user adityaraja338)`. The app's PR monitor can't read the checks for the same reason.
+- **Fixed for Linux CI:**
+  - an unused test import off Windows
+  - the clean test now allows ext4 folder sizes
+  - the awake test waits for the status file
+  - `sim screenshot` resolves `..` like Node (`std::path::absolute` keeps it on Unix)
+- **The rust-linux hang:** the e2e harness's group kill left the agent's fake tools running, and they held its pipes open. It now uses `pkill -g` plus `kill -s KILL -- -<pgid>`, and the reader threads wait at most 5 s.
+- **CI changes:**
+  - time limits on the Rust jobs
+  - the e2e suite on Linux runs one test at a time under `timeout`, with a log file per test (artifact `e2e-linux-logs`)
+  - it warns about processes left running
+  - new fake `open` for `sim show`
+- **AXe dropped (maintainer's call):**
+  - the fallback `/stream` is simctl screenshots only
+  - `POST /input` goes through idb_companion HID; text is limited to the US keyboard map, and a bad event is a 400
+  - the `axe` fields are gone from `/info` and `/screen`
+  - `doctor` and `stream-test` wording updated in both CLIs; docs updated
+  - not tried on a real Mac yet (add to the M2 checklist: fallback touch and typing with idb_companion)
+- **Commit grouping:** `d91a4b7` (CI) also carries the AXe README hunks and the deletion of `test/fakes/axe.js`. It's already pushed, so it was left as it is.
+
+### 2026-10-20: M2 code review (c19b7ab..51dd316), fixes merged
+- **Fixed:**
+  1. **Sync uploads:** both clients upload only paths from their own manifest. An agent's `need` could name `../x` or an absolute path (`Path::join` replaces the root), which would upload files from outside the project. New tests: core `protocol.rs` `sync_uploads_only_files_from_the_manifest`, and `test/sync.test.js` against a rogue server.
+  2. **Window `session_task`:** the watch channel could merge a quick Lost and reconnect into a single Online. Online after Online now shows the loss first.
+  3. **Old tokens starting with "-":** `pairCommand` (now in `src/agent/state.js`, used by `devbridge-agent pair` and `serve`) puts them after `--`, so no PC loses its pairing.
+  4. **install.ps1:** an install folder already on PATH but not first is moved to the front, so it comes before `%APPDATA%\npm`.
+  5. **Small fixes:** a misplaced comment in `http.js`; `windows_state::most_recent` shared with `cmd/view.rs`.
+- **Skipped:** `while_connected` waits LOSS_GRACE on local Io/Other errors too. Telling them apart would need core error tagging (transport errors are Io/Other as well), and the cost is a 1.5 s delay on rare local errors.
+
+### 2026-10-20: M2 wave 3 merged (W7 5a61368, W6 next commit)
+- **W6** wrote `crates/cli/tests/e2e.rs`: 15 tests, Node vs Rust transcripts against a real agent. The fakes now do `simctl io screenshot` and `simctl spawn log stream`, and a `delay` state key makes a fake wait first.
+- **W6 fixes in the CLI:**
+  - `logs` lost race (`LOSS_GRACE`)
+  - loss mid-build gave the wrong message (`while_connected`)
+  - Node-style ENOENT for `sim screenshot`
+- **Fixed in Node after W6's report:**
+  - the agent token could start with "-", which broke `devbridge pair` (`newToken` in `src/agent/state.js`)
+  - `localAddressTo` gave a raw ECONNREFUSED
+  - `run ios` printed "✗ aborted" when the agent died, instead of "Lost the connection" (a 1.5 s grace, as in Rust)
+  - e2e now requires Node to match on both.
+- **Results:**
+  - npm: 148 tests, 146 pass, 2 skipped
+  - cargo: cli 30, e2e 15, core 62, golden 3, protocol 21, session 10
+  - e2e passed 3 runs in a row; clippy and fmt are clean
+- **Not covered by e2e** (left to the maintainer checklist): the `view` prompt and window start, `run android`, the success path of `sim show`.
+
+### 2026-10-20: M2 wave 3 running (base a0105dc)
+- Wave 2 worktrees removed.
+- W6: `crates/cli/tests/e2e.rs`, the `simctl io`/`spawn` fakes, and fixes in core/cli.
+- W7: docs (README project hunks only, CONTRIBUTING, protocol.md, product brief, packaging README.txt).
+- When merging W7's README, the maintainer's README edits are unstaged. Put only W7's hunks into the index and the working tree; never stage the maintainer's hunks.
+- After wave 3: `/code-review` on the M2 diff (c19b7ab..HEAD), then tick TODO.md and set "Next up".
+
+### 2026-10-20: M2 wave 2 merged
+- The first wave 2 agents stopped partway; new agents finished both in the same worktrees. After merging, the cross-wave lint allows and `not_yet` were removed.
+- **W4:**
+  - pairing and doctor in core; every CLI command but view
+  - smoke-tested against a real agent with fakes; same output as Node
+  - kept on purpose:
+    - `run android` passes every argument through
+    - `logs` exits 0 when the stream ends (Node hangs)
+    - a non-numeric `--port`/`--metro-port`/`--seconds` is a usage error
+    - clearer `sim push` file errors
+- **W5:**
+  - the window on the core, with a fix: a 2xx non-JSON answer is OK again in `post_json` and the input poster
+  - `devbridge view`
+  - `src/cli.js`: browser viewer and darwin forwarding removed, `viewerCandidates` order, deprecation notice
+  - `src/client/view.js` and `viewer.html` deleted
+- **Results:**
+  - npm: 147 tests, 145 pass, 2 skipped
+  - cargo: cli 29, core 62, golden 3, protocol 21, session 10
+  - clippy and fmt are clean, and `cargo check -p devbridge-view` passes with the maintainer's edited `viewer.rs`
+- **Not changed in core:** with forward slashes in `DEVBRIDGE_CLIENT_HOME`, "Saved to …" isn't normalised the way Node's is. `sim` outside a project omits `project`, where Node sends null.
+- **For W7 (docs):**
+  - README lines 80–87 (Windows install), 153–157 and 162 (old Mac commands in 0.6), 218–224 (window build line, browser fallback)
+  - browser-viewer mentions in CONTRIBUTING.md:13, docs/protocol.md:286 and the product brief
+  - TODO.md:114
+- **For W6 (e2e):**
+  - `sim screenshot` and `logs` output are untested; the fakes need `simctl io` and `spawn`
+  - the 1/2 prompt and the detached window start are untested with a real exe
+- **Next:** wave 3 (W6 e2e and fixes, W7 docs).
+
+### 2026-10-20: M2 wave 2 running (base d5f21e0)
+- W4: `pairing.rs`, `doctor.rs`, every CLI command except `view`, and the OneDrive warning on sync.
+- W5: the window on the core (only `desktop/src/net.rs`, `config.rs` and `Cargo.toml`); `windows_state.rs`; `cmd/view.rs`. Node CLI: browser viewer removed, darwin forwarding removed, `nativeViewer` candidates, deprecation notice.
+- After merging W5, run `cargo check -p devbridge-view` from PowerShell in the main checkout. It has the maintainer`s edited `viewer.rs`, which must still compile against the new `net.rs`.
+
+### 2026-10-20: M2 wave 1 merged
+- W1 merged: client, ws, session, run stream, metro, time, mjpeg. Core tests: lib 56, golden 3, protocol 21, session 10. cli 4. Clippy is clean.
+- **Gotcha:** run `cargo check -p devbridge-view` from PowerShell. In Git Bash, embed-resource cannot find rc.exe.
+- Session API notes for wave 2 are in W1`s report, summarised here:
+  - Online is set after the hello.
+  - `hold` errors: offline gives `Other("Can`t reach the Mac at h:p.")`; refused gives `Refused`.
+  - `lost()` only fires after the session was online.
+  - `http_builder` uses `no_proxy`.
+
+### (earlier) M2 wave 1 started (base ff7f173)
+- W1: core connection (client, ws, session, run stream, metro, time) and mock-agent tests.
+- W2: core sync plus golden parity tests against Node (`scripts/client-golden.mjs`). **Merged (staged)**: core 38 unit tests and 3 golden tests pass.
+  - **OneDrive evidence:** Node 24 treats every reparse point as a link (junctions, app execution aliases, and so OneDrive placeholders) and skips it. Rust`s `file_type()` would treat those as files.
+  - The Rust walk matches Node in one function, `walk.rs` `is_reparse_point` (`cfg(windows)`). `sync::onedrive_root` is ready for a CLI warning. The maintainer still has to confirm Q7.
+  - serde_json `float_roundtrip` is on, so Node mtimeMs values round-trip exactly.
+- W3: CI (`rust-windows` replaces `desktop`; new `rust-linux`), the release Windows zip, `packaging/windows/install.ps1`, version 0.6.0. **Merged (uncommitted, staged)**: npm 143 tests, 141 pass, 2 skipped. install.ps1 was tested locally via file:// with the user PATH backed up and restored. It writes the user PATH through the registry so REG_EXPAND_SZ is kept.
+- If this session ends: check `git worktree list` for the agents worktrees. A finished one has its changes uncommitted in its worktree; merge them as the "How the work is run" section says.
+
+### 2026-10-20: M2 started
+- Branch `m2-rust-core` from c19b7ab. Plan written: `docs/plans/m2-rust-core.md` (decisions at the bottom: drop the browser viewer; 0.6.0 and remove the Mac forwarding; OneDrive/reparse-point question pending with the maintainer, needed before W2 finishes).
+- Next: W0 workspace skeleton (one agent), then wave 1 (W1 core connection, W2 sync + golden, W3 CI/release/installer).
+
+### 2026-10-20: M2 W0 merged (workspace skeleton)
+- Workspace: root `Cargo.toml` (members `crates/core`, `crates/cli`, `desktop`), `Cargo.lock` moved to the root, static CRT, exes in `target/release/`.
+- `devbridge-core`: every module and signature, with real `version`/`error`/`config`; everything else is `todo!()`. `devbridge-cli`: dispatch, lexopt args (Node parseArgs messages), colours, help (Node HELP minus the browser lines), `platform.rs` done, Mac commands done, other commands stubbed.
+- Deviations from the plan, all in its W0 report: `agent_protocol` returns i64; `doctor` takes an `on_line` callback; `SessionState::node_message`; `platform.rs` and `args.rs` are complete.
+- Fixed a race in `test/awake.test.js` `waitAsleep` (it returned during the caffeinate grace period).
+- Results: Node 140 tests (138 pass, 2 skipped); cargo core 12 and cli 4 pass; `cargo check -p devbridge-view` passes with the maintainer edits.
+- **Not compiled yet:** the Linux build (`cfg(not(windows))` stubs); W3 adds a CI job for it.
+
+### 2026-10-20: M1 code review (998683b..90a62f4), all 9 fixes merged
+- Result: 140 tests, 138 pass, 2 skipped. Committed as "M1 review fixes (WIP)". New test-only seams: `cleanCmd(args, hooks)` and `DEVBRIDGE_AWAKE_RESPAWN_MS`. Items 4 (setup settle) and 7 (hourly rotation) have no test because they are timing-based.
+- In the maintainer's own `viewer.rs` edit, not fixed: Ctrl+V typing ASCII as HID keystrokes (autocorrect rewrites it). Already noted in M0.
+- Being fixed:
+  1. **clean vs. a starting build:** clean's busy check races a starting build or sync (the busy write is debounced 200 ms, and it's checked only once before planning). Flush on claim, and re-check before applying.
+  2. **status file wiped:** `serve` runs `clearStatus()` before it owns the port, so a losing second serve wipes the running agent's status file.
+  3. **legacy restart loop:** a leftover legacy `com.devbridge.agent` plist (`KeepAlive true`) loops every 10 s next to the brew agent. serve and EADDRINUSE should retire the legacy job.
+  4. **setup settle:** the settle loop counts only its sleeps (15 s can become 60–90 s). Use a deadline.
+  5. **caffeinate:** if caffeinate dies while holds are active, it isn't restarted.
+  6. **`logs -f`:** the follow offset comes from decoded text, not file bytes, and the whole log is read for the tail.
+  7. **log rotation:** it only happens at serve start. Also check hourly under launchd.
+  8. **agent.json reads:** `agentEnv()` reads agent.json on every spawn. Cache it by mtime.
+  9. **duplicated helpers:**
+     - `agentPort` exists in both cli.js and checks.js, with different validation (NaN for a bad `DEVBRIDGE_PORT`); share it.
+     - server.js hard-codes 7878 in the pair hint.
+     - `/health` probes are written three times.
+
+### 2026-10-20: M1 wave 3 merged, review fixes in progress
+- **Merged:** W9 (CI: Node 24 in the matrix, shellcheck, `changes` path filter, `macos-agent` job installing the formula from a local tap) and W10 (README Mac setup, CONTRIBUTING, protocol.md, TODO, brief). W10's README hunks are staged alone; the maintainer's README edits stay unstaged.
+- **Fixed after W9:**
+  - `install.sh` SC2034 (unused loop variable)
+  - the formula now uses `write_env_script`, so `devbridge-agent` runs on brew's node, not an older nvm or volta node first on PATH
+- **Fixed after W10's findings:**
+  - Migrating from the old LaunchAgent through setup could end with "All set" and no agent running. Now:
+    - `legacy-agent` fires when the agent is installed via brew, not only once the brew plist exists
+    - the `service` fix restarts a loaded-but-silent agent (`brew services restart`, or `install` for the legacy label)
+    - setup re-runs every later check after a fix and applies the fix of a check that an earlier fix broke
+  - `checks.js` `agentPort()` uses the running agent's port, then `DEVBRIDGE_PORT`, then agent.json, the same order as cli.js.
+- **Also fixed:**
+  - `clean --help` now shows clean's own usage
+  - `--help` lists `setup --download`
+  - a second `serve` says "already running by brew services / in a terminal"
+  - the brief no longer says there's no test suite
+  - new test: brew service loaded but silent, so the fix is `brew services restart`
+- **Results:** 129 tests, 127 pass, 2 skipped on purpose. Committed as "M1 wave 3 (WIP)".
+- **Not covered by tests:** the end-to-end migration path in `setup --yes` (legacy fix, then the service re-check and restart). It needs an `rm` fake, so verify it with the Mac checklist.
+
+### 2026-10-20: M1 wave 2 merged (150fd69)
+- W4: `devbridge-agent` CLI (`serve`, `token`, `pair`, `status`, `logs`, `install`/`uninstall` in `service.js`; `launchd.js` deleted).
+- W5: `checks.js` (18 checks, fixes as data) and `setup.js` (`setup`/`doctor`).
+- W6: `clean.js`.
+- W7: `awake.js` (caffeinate while a PC is connected or a build/sync runs, 2 min grace); `claim()` returns `release()`; EADDRINUSE handling.
+- W8 (aea780c): the Windows CLI forwards `devbridge agent|install-agent|uninstall-agent|token` on the Mac with a deprecation notice; brew hints.
+- 128 tests, 126 pass, 2 skipped on purpose.
+
+### 2026-10-20: M1 wave 1 merged (c2fbdaf)
+- W1: `exec.js` (`spawnTool`, `runInteractive`, `which`, `agentEnv` with `extraPath`), `paths.js`, `runtime.js` (status file), `macinfo.js`.
+- W2: fake Mac tools for the M1 commands, with shared fake state.
+- W3: package 0.5.0 with two bins, the formula template, `render-formula.mjs`, `install.sh`, `release.yml`, `scripts/test.mjs`.
+
+### 2026-10-20: M1 planned
+- Decisions:
+  - idb_companion is installed by `setup`, not the formula
+  - the tap is updated by direct commit with `TAP_TOKEN`
+  - no npm publishing
+  - commit M0 on its own, keeping the maintainer's edits out
+- The Mac agent stays Node for now; revisit in M6. The Windows client moves to Rust in M2.
+
+### 2026-10-20: M0 done in code (998683b)
+- Fake-tool test harness and CI.
+- `docs/protocol.md` and PROTOCOL = 1.
+- Expo moved into `src/agent/recipes/`.
+- LICENSE, SECURITY, CODE_OF_CONDUCT, CONTRIBUTING, issue and PR templates.
+- Code review done. Still open: the CI run and the Mac checklist.
+- Maintainer to-dos on GitHub: turn on private vulnerability reporting, create the `framework` label.
+- Review findings in the maintainer's own uncommitted window edits were reported, not fixed:
+  - `viewer.rs:1658`: Ctrl+V during a live reconnect drops the paste
+  - `viewer.rs:1657`: plain-text paste is typed key by key, so iOS autocorrect rewrites it
+  - `viewer.rs:322`: `keep_aspect` near the toolbar-stacking threshold
+  - `chrome.rs:112`: duplicated measure code

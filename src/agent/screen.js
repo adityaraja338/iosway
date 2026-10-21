@@ -1,25 +1,13 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { agentEnv, run } from './exec.js';
+import { run } from './exec.js';
+import * as live from './live.js';
 
-// Live view of a simulator's own display (not the Mac's screen), shared by
-// every viewer of that device. Uses AXe (brew install cameroncooke/axe/axe),
-// which supports Xcode 27's Device Hub. Without AXe it falls back to simctl
-// screenshots, which are slower and view-only.
-
-let axeChecked = null;
-export async function axeVersion() {
-  if (axeChecked !== null) return axeChecked;
-  try {
-    const r = await run('axe', ['--version'], { capture: true });
-    axeChecked = r.code === 0 ? (r.stdout.toString().trim() || 'installed') : false;
-  } catch {
-    axeChecked = false;
-  }
-  return axeChecked;
-}
+// The fallback view (GET /stream, POST /input), for when the window can't use
+// /live: simctl screenshots of the simulator's own display (not the Mac's
+// screen), shared by every viewer of that device, at a few frames per second.
+// Its input goes through idb_companion's HID service, as /live's does.
 
 // ---- JPEG helpers ----------------------------------------------------------
 
@@ -101,12 +89,6 @@ export function jpegSize(buf) {
   return null;
 }
 
-const WATCHDOG_MS = Number(process.env.DEVBRIDGE_STREAM_WATCHDOG_MS || 8000);
-function killHard(child) {
-  child.kill('SIGTERM');
-  setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1500).unref();
-}
-
 const log = (msg) => console.log(`[${new Date().toISOString()}] ${msg}`);
 
 // ---- frame hub -------------------------------------------------------------
@@ -122,46 +104,9 @@ function startProducer(hub) {
     for (const client of hub.clients) client(frame);
   };
 
-  if (hub.mode === 'axe') {
-    const args = ['stream-video', '--udid', udid, '--fps', String(hub.fps), '--format', 'mjpeg'];
-    log(`stream ${udid}: starting axe ${args.join(' ')}`);
-    const child = spawn('axe', args, { env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
-    const framesAtStart = hub.frames;
-    let bytes = 0;
-    const splitter = new JpegSplitter(emit);
-    child.stdout.on('data', (d) => { bytes += d.length; splitter.push(d); });
-    child.stderr.on('data', (d) => {
-      const text = d.toString().trim();
-      if (!text) return;
-      hub.lastError = text.slice(-300);
-      log(`stream ${udid}: axe says: ${text.slice(-300)}`);
-    });
-    child.on('error', (err) => { hub.lastError = err.message; log(`stream ${udid}: ${err.message}`); });
-    // If AXe gives us no picture, fall back to screenshots so you see something.
-    const watchdog = setTimeout(() => {
-      if (hub.frames > framesAtStart || hub.stopped) return;
-      hub.axeFailures = (hub.axeFailures || 0) + 1;
-      hub.lastError = `AXe sent ${bytes} bytes but no frames in ${WATCHDOG_MS / 1000}s; using simctl screenshots instead. ${hub.lastError || ''}`.trim();
-      log(`stream ${udid}: ${hub.lastError}`);
-      hub.mode = 'screenshot';
-      child.removeAllListeners('close');
-      killHard(child);
-      hub.child = null;
-      if (hub.clients.size) startProducer(hub);
-    }, WATCHDOG_MS);
-    child.on('close', (code) => {
-      clearTimeout(watchdog);
-      hub.child = null;
-      log(`stream ${udid}: axe exited (code ${code})`);
-      // Restart while someone is watching (the simulator may have rebooted).
-      if (hub.clients.size && !hub.stopped) hub.restartTimer = setTimeout(() => startProducer(hub), 1000);
-    });
-    hub.child = child;
-    return;
-  }
   log(`stream ${udid}: using simctl screenshots`);
 
-  // Fallback: simctl screenshots in a loop.
+  // simctl screenshots in a loop.
   const file = path.join(os.tmpdir(), `devbridge-live-${udid}.jpg`);
   const loop = async () => {
     hub.child = { kill() {} }; // placeholder so subscribe() doesn't start a second loop
@@ -188,8 +133,7 @@ export async function subscribe(udid, fps, onFrame) {
   if (!hub) {
     hub = {
       udid, fps, clients: new Set(), last: null, size: null, frames: 0,
-      child: null, stopped: false, lastError: null,
-      mode: (await axeVersion()) ? 'axe' : 'screenshot',
+      child: null, stopped: false, lastError: null, mode: 'screenshot',
     };
     hubs.set(udid, hub);
   }
@@ -206,9 +150,7 @@ export async function subscribe(udid, fps, onFrame) {
     // Keep the producer briefly so switching windows doesn't restart it.
     hub.idleTimer = setTimeout(() => {
       if (hub.clients.size) return;
-      hub.stopped = true;
-      clearTimeout(hub.restartTimer);
-      if (hub.child?.pid) killHard(hub.child);
+      hub.stopped = true; // ends the screenshot loop
       hubs.delete(udid);
     }, 5000);
   };
@@ -216,110 +158,125 @@ export async function subscribe(udid, fps, onFrame) {
 
 export function hubInfo(udid) {
   const hub = hubs.get(udid);
-  return hub ? { mode: hub.mode, size: hub.size, frames: hub.frames, viewers: hub.clients.size, lastError: hub.lastError, axeFailures: hub.axeFailures || 0 } : null;
+  return hub ? { mode: hub.mode, size: hub.size, frames: hub.frames, viewers: hub.clients.size, lastError: hub.lastError } : null;
 }
 
 // ---- coordinates -----------------------------------------------------------
 
-const pointCache = new Map(); // udid -> { width, height, at }
-
-function largestFrame(node, best = null) {
-  if (Array.isArray(node)) {
-    for (const n of node) best = largestFrame(n, best);
-  } else if (node && typeof node === 'object') {
-    const f = node.frame;
-    if (f && typeof f.width === 'number' && typeof f.height === 'number') {
-      if (!best || f.width * f.height > best.width * best.height) best = { width: f.width, height: f.height };
-    }
-    for (const v of Object.values(node)) if (v && typeof v === 'object') best = largestFrame(v, best);
-  }
-  return best;
-}
-
-// Screen size in points, which is what touch coordinates use.
-export async function screenPoints(udid) {
-  const hub = hubs.get(udid);
-  const px = hub?.size;
-  const cached = pointCache.get(udid);
-  if (cached && Date.now() - cached.at < 60000 && (!px || Math.abs(cached.width / cached.height - px.width / px.height) < 0.02)) {
-    return cached;
-  }
-  let pts = null;
-  if (await axeVersion()) {
-    try {
-      const r = await run('axe', ['describe-ui', '--udid', udid], { capture: true });
-      if (r.code === 0) pts = largestFrame(JSON.parse(r.stdout.toString()));
-    } catch { /* fall back below */ }
-  }
+// Screen size in points, which is what touch coordinates use: idb_companion's,
+// else worked out from the last frame's pixels. Follows the frame's orientation.
+export function screenPoints(udid) {
+  const px = hubs.get(udid)?.size;
+  let pts = live.companionPoints(udid);
   if (!pts && px) {
     // Modern iPhones are 3x, iPads and older iPhones 2x.
     const scale = Math.min(px.width, px.height) >= 1080 && Math.min(px.width, px.height) < 1500 ? 3 : 2;
     pts = { width: Math.round(px.width / scale), height: Math.round(px.height / scale) };
   }
   if (!pts) throw new Error('The screen size is unknown until the first frame arrives.');
-  // describe-ui reports portrait; match the frame's orientation.
+  // The companion reports portrait; match the frame's orientation.
   if (px && (px.width > px.height) !== (pts.width > pts.height)) pts = { width: pts.height, height: pts.width };
-  const result = { ...pts, at: Date.now() };
-  pointCache.set(udid, result);
-  return result;
+  return { ...pts, at: Date.now() };
 }
 
 // ---- input -----------------------------------------------------------------
 
 const queues = new Map(); // udid -> promise chain, so events stay in order
 
-const BUTTONS = new Set(['home', 'lock', 'side-button', 'siri', 'apple-pay']);
-const clamp01 = (v) => Math.min(1, Math.max(0, Number(v)));
-const secs = (ms, min, max) => (Math.min(max, Math.max(min, Number(ms) / 1000))).toFixed(2);
+// POST /input button names -> the companion's.
+const BUTTONS = { home: 'HOME', lock: 'LOCK', 'side-button': 'SIDE_BUTTON', siri: 'SIRI', 'apple-pay': 'APPLE_PAY' };
+const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+const secs = (ms, min, max) => Math.min(max, Math.max(min, Number(ms) / 1000));
+const SWIPE_STEPS = 10;
 
-export async function buildInputArgs(udid, ev) {
-  const needsPoints = ['tap', 'longpress', 'swipe'].includes(ev.kind);
-  const pts = needsPoints ? await screenPoints(udid) : null;
-  const X = (n) => String(Math.round(clamp01(n) * pts.width));
-  const Y = (n) => String(Math.round(clamp01(n) * pts.height));
+// Checks a POST /input event; throws the message for a bad one.
+export function checkInput(ev) {
   switch (ev.kind) {
-    case 'tap': return ['tap', '-x', X(ev.nx), '-y', Y(ev.ny)];
-    case 'longpress': return ['touch', '-x', X(ev.nx), '-y', Y(ev.ny), '--down', '--up', '--delay', secs(ev.ms ?? 800, 0.3, 5)];
-    case 'swipe': return ['swipe', '--start-x', X(ev.nx), '--start-y', Y(ev.ny), '--end-x', X(ev.nx2), '--end-y', Y(ev.ny2), '--duration', secs(ev.ms ?? 300, 0.05, 2)];
+    case 'tap': case 'longpress': case 'swipe': return;
     case 'button':
-      if (!BUTTONS.has(ev.button)) throw new Error(`Unknown button "${ev.button}"`);
-      return ['button', ev.button];
-    case 'text':
+      if (!Object.hasOwn(BUTTONS, ev.button)) throw new Error(`Unknown button "${ev.button}"`);
+      return;
+    case 'text': {
       if (typeof ev.text !== 'string' || !ev.text || ev.text.length > 2000) throw new Error('Text must be 1 to 2000 characters');
-      return ['type', ev.text];
+      const bad = [...ev.text.replace(/\r\n?/g, '\n')].find((ch) => !live.hid.US_KEYS[ch]);
+      if (bad) throw new Error(`"${bad}" can't be typed on a US keyboard; paste it instead`);
+      return;
+    }
     case 'key':
       if (!Number.isInteger(ev.key) || ev.key < 0 || ev.key > 255) throw new Error('Key must be a HID keycode');
-      return ['key', String(ev.key)];
+      return;
     default: throw new Error(`Unknown input "${ev.kind}"`);
   }
 }
 
-export async function sendInput(udid, ev) {
-  if (!(await axeVersion())) {
-    throw new Error('Touch and typing need AXe on the Mac. Install it with: brew install cameroncooke/axe/axe');
+// The HID events for a checked POST /input event. `pts` is the screen size in
+// points, needed for tap, longpress and swipe.
+export function inputEvents(ev, pts) {
+  const { press, keyPress, touchAt, delay, SHIFT, US_KEYS } = live.hid;
+  const at = (nx, ny) => [Math.round(clamp01(nx) * pts.width * 100) / 100, Math.round(clamp01(ny) * pts.height * 100) / 100];
+  switch (ev.kind) {
+    case 'tap': {
+      const [x, y] = at(ev.nx, ev.ny);
+      return [touchAt(x, y, 'DOWN'), touchAt(x, y, 'UP')];
+    }
+    case 'longpress': {
+      const [x, y] = at(ev.nx, ev.ny);
+      return [touchAt(x, y, 'DOWN'), delay(secs(ev.ms ?? 800, 0.3, 5)), touchAt(x, y, 'UP')];
+    }
+    case 'swipe': {
+      const [x1, y1] = at(ev.nx, ev.ny);
+      const [x2, y2] = at(ev.nx2, ev.ny2);
+      const step = secs(ev.ms ?? 300, 0.05, 2) / SWIPE_STEPS;
+      const events = [touchAt(x1, y1, 'DOWN')];
+      for (let i = 1; i <= SWIPE_STEPS; i++) {
+        const f = i / SWIPE_STEPS;
+        events.push(delay(step), touchAt(x1 + (x2 - x1) * f, y1 + (y2 - y1) * f, 'DOWN'));
+      }
+      events.push(touchAt(x2, y2, 'UP'));
+      return events;
+    }
+    case 'button': {
+      const btn = { button: { button: BUTTONS[ev.button] } };
+      return [press(btn, 'DOWN'), press(btn, 'UP')];
+    }
+    case 'text': {
+      const events = [];
+      for (const ch of ev.text.replace(/\r\n?/g, '\n')) {
+        const [code, shift] = US_KEYS[ch];
+        if (shift) events.push(keyPress(SHIFT, 'DOWN'));
+        events.push(keyPress(code, 'DOWN'), keyPress(code, 'UP'));
+        if (shift) events.push(keyPress(SHIFT, 'UP'));
+      }
+      return events;
+    }
+    case 'key':
+      return [keyPress(ev.key, 'DOWN'), keyPress(ev.key, 'UP')];
+    default: throw new Error(`Unknown input "${ev.kind}"`);
   }
-  const args = [...await buildInputArgs(udid, ev), '--udid', udid];
+}
+
+// Sends a POST /input event through idb_companion (started if needed).
+export async function sendInput(udid, ev) {
+  checkInput(ev);
   const prev = queues.get(udid) || Promise.resolve();
   const next = prev.catch(() => {}).then(async () => {
-    const r = await run('axe', args);
-    if (r.code !== 0) {
-      const err = new Error(`axe ${args[0]} failed`);
-      err.tail = r.tail.slice(-5);
-      throw err;
+    const { client } = await live.companionFor(udid);
+    const pts = ['tap', 'longpress', 'swipe'].includes(ev.kind) ? screenPoints(udid) : null;
+    try {
+      await live.sendHid(client, inputEvents(ev, pts));
+    } catch (err) {
+      throw new Error(`${ev.kind} failed: ${err.message}`);
     }
   });
   queues.set(udid, next);
   return next;
 }
 
-// Stop every stream, e.g. when the agent shuts down, so no AXe process is
-// left running in the background.
+// Stop every stream, e.g. when the agent shuts down.
 export function stopAll() {
   for (const hub of hubs.values()) {
     hub.stopped = true;
-    clearTimeout(hub.restartTimer);
     clearTimeout(hub.idleTimer);
-    if (hub.child?.pid) hub.child.kill('SIGKILL');
   }
   hubs.clear();
 }

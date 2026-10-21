@@ -5,7 +5,7 @@ Work on your Expo app from a Windows PC and run it on the iOS Simulator of a Mac
 ```
 Windows PC                                   Mac
 ──────────                                   ───
-editor, Metro :8081, Android emulator,       devbridge agent :7878
+editor, Metro :8081, Android emulator,       devbridge-agent :7878
 backend                                        ├─ synced copy of your project
                                                ├─ npm/yarn/pnpm install (when lockfile changes)
 devbridge run ios ──── sync changed files ──▶  ├─ expo prebuild + pod install + xcodebuild
@@ -24,55 +24,102 @@ The Mac keeps the last three builds per project.
 
 On the Mac:
 
-- Xcode with an iOS simulator runtime (Xcode 26 or 27; Device Hub is supported)
-- Node.js 20 or newer
-- CocoaPods (`brew install cocoapods`)
-- idb_companion for the real-time simulator window (`brew install facebook/fb/idb-companion`)
-- Optional: AXe as a slower fallback for the window (`brew install cameroncooke/axe/axe`)
+- macOS 14 or newer
+- Xcode with an iOS simulator runtime (Xcode 26 or 27; Device Hub is supported). Install Xcode from the App Store yourself; `devbridge-agent setup` does the rest, including the runtime.
+- Homebrew. The one-line installer below installs it if it's missing.
+- Node.js and CocoaPods come with the Homebrew formula. idb_companion, for the real-time simulator window, is installed by `devbridge-agent setup`.
 - Remote Login does not need to be enabled; the agent uses its own port
 
 On the Windows PC:
 
-- Node.js 20 or newer
+- Node.js 20 or newer for Expo and Metro (`npx expo start`). devbridge.exe itself doesn't need Node.
 - Your Expo project using `expo-dev-client`
 - Both machines on the same network (wired is best)
 
 ## Setup
 
-### 1. Install devbridge on both machines
+### 1. Set up the Mac
 
-Copy this folder to each machine, then inside it run:
-
-```bash
-npm install
-npm install -g .
-```
-
-### 2. Start the agent on the Mac
-
-Try it in a terminal first:
+Install the agent with Homebrew:
 
 ```bash
-devbridge agent
+brew install adityaraja338/devbridge/devbridge-agent
 ```
 
-Once it works, run it in the background at login instead:
+Or use the one-line installer. It installs Homebrew if it's missing, then the agent, and runs the next three steps for you:
 
 ```bash
-devbridge install-agent
+curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install.sh | bash
 ```
 
-Both commands print a pairing command with the Mac's IP address and a secret token. Run `devbridge token` to see it again. The token is stored in `~/.devbridge/agent.json`.
+Check the Mac and fix what's missing:
 
-The agent runs as a LaunchAgent inside your logged-in user session, not as a system daemon. That's deliberate: the simulator and code signing both need your session. Keep the Mac logged in (the screen can be locked or off).
+```bash
+devbridge-agent setup
+```
+
+Setup checks that Xcode is installed and selected for command-line builds, that its license is accepted and its first-launch components are installed, that an iOS simulator runtime and an iPhone simulator exist, that CocoaPods and idb_companion are installed, that the agent runs as a service, and that Wake for network access is on. It lists what it can fix and asks before it changes anything. Fixes that need your admin password are marked, and it asks for the password once. It asks separately before downloading the iOS runtime (about 8 GB) and before turning on Wake for network access. It's safe to run again: it only touches what's still missing. `devbridge-agent setup --check` shows what it would do and changes nothing.
+
+Start the agent, now and at every login (setup offers to do this too):
+
+```bash
+brew services start devbridge-agent
+```
+
+The agent runs as you, inside your logged-in session, not as a system daemon. That's deliberate: the simulator and code signing both need your session. Keep the Mac logged in (the screen can be locked or off), and never run `brew services` with `sudo`.
+
+Show the pairing command:
+
+```bash
+devbridge-agent pair
+```
+
+It prints `devbridge pair <mac-ip> <token>` to run on your PC. The token is stored in `~/.devbridge/agent.json`.
+
+### 2. Install devbridge on Windows
+
+In PowerShell (no admin rights needed):
+
+```powershell
+irm https://github.com/adityaraja338/devbridge/releases/latest/download/install.ps1 | iex
+```
+
+It downloads `devbridge-windows-x64.zip` from the latest release and checks its sha256. Then it puts `devbridge.exe` and the simulator window, `devbridge-view.exe`, in `%LOCALAPPDATA%\Programs\devbridge`, and adds that folder to the front of your user PATH.
+
+Or do it by hand: download `devbridge-windows-x64.zip` from the [latest release](https://github.com/adityaraja338/devbridge/releases/latest), unzip it anywhere, and add that folder to your user PATH. The `README.txt` in the zip has the same steps.
+
+Open a new terminal and check that the new command is the one that runs:
+
+```powershell
+Get-Command devbridge
+devbridge --version
+```
+
+`Get-Command` should show `devbridge.exe` in the install folder.
+
+The exes aren't code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click "More info", then "Run anyway". Or unblock them in PowerShell, in the folder with the exes: `Get-ChildItem *.exe | Unblock-File`. install.ps1 does this for you after it checks the download.
+
+**Upgrading.** Run the installer again. It closes a devbridge window started from the install folder first, because Windows can't replace a running exe.
+
+**Coming from the Node CLI.** If you installed devbridge with npm before, both commands are called `devbridge`. install.ps1 puts `devbridge.exe` first in new terminals; if you set PATH by hand, put its folder above `%APPDATA%\npm`. Your pairing, settings and sync cache are shared, so you don't pair again, and the next sync sends only what changed. Then remove the old one:
+
+```powershell
+npm uninstall -g devbridge
+```
+
+**Uninstalling.** Delete `%LOCALAPPDATA%\Programs\devbridge`, and remove that folder from your user PATH (search the Start menu for "Edit environment variables for your account"). To also forget the pairing, delete `%APPDATA%\devbridge`.
+
+**The Node CLI (deprecated).** It still works, but it's removed in 0.7. It needs Node.js 20 or newer and a checkout of this repository. Inside it, run `npm install`, then `npm install -g .`. On Windows it prints a deprecation notice on `--help` and `doctor`. Its `devbridge view` uses the same window, `devbridge-view.exe`, so install that with install.ps1 or build it (see [The simulator window](#the-simulator-window)).
 
 ### 3. Pair from Windows
+
+Run the command `devbridge-agent pair` printed:
 
 ```powershell
 devbridge pair 192.168.1.20 <token>
 ```
 
-The Mac works with one PC at a time: the one that paired last. Other PCs are refused even with the token. Pairing a different PC moves the Mac to it, unless the current PC is connected right now; then add `--force` to take over, and the old PC is disconnected with a message. `devbridge token` on the Mac shows which PC is paired.
+The Mac works with one PC at a time: the one that paired last. Other PCs are refused even with the token. Pairing a different PC moves the Mac to it, unless the current PC is connected right now; then add `--force` to take over, and the old PC is disconnected with a message. `devbridge-agent pair` on the Mac shows which PC is paired.
 
 While `devbridge view`, `run ios`, `logs` or `stream-test` runs, the PC and the Mac exchange a heartbeat every second. If either side stops answering (cable pulled, Wi-Fi dropped, the Mac asleep, the agent stopped), the other notices within about 3 seconds. The window dims and says so, then reconnects by itself when the Mac is back. Terminal commands stop with an error. The Mac ends anything it was running for the PC, such as live views and log streams, but a native build in progress finishes and is cached.
 
@@ -94,6 +141,58 @@ npx expo start --dev-client
 # in a second terminal:
 devbridge doctor
 ```
+
+## The Mac agent
+
+### Mac commands
+
+| Command | What it does |
+|---|---|
+| `devbridge-agent setup` | Check this Mac and fix what's missing, after asking |
+| `devbridge-agent setup --check` | Only show what setup would fix |
+| `devbridge-agent setup --yes` | Fix without asking; add `--download` to also download the iOS runtime |
+| `devbridge-agent doctor` | Run every check and change nothing, including disk space, what happens after a restart, and whether Simulator or Device Hub is open |
+| `devbridge-agent status` | Whether the agent is running, its version, port, uptime, what started it, the log path, the paired PC and keep-awake |
+| `devbridge-agent pair` | Show the command to run on your PC, and which PC is paired |
+| `devbridge-agent serve` | Run the agent in this terminal (`--port N` for another port) |
+| `devbridge-agent install` | Without Homebrew: run the agent at login as a LaunchAgent (`--port N` for another port) |
+| `devbridge-agent uninstall` | Remove that LaunchAgent |
+| `devbridge-agent logs` | Show the last 50 lines of the agent's log (`-n N` for more, `-f` to keep following) |
+| `devbridge-agent clean` | Free disk space (see below) |
+| `devbridge-agent token` | Print the pairing token and the Mac's addresses |
+| `--json` | Machine-readable output for `pair`, `status`, `token`, `setup --check`, `doctor` and `clean` |
+
+`devbridge-agent clean` shows what it would delete and how much space that frees, then asks. It removes old builds (keeping the newest one per project), the build folders of projects not used in 14 days, and simulators whose runtime is gone. `--projects` also removes whole idle projects (the next run syncs and builds again), and `--xcode-derived-data` also empties `~/Library/Developer/Xcode/DerivedData`. `--keep-builds N` and `--idle-days N` change the limits, and `--dry-run` only shows the list. It won't run while a build or sync is going on, unless you add `--force`.
+
+### Without Homebrew
+
+You need Node.js 20 or newer. From a checkout of this repository on the Mac, run `npm install`, then:
+
+```bash
+node bin/devbridge-agent.js setup
+node bin/devbridge-agent.js install
+```
+
+`install` adds a LaunchAgent (`~/Library/LaunchAgents/com.devbridge.agent.plist`) that starts the agent at login, and `uninstall` removes it. `install` refuses when Homebrew already manages the agent, since two agents would fight over the port.
+
+### Moving from `devbridge install-agent`
+
+Your token, pairing and build caches stay in `~/.devbridge`, so the PC doesn't need to pair again.
+
+1. `brew install adityaraja338/devbridge/devbridge-agent`.
+2. Remove the old `com.devbridge.agent` LaunchAgent: `devbridge-agent uninstall`. (A devbridge older than 0.6 can do the same with `devbridge uninstall-agent`; from 0.6 that command no longer works.)
+3. `devbridge-agent setup`.
+
+If you skip step 2, `setup` finds the old LaunchAgent once Homebrew manages the agent and offers to remove it. Then run `brew services restart devbridge-agent`, and `devbridge-agent status` should say it was started by brew.
+
+Since 0.6, `devbridge agent`, `devbridge install-agent`, `devbridge uninstall-agent` and `devbridge token` only say that the command runs on the Mac and how to install `devbridge-agent`, then exit with an error. Use the `devbridge-agent` commands above instead.
+
+### Keeping the Mac reachable
+
+- The agent keeps the Mac awake while a PC is connected and while a sync or build runs, and lets it sleep 2 minutes after the last one ends. `devbridge-agent status` shows it as Keep-awake.
+- This stops idle sleep only. A MacBook with its lid closed and no external display still sleeps.
+- Turn on Wake for network access (setup offers to), so the PC can reach the Mac while it sleeps.
+- After a restart with FileVault on, the Mac waits at the unlock screen, and the agent starts only once you log in. Without FileVault, automatic login brings it back by itself. `devbridge-agent doctor` warns about both.
 
 ## Daily use
 
@@ -141,14 +240,13 @@ The window is a native Windows app (`desktop/`, written in Rust). Each window sh
 - `devbridge view --device "iPhone 16e"` brings that device's window to the front if it's open. If not, it asks whether to switch your most recent window to it (which shuts that window's simulator down on the Mac) or open a new window. `--new-window` and `--replace` answer for you.
 - Picking a different device in a window's device list asks the same question in a popup. Picking one that's already open in another window brings that window forward. It decodes the video with Windows' hardware decoder straight into the GPU and draws with Direct3D, so it uses very little CPU.
 
-Build it once on the PC (needs [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools):
+install.ps1 and the release zip include the window. To build it yourself (needs [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools), run this in PowerShell from the root of a checkout:
 
 ```powershell
-cd desktop
-cargo build --release
+cargo build --release -p devbridge-view
 ```
 
-Until it's built, `devbridge view` falls back to the older browser window (Edge or Chrome in app mode). `devbridge view --browser` always uses the browser window.
+The exe lands in `target\release`. `devbridge.exe` looks for the window next to itself, or at the path in `DEVBRIDGE_VIEW_EXE`. The Node CLI also looks in the install folder and in the checkout's `target\release`. The older browser window is gone since 0.6.
 
 ### How it works
 
@@ -188,7 +286,7 @@ Several windows can watch the same simulator; they share one stream. The compani
 
 ### Fallback mode
 
-If idb_companion isn't installed or can't start, the window switches to the older AXe mode automatically and says why. That mode is much slower: around 10 frames per second, and drags are sent as one swipe when you release the mouse.
+If the live video can't start, the window switches to a fallback mode automatically and says why. It shows simctl screenshots, a few frames per second, and drags are sent as one swipe when you release the mouse. Touch and typing in that mode still go through idb_companion, so without idb_companion the window is view-only.
 
 Current limits in live mode: pinch and other two-finger gestures aren't supported yet, and typing uses a US keyboard layout.
 
@@ -215,23 +313,43 @@ To skip more files, add a `.devbridgeignore` file at the project root with one p
 
 ## Troubleshooting
 
+**Start with the Mac's own checks.** `devbridge-agent status` says whether the agent is running, and `devbridge-agent doctor` checks everything else. The agent's log is at `~/Library/Logs/devbridge-agent.log`; `devbridge-agent logs -f` follows it.
+
+**Updating the agent.** Run `brew upgrade devbridge-agent && brew services restart devbridge-agent`. `devbridge-agent status` tells you when the running agent is older than the installed one.
+
+**"Another devbridge agent is already running."** Only one agent runs at a time, so a second one (say, `devbridge-agent serve` in a terminal while brew services runs it) says which one is running and exits. Use the running one, or stop it first (`brew services stop devbridge-agent`). If the port is used by another program instead, stop that program or give the agent another port with `--port`.
+
+**The service doesn't start, or starts in the wrong place.** Never run `brew services` with `sudo`: the agent must run as you, in your login session. Starting it over SSH can also put it in a session without access to the screen, so run `brew services start devbridge-agent` from a terminal on the Mac's own desktop. `devbridge-agent doctor` reports when the service is loaded but not answering.
+
 **The window stays on "waiting for the screen" in live mode.** Quit Device Hub or Simulator on the Mac; the window also tells you when it detects one of them. If that's not it, check `~/Library/Logs/devbridge-agent.log` on the Mac for lines starting with `live:`, which include idb_companion's own messages.
 
 **Touches don't land.** Make sure the Mac's agent and idb_companion are up to date (`brew upgrade idb-companion`), since Xcode releases change the input path. The agent log records each HID error.
 
-**The simulator window says "view only".** AXe isn't installed on the Mac, or the agent can't find it. Install it with `brew install cameroncooke/axe/axe`, then restart the agent (`devbridge install-agent` again).
+**Touches and typing do nothing in fallback mode.** idb_companion isn't installed on the Mac, or can't start. Run `devbridge-agent setup` on the Mac (or `brew install facebook/fb/idb-companion`), then restart the agent (`brew services restart devbridge-agent`).
 
-**The window shows no picture.** Run `devbridge stream-test` on Windows. It checks the live stream without the window and prints what the Mac reports. If AXe starts but sends no frames, the agent switches to slower simctl screenshots after 8 seconds, so you still get a picture (touch keeps using AXe). The Mac logs every stream event to `~/Library/Logs/devbridge-agent.log`.
+**The window shows no picture.** Run `devbridge stream-test` on Windows. It checks the fallback stream (simctl screenshots) without the window and prints what the Mac reports. The Mac logs every stream event to `~/Library/Logs/devbridge-agent.log`.
 
-**The window stays on "Connecting".** Run `devbridge doctor`, and make sure you're logged in on the Mac (the agent runs in your user session).
+**The window stays on "Connecting".** Run `devbridge doctor`, and make sure you're logged in on the Mac (the agent runs in your user session). On the Mac, `devbridge-agent status` shows whether the agent is running.
 
 **"The Mac can't reach Metro."** Check the firewall rule, that Windows calls the network Private, and that Metro is running. `devbridge doctor` tests this from the Mac's side.
 
+**"The Mac can't reach Metro (EHOSTUNREACH)", but the app loads.** macOS's Local Network privacy is keeping the agent off your network (the simulator's apps have their own permission). On the Mac, turn on **node** in System Settings › Privacy & Security › Local Network, then run `brew services restart devbridge-agent`.
+
 **The app opens but shows the dev client launcher.** Metro probably wasn't reachable when it launched. Fix the connection, then run `devbridge run ios` again (it won't rebuild).
 
-**CocoaPods errors about encoding or Ruby.** The agent sets a UTF-8 locale. If you use rbenv or asdf for Ruby, put its shims first by setting `DEVBRIDGE_EXTRA_PATH` in the LaunchAgent plist at `~/Library/LaunchAgents/com.devbridge.agent.plist`, then run `devbridge install-agent` again.
+**CocoaPods errors about encoding or Ruby.** The agent sets a UTF-8 locale. If you use rbenv or asdf for Ruby, put its shims first on the agent's PATH with an `extraPath` entry in `~/.devbridge/agent.json`, next to the token (use full paths; `~` isn't expanded):
 
-**The Mac still freezes.** Run `devbridge doctor`. Below about 25 GB free disk, macOS struggles to swap. Remove old simulators with `xcrun simctl delete unavailable`, old runtimes in Xcode > Settings > Components, and old Xcode caches in `~/Library/Developer/Xcode/DerivedData`. Keep Xcode's own window closed; devbridge doesn't need it.
+```json
+{
+  "token": "…",
+  "port": 7878,
+  "extraPath": ["/Users/you/.rbenv/shims"]
+}
+```
+
+Then run `brew services restart devbridge-agent`. Without Homebrew, you can instead run `DEVBRIDGE_EXTRA_PATH=$HOME/.rbenv/shims devbridge-agent install`, which puts it in the LaunchAgent and restarts the agent.
+
+**The Mac still freezes, or runs out of disk.** Run `devbridge-agent doctor`. Below about 25 GB free disk, macOS struggles to swap. `devbridge-agent clean` removes old builds, idle build folders and dead simulators; add `--xcode-derived-data` to also empty Xcode's own `~/Library/Developer/Xcode/DerivedData`. Old runtimes are removed in Xcode > Settings > Components. Keep Xcode's own window closed; devbridge doesn't need it.
 
 **Something failed during a build.** The full log of every run is saved on the Mac, and its path is printed at the end of a failed run. The agent's own log is at `~/Library/Logs/devbridge-agent.log`.
 
@@ -245,4 +363,4 @@ The live view is built on Meta's [idb](https://github.com/facebook/idb) (MIT Lic
 
 ## What's next
 
-Pinch and two-finger gestures, rotation, and an installer for the native window.
+Pinch and two-finger gestures, pairing with a short code instead of an IP address and token, and a signed Windows installer that updates itself.

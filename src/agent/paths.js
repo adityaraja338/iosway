@@ -1,0 +1,41 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { agentHome } from './state.js';
+
+// Read once at import, like agentHome: tests set the env before importing.
+const home = os.homedir();
+
+export const LOG_FILE = process.env.DEVBRIDGE_LOG_FILE || path.join(home, 'Library', 'Logs', 'devbridge-agent.log');
+export const STATUS_FILE = path.join(agentHome, 'agent-status.json');
+export const LAUNCH_AGENTS_DIR = path.join(home, 'Library', 'LaunchAgents');
+export const LEGACY_LABEL = 'com.devbridge.agent';
+// The launchd label `brew services` gives the agent: sh.brew.<formula> in newer
+// Homebrew, homebrew.mxcl.<formula> before. Both are recognised; the first is
+// the current one.
+export const BREW_LABELS = ['sh.brew.devbridge-agent', 'homebrew.mxcl.devbridge-agent'];
+export const isBrewLabel = (label) => BREW_LABELS.includes(label);
+// The brew service's plist in ~/Library/LaunchAgents, or null when brew hasn't
+// written one (`brew services start` has never run).
+export const brewPlist = () => BREW_LABELS.map((l) => path.join(LAUNCH_AGENTS_DIR, `${l}.plist`)).find((f) => fs.existsSync(f)) || null;
+
+// 501 is the first user account on a Mac; only matters off macOS (tests).
+export const uid = () => process.getuid?.() ?? 501;
+
+export const isMac = () => process.platform === 'darwin' || Boolean(process.env.DEVBRIDGE_FAKE_TOOLS);
+
+function realPath(file) {
+  try {
+    return fs.realpathSync(file).replace(/\\/g, '/');
+  } catch {
+    return '';
+  }
+}
+
+// brew links bin/devbridge-agent into its prefix; the real file lives in the Cellar.
+// This module is checked too, for callers not started from the bin (tests, REPL).
+export function installedViaBrew() {
+  const marker = '/Cellar/devbridge-agent/';
+  return [process.argv[1], fileURLToPath(import.meta.url)].some((f) => f && realPath(f).includes(marker));
+}

@@ -66,22 +66,22 @@ When explaining this to the user, be direct and brief; they understand it now, a
 ```
 Windows PC                                                Mac mini
 ──────────                                                ────────
-editor, Metro :8081 (Expo dev server),                    devbridge agent (Node, LaunchAgent, port 7878)
+editor, Metro :8081 (Expo dev server),                    devbridge-agent (Node, brew service, port 7878)
 Android emulator, backend                                   ├─ project mirror ~/.devbridge/projects/<id>/src
                                                             ├─ JS deps install (from lockfile)
 devbridge CLI (Node)                                        ├─ native build: expo prebuild → pod install → xcodebuild
  ├─ run ios ──── HTTP: sync, build, install, launch ──────▶ ├─ simctl / devicectl: boot, install, launch, settings
  ├─ logs, sim, doctor, stream-test ─── HTTP ──────────────▶ ├─ live view: idb_companion per simulator (gRPC)
- └─ view: local server 127.0.0.1                            │    ├─ video_stream (H.264 from the simulator framebuffer)
-      └─ Edge app window (viewer.html)                      │    └─ hid (touch, keys, buttons)
-           ├─ WebSocket /api/live ──── relay ─── WS /live ─▶│
-           │    ◀── H.264 frames      input events ──▶      └─ fallback view: AXe MJPEG / simctl screenshots
-           └─ HTTP /api/* (fallback stream, screenshots, settings)
+ └─ view: starts devbridge-view.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
+      └─ native window (Direct3D, hardware H.264 decode)    │    └─ hid (touch, keys, buttons)
+           ├─ WebSocket /live, direct ─────────────────────▶│
+           │    ◀── H.264 frames      input events ──▶      └─ fallback view: simctl screenshots    
+           └─ HTTP (fallback stream, screenshots, settings)
 
 iOS dev build in the simulator loads JS from Metro on the PC: http://<pc-ip>:8081
 ```
 
-**Language and runtime:** Node.js 20+ on both machines, ES modules, one npm package (`devbridge`) installed globally on both. Node was chosen because every Expo developer already has it on both machines, and it lets one codebase serve as both the Mac agent and the Windows client.
+**Language and runtime:** Node.js 20+ on both machines, ES modules, one npm package (`devbridge`) with two commands. Since 0.5.0 the Mac gets `devbridge-agent`, installed by a Homebrew formula from the packed release tgz (`packaging/homebrew/`, `install.sh`); Windows gets `devbridge` with `npm install -g .` from a checkout. Node was chosen because every Expo developer already has it on both machines, and it lets one codebase serve as both the Mac agent and the Windows client.
 
 **Dependencies:** `tar` (sync bundles), `ws` (WebSockets), `@grpc/grpc-js` and `@grpc/proto-loader` (talking to idb_companion). Mac-side tools it shells out to: Xcode command-line tools (`xcodebuild`, `xcrun simctl`, `plutil`), CocoaPods, npm/yarn/pnpm/bun, `idb_companion` (live view), and optionally `axe` (fallback view).
 
@@ -91,7 +91,18 @@ iOS dev build in the simulator loads JS from Metro on the PC: http://<pc-ip>:808
 
 ```
 bin/devbridge.js            CLI entry; prints errors (and stack with DEVBRIDGE_DEBUG=1)
-src/cli.js                  All commands, argument parsing (node:util parseArgs), terminal output
+bin/devbridge-agent.js      Mac agent command entry (devbridge-agent)
+src/cli.js                  Windows commands, argument parsing (node:util parseArgs), terminal output;
+                            on the Mac the old agent commands forward to devbridge-agent until 0.6
+src/agent/cli.js            devbridge-agent: serve, token, pair, status, logs; loads the others
+src/agent/setup.js          devbridge-agent setup (check, ask, sudo once, fix) and doctor
+src/agent/checks.js         The setup/doctor checks, as data: probe, fix commands, manual hints
+src/agent/service.js        devbridge-agent install/uninstall: the non-brew LaunchAgent (com.devbridge.agent)
+src/agent/clean.js          devbridge-agent clean: old builds, idle DerivedData, unavailable simulators
+src/agent/awake.js          Keeps the Mac awake (caffeinate -i) while a PC is connected or a build runs
+src/agent/paths.js          Log file, status file, LaunchAgent labels and folder, isMac, installedViaBrew
+src/agent/runtime.js        The running agent's status file (pid, port, manager, busy, awake)
+src/agent/macinfo.js        Mac probes: macOS and Xcode versions, developer dir, free disk
 src/common.js               Version, ports, ignore rules, lockfile→install command table, hashing,
                             glob→regex, safe-path checks, colours, concurrency helper
 src/agent/server.js         Mac HTTP server, auth, routes, sync, run pipeline, sim actions, logs,
@@ -102,22 +113,21 @@ src/agent/sim.js            simctl wrappers: list, resolve, boot, install, launc
                             location, push, screenshot, erase; showUI() opens Device Hub or Simulator
 src/agent/build.js          Dependency install, native fingerprint, prebuild/pods/xcodebuild, build cache,
                             reading the built app's Info.plist
-src/agent/launchd.js        Installs/removes the LaunchAgent (com.devbridge.agent)
-src/agent/screen.js         Fallback view: AXe MJPEG stream hub, structural JPEG splitter, screenshot
-                            fallback, coordinate mapping, AXe input commands
+src/agent/screen.js         Fallback view: simctl screenshot stream hub, structural JPEG splitter,
+                            coordinate mapping, input over idb_companion HID (AXe removed in 0.6)
 src/agent/live.js           Live view: idb_companion lifecycle, H.264 access-unit assembly, shared
                             sessions, GOP cache, backpressure, live HID input, keyboard mapping
 src/client/config.js        Windows config (%APPDATA%\devbridge\config.json: host, port, token)
 src/client/http.js          HTTP client to the agent; finds the PC's own IP as seen by the Mac
 src/client/sync.js          Project discovery, project id, prebuild-mode detection, file listing,
                             hash cache, manifest exchange, tar.gz upload
-src/client/view.js          Local viewer server, API proxy, WebSocket relay, opens the app window
-src/client/viewer.html      The simulator window (HTML/CSS/JS): live decoder, fallback decoder, input
+desktop/                    The simulator window (Rust, devbridge-view.exe): live decoder, fallback decoder,
+                            input. It replaced the browser window (view.js, viewer.html), removed in 0.6
 proto/idb.proto             Vendored from facebook/idb (MIT), unchanged apart from a header comment
 README.md                   User-facing setup and usage documentation
 ```
 
-There is **no automated test suite in the package**. All testing so far used throwaway fake tools in a scratch directory (section 12). Creating a real test suite is a priority.
+The automated test suite is in `test/` (`npm test`). It runs the real agent against fake Mac tools in `test/fakes/`, so it works on Windows and Linux; CI also runs a macOS job that installs the Homebrew formula.
 
 ---
 
@@ -125,7 +135,7 @@ There is **no automated test suite in the package**. All testing so far used thr
 
 ### Pairing and transport
 
-- `devbridge agent` (or the LaunchAgent) listens on `0.0.0.0:7878` over plain HTTP. On first start it generates a random token (24 bytes, base64url) and saves it in `~/.devbridge/agent.json` with mode 0600.
+- `devbridge-agent serve` (normally run by `brew services`) listens on `0.0.0.0:7878` over plain HTTP. On first start it generates a random token (24 bytes, base64url) and saves it in `~/.devbridge/agent.json` with mode 0600.
 - `devbridge pair <mac-ip> <token>` on Windows checks `/health` and `/info`, then saves `{host, port, token}`.
 - Every request except `GET /health` needs `Authorization: Bearer <token>`, compared in constant time.
 - There's no TLS and no discovery: the user types the Mac's IP. Bonjour was proposed but not built.
@@ -163,14 +173,13 @@ There is **no automated test suite in the package**. All testing so far used thr
 - **`devbridge devices`:** lists simulators.
 - **`devbridge sim <action>`:** `boot`, `shutdown`, `erase`, `show`, `dark`, `light`, `url <link>`, `location <lat,lon|clear>`, `push [payload.json]` (uses the last-run bundle id), `screenshot [file]`.
 - **`devbridge logs [--all]`:** `simctl spawn <udid> log stream --style compact`, filtered by default to `process == "<CFBundleExecutable>"` from the last run.
-- **`devbridge doctor`:** checks pairing, agent version, macOS, Xcode, Device Hub presence, CocoaPods, idb_companion, AXe, whether Device Hub/Simulator is open, Node, RAM (warns at ≤8 GB), free disk (warns under 25 GB, a likely cause of the original freezes), local Metro, Metro reachability from the Mac (prints the Windows Firewall command if it fails), and project mode.
-- **`install-agent` / `uninstall-agent`:** manage the LaunchAgent.
-- **`token`:** reprints the pairing command.
+- **`devbridge doctor`:** checks pairing, agent version, macOS, Xcode, Device Hub presence, CocoaPods, idb_companion, whether Device Hub/Simulator is open, Node, RAM (warns at ≤8 GB), free disk (warns under 25 GB, a likely cause of the original freezes), local Metro, Metro reachability from the Mac (prints the Windows Firewall command if it fails), and project mode.
+- **On the Mac, `devbridge-agent`:** `setup` and `doctor` (check and fix Xcode, the runtime, CocoaPods, idb_companion, the service), `status`, `pair` and `token` (reprint the pairing command), `serve`, `install`/`uninstall` (a LaunchAgent without Homebrew), `logs` and `clean`. The old `devbridge agent`, `install-agent`, `uninstall-agent` and `token` forward to it on the Mac until 0.6.
 - **`sync`:** syncs without building.
 
 ### Why it runs as a LaunchAgent
 
-The agent runs as a LaunchAgent (`~/Library/LaunchAgents/com.devbridge.agent.plist`; `RunAtLoad`, `KeepAlive`, `ProcessType Interactive`, log at `~/Library/Logs/devbridge-agent.log`), not a system LaunchDaemon. The simulator needs the user's GUI session, and code signing needs the user's login keychain. The plist sets PATH (Homebrew paths plus Node's folder) and `LANG=en_US.UTF-8`, which CocoaPods requires.
+The agent runs as a LaunchAgent, not a system LaunchDaemon: `homebrew.mxcl.devbridge-agent` from the formula's `service` block (`brew services start devbridge-agent`), or `com.devbridge.agent` from `devbridge-agent install` without Homebrew. Both use `KeepAlive {SuccessfulExit: false}`, `ProcessType Interactive` and the log at `~/Library/Logs/devbridge-agent.log`. The simulator needs the user's GUI session, and code signing needs the user's login keychain. `agentEnv()` in `exec.js` puts `DEVBRIDGE_EXTRA_PATH`, `agent.json` `extraPath`, the Homebrew paths and Node's folder first on PATH and sets `LANG=en_US.UTF-8`, which CocoaPods requires. Only one agent runs: a second `serve` exits when one answers `/health`, and `install` refuses when Homebrew manages the agent.
 
 ---
 
@@ -186,9 +195,11 @@ The agent runs as a LaunchAgent (`~/Library/LaunchAgents/com.devbridge.agent.pli
 
 ## 8. Phase 2: the simulator window on Windows
 
-`devbridge view [--device <name>] [--quality sharp|balanced|light] [--no-open] [--port N]`.
+`devbridge view [--device <name>] [--quality sharp|balanced|light] [--port N]`.
 
 ### The Windows side
+
+**Since 0.6 this browser window is gone.** `devbridge view` starts the native window, `devbridge-view.exe` (Rust, `desktop/`), which connects to the agent directly and decodes with Windows' hardware decoder. `--no-open` and `--browser` were removed. The rest of this section describes the 0.3 browser window.
 
 - The CLI starts a local HTTP server on `127.0.0.1` (random port) with a random session key. It serves `viewer.html` and proxies a fixed allowlist of `/api/*` calls to the Mac, adding the pairing token. The page never sees the token.
 - Requests must carry the session key (`x-devbridge-key` header or `k` query parameter), which stops other local programs and web pages from driving the simulator.
@@ -233,7 +244,7 @@ The agent runs as a LaunchAgent (`~/Library/LaunchAgents/com.devbridge.agent.pli
 - **Text (paste):** converted on the Mac to key presses using a US layout table (letters, digits, shifted symbols, newline, tab). Characters outside the table are skipped, with a warning.
 - Every HID error is logged and sent to the window as a toast.
 
-**Window decoding (`viewer.html`):**
+**Window decoding (`viewer.html`, the 0.3 browser window; removed in 0.6):**
 - `VideoDecoder` (WebCodecs) configured from the keyframe's SPS: codec string `avc1.PPCCLL` from profile, constraints and level; **no `description`, so the decoder expects Annex B**; `optimizeForLatency: true`; `hardwareAcceleration: 'prefer-hardware'`. Each frame is drawn to a canvas in a CSS phone frame sized to the frame's aspect.
 - If the decode queue exceeds 6, deltas are dropped until the next keyframe.
 - Three decoder errors in a row, or a `fatal` message, or a WebSocket that never opens, switches the window to fallback mode with a toast explaining why. Browsers without WebCodecs go straight to fallback.
@@ -254,7 +265,7 @@ The agent runs as a LaunchAgent (`~/Library/LaunchAgents/com.devbridge.agent.pli
 
 ### Fallback mode: AXe and screenshots (`screen.js`)
 
-This was the first viewer (0.2.x), kept as an automatic fallback.
+This was the first viewer (0.2.x), kept as an automatic fallback. **Since 0.6 AXe is gone:** the fallback streams simctl screenshots only, and its input goes through idb_companion's HID service like the live view. The notes below are the history.
 
 - **Video:** `axe stream-video --udid <u> --fps 30 --format mjpeg`, split into JPEGs and re-served to the window as `multipart/x-mixed-replace` with `Content-Length` per part. The window parses parts by `Content-Length` and decodes with `createImageBitmap`, falling back to an `<img>` decode.
 - **Watchdog:** if AXe sends no frames for 8 s, it's force-killed (SIGTERM, then SIGKILL after 1.5 s) and the stream switches to `simctl io screenshot --type=jpeg` in a loop, capped at about 6 fps.
@@ -298,11 +309,10 @@ This was one of the user's two core needs and was designed early but never imple
 | Firewall blocks 8081 or the network is Public | App opens on the dev-client launcher; `doctor` reports the Mac can't reach Metro |
 | Mac logged out, or asleep | Agent unreachable or simulator unavailable |
 | Device Hub/Simulator open on the Mac showing the simulator | Live view gets no picture (warning after 6 s) |
-| idb_companion missing or incompatible with Xcode | Window falls back to AXe mode (slow, release-only drags) |
-| AXe missing too | Fallback is view-only via simctl screenshots |
+| idb_companion missing or incompatible with Xcode | Window falls back to simctl screenshots, view-only (input needs idb_companion) |
 | Low disk on the Mac (under ~25 GB) | macOS can swap badly and freeze; `doctor` warns |
 | Prebuild needs interactive input | Fails under `CI=1`; the error appears in the run output |
-| CocoaPods/Ruby issues (rbenv/asdf) | Set `DEVBRIDGE_EXTRA_PATH` in the plist, reinstall the agent |
+| CocoaPods/Ruby issues (rbenv/asdf) | Add `extraPath` to `~/.devbridge/agent.json` and restart the service |
 | Non-US keyboard layouts, emoji, non-ASCII paste | Characters outside the US table are skipped |
 | Pinch, rotate or other multi-finger gestures | Not supported |
 | Device rotation | No control from the window; coordinate swap only follows the frame's aspect |
@@ -340,7 +350,7 @@ This was one of the user's two core needs and was designed early but never imple
   - Shift+A, typed text ("Hi!" → the correct shifted codes), buttons and scrolls all map correctly; an invalid button is rejected.
   - "idb_companion missing" produces a `fatal` message, and the WebSocket closes with code 1011.
   - The companion is killed when the agent stops.
-- **Never executed:** `viewer.html` in a real browser; the WebCodecs decode path; Edge app-window launching; the real `idb_companion`; the real AXe; real `xcrun`/`xcodebuild` beyond what the user ran.
+- **Never executed:** `viewer.html` in a real browser; the WebCodecs decode path; Edge app-window launching (all three removed in 0.6 with the browser window); the real `idb_companion`; the real AXe; real `xcrun`/`xcodebuild` beyond what the user ran.
 
 The fake harness (scripts under `/home/claude/t` in the original session) **wasn't shipped**. Rebuilding it as a proper test suite is recommended (section 14).
 
@@ -379,7 +389,7 @@ These are suggestions to evaluate, not commitments.
 
 **Packaging and UX**
 - A packaged Windows app (Tauri/WebView2 or WinUI 3) with a tray icon, auto-start, and device and build status. Replace the terminal-bound `devbridge view`.
-- A one-command Mac installer that checks and installs Xcode CLI tools, CocoaPods, idb_companion and Node, and sets up the LaunchAgent.
+- A one-command Mac installer that checks and installs Xcode CLI tools, CocoaPods, idb_companion and Node, and sets up the LaunchAgent. (Done in 0.5.0: the brew formula, `install.sh` and `devbridge-agent setup`; installing Xcode itself is still manual.)
 - Bonjour/mDNS discovery and pairing by short code instead of typing IP and token.
 - Watch mode, so syncing happens continuously instead of only on `run ios`.
 - Integration with editors (a VS Code extension with Run on iOS, logs and simulator panel).
@@ -398,12 +408,12 @@ These are suggestions to evaluate, not commitments.
 
 ## 15. Glossary
 
-- **Agent:** the devbridge process on the Mac (`devbridge agent`, normally a LaunchAgent).
+- **Agent:** the devbridge process on the Mac (`devbridge-agent serve`, normally run by `brew services`).
 - **Prebuild mode / CNG:** Expo's Continuous Native Generation; `ios/` is generated by `expo prebuild` (on the Mac here) rather than committed.
 - **Fingerprint:** a hash of everything affecting the native binary; decides whether to rebuild.
 - **Device Hub:** Xcode 27's replacement for Simulator.app (`com.apple.dt.Devices`).
 - **idb / idb_companion:** Meta's iOS automation tool; the companion is its macOS gRPC server.
-- **AXe:** an open-source simulator automation CLI built on idb's frameworks; used for the fallback view.
+- **AXe:** an open-source simulator automation CLI built on idb's frameworks; used for the fallback view until 0.6.
 - **Indigo / dtuhidd:** the two simulator input paths; Indigo before Xcode 27, `dtuhidd` from Xcode 27.
 - **Annex B, NAL, access unit, IDR, SPS/PPS, GOP:** H.264 byte-stream format and its parts: start-code-delimited units, a whole frame, a keyframe, the stream parameter sets, and the frames from one keyframe to the next.
 - **WebCodecs:** the browser API for hardware video decoding (`VideoDecoder`).

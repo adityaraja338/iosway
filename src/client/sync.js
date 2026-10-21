@@ -33,7 +33,7 @@ export function detectCng(root) {
   }
 }
 
-function makeIgnore(root, { cng }) {
+export function makeIgnore(root, { cng }) {
   const atRoot = new Set(IGNORE_AT_ROOT);
   if (cng) atRoot.add('ios');
   const patterns = [];
@@ -53,7 +53,7 @@ function makeIgnore(root, { cng }) {
   };
 }
 
-async function listFiles(root, ignore) {
+export async function listFiles(root, ignore) {
   const files = [];
   const stack = [''];
   while (stack.length) {
@@ -93,7 +93,11 @@ export async function syncProject(cfg, root, { cng, log = () => {} }) {
   fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
   fs.writeFileSync(cacheFile, JSON.stringify(nextCache));
 
-  const { need, deleted } = await requestJson(cfg, 'POST', '/sync/manifest', { json: { project: id, files: manifest } });
+  const answer = await requestJson(cfg, 'POST', '/sync/manifest', { json: { project: id, files: manifest } });
+  // Only files from the manifest are sent, whatever the agent asks for, so a path
+  // like "../x" or "C:\x" can't take a file from outside the project.
+  const need = answer.need.filter((rel) => Object.hasOwn(manifest, rel));
+  const { deleted } = answer;
   if (need.length) {
     log(`Uploading ${need.length} changed file${need.length === 1 ? '' : 's'}`);
     const stream = tar.c({ gzip: true, cwd: root, portable: true }, need);

@@ -2,10 +2,11 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DEFAULT_METRO_PORT, DEFAULT_PORT, VERSION, color } from './common.js';
+import { DEFAULT_METRO_PORT, DEFAULT_PORT, PROTOCOL, VERSION, color } from './common.js';
 import { configDir, loadConfig, newClientId, requireConfig, saveConfig } from './client/config.js';
-import { localAddressTo, readBody, request, requestJson } from './client/http.js';
+import { agentProtocol, localAddressTo, macTooOld, protocolProblem, readBody, request, requestJson } from './client/http.js';
 import { holdSession } from './client/session.js';
 import { detectCng, findProjectRoot, projectId, syncProject } from './client/sync.js';
 
@@ -19,13 +20,13 @@ async function stayConnected(cfg, whenLost) {
   });
 }
 
+// How long a command whose connection just broke waits for the session to report
+// the Mac lost (as LOSS_GRACE in crates/cli/src/cmd/mod.rs).
+const lossGrace = () => new Promise((resolve) => setTimeout(resolve, 1500));
+
 const HELP = `devbridge ${VERSION} — use your Mac's iOS Simulator from Windows
 
-On the Mac:
-  devbridge agent [--port 7878]     Run the agent in this terminal
-  devbridge install-agent           Run the agent in the background at login
-  devbridge uninstall-agent         Remove the background agent
-  devbridge token                   Show the pairing command again
+On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-agent (see README)
 
 On Windows (inside your Expo project):
   devbridge pair <mac-ip> <token>   Connect this PC to the Mac (the Mac works with one PC)
@@ -55,17 +56,19 @@ On Windows (inside your Expo project):
       --replace                     Switch the most recent window to it without asking
                                     (shuts down that window's simulator on the Mac)
       --quality <q>                 sharp | balanced (default) | light
-      --browser                     Use the browser window instead of the native app
-      --no-open                     Print the browser window's link instead of opening it
 `;
+
+// devbridge.exe (crates/cli) replaces this CLI on Windows. Shown on --help and doctor only.
+export const DEPRECATION = '! The Node CLI is deprecated and will be removed in 0.7 (M4). Install devbridge.exe: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
+
+function deprecationNotice() {
+  if (process.platform === 'win32') console.error(color.yellow(DEPRECATION));
+}
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   switch (cmd) {
-    case 'agent': return agentCmd(rest);
-    case 'install-agent': return installAgentCmd();
-    case 'uninstall-agent': return uninstallAgentCmd();
-    case 'token': return tokenCmd();
+    case 'agent': case 'install-agent': case 'uninstall-agent': case 'token': return macCmd(cmd);
     case 'pair': return pairCmd(rest);
     case 'doctor': return doctorCmd(rest);
     case 'devices': return devicesCmd(rest);
@@ -76,45 +79,20 @@ export async function main(argv) {
     case 'view': return viewCmd(rest);
     case 'stream-test': return streamTestCmd(rest);
     case '-v': case '--version': return console.log(VERSION);
+    case '--help':
+      deprecationNotice();
+      return console.log(HELP);
     default: console.log(HELP);
   }
 }
 
 // ---- Mac side -------------------------------------------------------------
 
-async function agentCmd(args) {
-  const { values } = parseArgs({ args, options: { port: { type: 'string' } } });
-  const { startAgent } = await import('./agent/server.js');
-  startAgent({ port: values.port });
-}
-
-async function installAgentCmd() {
-  const { installLaunchAgent } = await import('./agent/launchd.js');
-  const { plistPath, logPath } = await installLaunchAgent();
-  console.log(color.green('Agent installed and started.'));
-  console.log(`  LaunchAgent: ${plistPath}\n  Log: ${logPath}`);
-  await tokenCmd();
-}
-
-async function uninstallAgentCmd() {
-  const { uninstallLaunchAgent } = await import('./agent/launchd.js');
-  const { plistPath } = await uninstallLaunchAgent();
-  console.log(`Removed ${plistPath}`);
-}
-
-async function tokenCmd() {
-  const os = await import('node:os');
-  const { loadAgentConfig } = await import('./agent/state.js');
-  const { pairedClient } = await import('./agent/clients.js');
-  const cfg = loadAgentConfig();
-  const addrs = Object.values(os.networkInterfaces()).flat()
-    .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
-  const paired = pairedClient();
-  if (paired) console.log(`\nPaired PC: ${paired.name} (since ${paired.pairedAt}). Pairing another PC replaces it.`);
-  console.log('\nPair from your Windows PC with:');
-  for (const a of addrs.length ? addrs : ['<mac-ip>']) {
-    console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${cfg.port !== DEFAULT_PORT ? ` --port ${cfg.port}` : ''}`));
-  }
+// The Mac agent is its own command (devbridge-agent, from Homebrew). The old
+// names only say where it went, on every platform (no forwarding since 0.6).
+function macCmd(cmd) {
+  console.error(color.red(`"devbridge ${cmd}" runs on the Mac. Install the agent there with: brew install adityaraja338/devbridge/devbridge-agent`));
+  process.exitCode = 1;
 }
 
 // ---- Windows side ---------------------------------------------------------
@@ -125,11 +103,14 @@ async function pairCmd(args) {
   if (!host || !token) throw new Error('Usage: devbridge pair <mac-ip> <token> [--port 7878] [--force]');
   const cfg = { host, port: Number(values.port || DEFAULT_PORT), token, clientId: loadConfig()?.clientId || newClientId() };
   const health = await requestJson(cfg, 'GET', '/health');
+  const problem = protocolProblem(health);
+  if (problem) throw new Error(problem);
   let paired;
   try {
     paired = await requestJson(cfg, 'POST', '/pair', { json: { force: !!values.force } });
   } catch (err) {
-    if (/No route POST \/pair/.test(err.message)) throw new Error(`The Mac runs devbridge ${health.version}. Update it to ${VERSION} and restart the agent.`);
+    // Protocol 0 covers agents from before pairing, which have no /pair.
+    if (err.statusCode === 404) throw new Error(macTooOld(health));
     throw err;
   }
   const info = await requestJson(cfg, 'GET', '/info');
@@ -143,6 +124,7 @@ async function pairCmd(args) {
 async function doctorCmd(args) {
   const { values } = parseArgs({ args, options: { 'metro-port': { type: 'string' } } });
   const metroPort = Number(values['metro-port'] || DEFAULT_METRO_PORT);
+  deprecationNotice();
   const ok = (m) => console.log(`${color.green('✓')} ${m}`);
   const bad = (m) => console.log(`${color.red('✗')} ${m}`);
   const warn = (m) => console.log(`${color.yellow('!')} ${m}`);
@@ -158,14 +140,20 @@ async function doctorCmd(args) {
   } catch (err) {
     return bad(err.message);
   }
+  const health = await requestJson(cfg, 'GET', '/health').catch(() => null);
+  if (health) {
+    const theirs = agentProtocol(health);
+    const problem = protocolProblem(health);
+    if (problem) bad(problem);
+    else if (theirs !== PROTOCOL) warn(`Agent protocol ${theirs} (from before protocol versioning), this PC protocol ${PROTOCOL}. Most things work; update the Mac to ${VERSION} when you can.`);
+    else ok(`Protocol ${theirs} on the Mac and on this PC`);
+  }
   if (info.xcode) ok(`${info.xcode}${info.deviceHub ? ', Device Hub present' : ''}`);
   else bad('Xcode not found. Install it and run: sudo xcode-select -s /Applications/Xcode.app');
   if (info.cocoapods) ok(`CocoaPods ${info.cocoapods}`);
   else bad('CocoaPods not found on the Mac. Install it with: brew install cocoapods');
   if (info.idbCompanion) ok(`idb_companion found (real-time video and live touch)`);
-  else warn('idb_companion is not installed on the Mac, so "devbridge view" uses the slower AXe mode. Install it with: brew install facebook/fb/idb-companion');
-  if (info.axe) ok(`AXe ${info.axe} (fallback mode)`);
-  else if (!info.idbCompanion) warn('AXe is not installed either, so the window is view-only. Install one of the two.');
+  else warn('idb_companion is not installed on the Mac, so the window is slow and view-only. Install it with: brew install facebook/fb/idb-companion');
   if (info.hostApp) warn(`${info.hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`);
   ok(`Node ${info.node} on the Mac`);
   const mem = `${info.memoryGB} GB RAM, ${info.freeMemoryGB} GB free right now`;
@@ -187,8 +175,15 @@ async function doctorCmd(args) {
     if (remote.ok) ok(`The Mac can reach Metro at http://${myIp}:${metroPort}`);
     else {
       bad(`The Mac can't reach Metro at http://${myIp}:${metroPort} (${remote.error || remote.status}).`);
-      console.log(color.dim('  Allow it in Windows Firewall (PowerShell as admin):'));
-      console.log(color.dim(`  New-NetFirewallRule -DisplayName "Metro ${metroPort}" -Direction Inbound -Protocol TCP -LocalPort ${metroPort} -Action Allow -Profile Private`));
+      // EHOSTUNREACH comes from macOS's Local Network privacy blocking the agent;
+      // Windows Firewall drops packets, which times out instead.
+      if (String(remote.error).includes('EHOSTUNREACH')) {
+        console.log(color.dim('  macOS keeps the agent off your network. On the Mac, turn on node in'));
+        console.log(color.dim('  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent'));
+      } else {
+        console.log(color.dim('  Allow it in Windows Firewall (PowerShell as admin):'));
+        console.log(color.dim(`  New-NetFirewallRule -DisplayName "Metro ${metroPort}" -Direction Inbound -Protocol TCP -LocalPort ${metroPort} -Action Allow -Profile Private`));
+      }
     }
   }
 
@@ -275,20 +270,28 @@ async function runCmd(args) {
 
   const recent = [];
   let result = null;
-  for await (const line of readline.createInterface({ input: res })) {
-    if (!line.trim()) continue;
-    const ev = JSON.parse(line);
-    if (ev.t === 'step') console.log(color.cyan(`▸ ${ev.msg}`));
-    else if (ev.t === 'info') console.log(color.dim(`  ${ev.msg}`));
-    else if (ev.t === 'warn') console.log(color.yellow(`  ! ${ev.msg}`));
-    else if (ev.t === 'log') {
-      recent.push(ev.line);
-      if (recent.length > 40) recent.shift();
-      if (values.verbose) console.log(color.dim(`    ${ev.line}`));
-      else if (IMPORTANT.test(ev.line)) console.log(`    ${ev.line}`);
-    } else if (ev.t === 'done') result = ev;
+  try {
+    for await (const line of readline.createInterface({ input: res })) {
+      if (!line.trim()) continue;
+      const ev = JSON.parse(line);
+      if (ev.t === 'step') console.log(color.cyan(`▸ ${ev.msg}`));
+      else if (ev.t === 'info') console.log(color.dim(`  ${ev.msg}`));
+      else if (ev.t === 'warn') console.log(color.yellow(`  ! ${ev.msg}`));
+      else if (ev.t === 'log') {
+        recent.push(ev.line);
+        if (recent.length > 40) recent.shift();
+        if (values.verbose) console.log(color.dim(`    ${ev.line}`));
+        else if (IMPORTANT.test(ev.line)) console.log(`    ${ev.line}`);
+      } else if (ev.t === 'done') result = ev;
+    }
+  } catch (err) {
+    await lossGrace();
+    throw err;
   }
 
+  // When the agent dies, the /run response and the session break together; give
+  // the session the time to say "Lost the connection" (it exits) before blaming the run.
+  if (!result) await lossGrace();
   session.close();
   if (!result) throw new Error('The connection to the Mac closed before the run finished.');
   const secs = (result.ms / 1000).toFixed(1);
@@ -348,16 +351,35 @@ async function logsCmd(args) {
   await new Promise((resolve) => res.on('end', resolve));
 }
 
-// The native window (desktop/, Rust). DEVBRIDGE_VIEW_EXE overrides where to find it.
-function nativeViewer() {
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
-  const candidates = [
-    process.env.DEVBRIDGE_VIEW_EXE,
-    path.join(root, 'desktop', 'target', 'release', 'devbridge-view.exe'),
-    path.join(root, 'desktop', 'target', 'debug', 'devbridge-view.exe'),
-  ];
-  return candidates.find((p) => p && fs.existsSync(p)) || null;
+// The native window, devbridge-view.exe (Rust). Looked for in this order:
+// DEVBRIDGE_VIEW_EXE, where install.ps1 puts it, this checkout's workspace
+// build folders, then the old desktop/ build folders.
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export function viewerCandidates(env = process.env, root = REPO_ROOT) {
+  const exe = 'devbridge-view.exe';
+  return [
+    env.DEVBRIDGE_VIEW_EXE,
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'devbridge', exe),
+    path.join(root, 'target', 'release', exe),
+    path.join(root, 'target', 'debug', exe),
+    path.join(root, 'desktop', 'target', 'release', exe),
+    path.join(root, 'desktop', 'target', 'debug', exe),
+  ].filter(Boolean);
 }
+
+function nativeViewer() {
+  return viewerCandidates().find((p) => fs.existsSync(p)) || null;
+}
+
+export const NO_VIEWER = `The simulator window (devbridge-view.exe) isn't installed.
+  Install devbridge.exe and the window (PowerShell):
+    irm https://github.com/adityaraja338/devbridge/releases/latest/download/install.ps1 | iex
+  Or build it from the repo with: cargo build --release -p devbridge-view`;
+
+export const NO_BROWSER = 'The browser window was removed in devbridge 0.6. Use the simulator window instead: devbridge view [--device <name>]';
+
+const WINDOWS_ONLY = 'The simulator window is Windows-only. Run "devbridge view" on your Windows PC.';
 
 // Windows the native app has open: [{ udid, name, lastActive }], written by the app.
 function openWindows() {
@@ -400,46 +422,42 @@ async function viewCmd(args) {
       'new-window': { type: 'boolean' }, replace: { type: 'boolean' },
     },
   });
+  // Still recognised, only to say where the browser window went.
+  if (values.browser || values['no-open']) throw new Error(NO_BROWSER);
+  if (process.platform !== 'win32') throw new Error(WINDOWS_ONLY);
   const cfg = requireConfig();
-  const exe = process.platform === 'win32' && !values.browser && !values['no-open'] ? nativeViewer() : null;
-  if (exe) {
-    // One device per window. A device that's already open comes to the front;
-    // otherwise, if windows are open, ask whether to switch the most recent one
-    // (shutting its simulator down) or open another window.
-    let device = values.device;
-    let action = values['new-window'] ? 'new' : values.replace ? 'replace' : null;
-    let label = device;
-    const open = device ? openWindows() : [];
-    if (open.length) {
-      const devices = await requestJson(cfg, 'GET', '/devices', { timeout: 5000 }).then((r) => r.devices).catch(() => null);
-      if (devices) {
-        const dev = matchDevice(devices, device);
-        if (!dev) throw new Error(`No simulator matches "${device}". Run "devbridge devices" to list them.`);
-        device = dev.udid;
-        label = dev.name;
-        if (!action && !open.some((w) => w.udid === dev.udid) && process.stdin.isTTY) {
-          const recent = [...open].sort((a, b) => b.lastActive - a.lastActive)[0];
-          action = await askWhere(dev.name, recent.name);
-          if (!action) return console.log('Cancelled.');
-        }
+  const exe = nativeViewer();
+  if (!exe) throw new Error(NO_VIEWER);
+
+  // One device per window. A device that's already open comes to the front;
+  // otherwise, if windows are open, ask whether to switch the most recent one
+  // (shutting its simulator down) or open another window.
+  let device = values.device;
+  let action = values['new-window'] ? 'new' : values.replace ? 'replace' : null;
+  let label = device;
+  const open = device ? openWindows() : [];
+  if (open.length) {
+    const devices = await requestJson(cfg, 'GET', '/devices', { timeout: 5000 }).then((r) => r.devices).catch(() => null);
+    if (devices) {
+      const dev = matchDevice(devices, device);
+      if (!dev) throw new Error(`No simulator matches "${device}". Run "devbridge devices" to list them.`);
+      device = dev.udid;
+      label = dev.name;
+      if (!action && !open.some((w) => w.udid === dev.udid) && process.stdin.isTTY) {
+        const recent = [...open].sort((a, b) => b.lastActive - a.lastActive)[0];
+        action = await askWhere(dev.name, recent.name);
+        if (!action) return console.log('Cancelled.');
       }
-      // Without an answer here (no terminal to ask in, or the Mac is unreachable),
-      // the app asks in a popup.
     }
-    const viewerArgs = [];
-    if (device) viewerArgs.push('--device', device);
-    if (values.quality) viewerArgs.push('--quality', values.quality);
-    if (action) viewerArgs.push('--action', action);
-    spawn(exe, viewerArgs, { detached: true, stdio: 'ignore' }).unref();
-    return console.log(`${color.green('✓')} Opened the simulator window${label ? ` (${label})` : ''}.`);
+    // Without an answer here (no terminal to ask in, or the Mac is unreachable),
+    // the app asks in a popup.
   }
-  if (process.platform === 'win32' && !values.browser && !values['no-open']) {
-    console.log(color.yellow('! The native window isn\'t built yet, so using the browser window. Build it with:'));
-    console.log(color.dim('  cd desktop && cargo build --release'));
-  }
-  const { startViewer } = await import('./client/view.js');
-  await startViewer(cfg, { device: values.device, quality: values.quality, port: Number(values.port || 0), open: !values['no-open'] });
-  await new Promise(() => {}); // keep serving until Ctrl+C
+  const viewerArgs = [];
+  if (device) viewerArgs.push('--device', device);
+  if (values.quality) viewerArgs.push('--quality', values.quality);
+  if (action) viewerArgs.push('--action', action);
+  spawn(exe, viewerArgs, { detached: true, stdio: 'ignore' }).unref();
+  console.log(`${color.green('✓')} Opened the simulator window${label ? ` (${label})` : ''}.`);
 }
 
 async function streamTestCmd(args) {
@@ -453,8 +471,6 @@ async function streamTestCmd(args) {
   const session = await stayConnected(cfg);
   const before = await requestJson(cfg, 'GET', `/screen?${q}`);
   ok(`Device: ${before.device.name} (${before.device.runtime}, ${before.device.state})`);
-  if (before.axe) ok(`AXe ${before.axe} found on the Mac`);
-  else bad('AXe not found on the Mac; the stream will use slower simctl screenshots');
 
   const { JpegSplitter, jpegSize } = await import('./agent/screen.js');
   const started = Date.now();
@@ -486,8 +502,8 @@ async function streamTestCmd(args) {
     if (after.stream.lastError) console.log(color.dim(`  Last message from the Mac: ${after.stream.lastError}`));
   }
   if (!count) {
-    console.log(color.dim('  On the Mac, check ~/Library/Logs/devbridge-agent.log, and try AXe by hand:'));
-    console.log(color.dim(`  axe stream-video --udid ${before.device.udid} --fps 5 --format mjpeg | head -c 300000 | wc -c`));
+    console.log(color.dim('  On the Mac, check ~/Library/Logs/devbridge-agent.log, and try a screenshot by hand:'));
+    console.log(color.dim(`  xcrun simctl io ${before.device.udid} screenshot --type=jpeg /tmp/devbridge-test.jpg`));
     process.exitCode = 1;
   }
 }

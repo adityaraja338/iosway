@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -6,15 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import * as tar from 'tar';
 import { WebSocketServer } from 'ws';
-import { VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
+import { PROTOCOL, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
+import * as awake from './awake.js';
 import * as build from './build.js';
 import * as clients from './clients.js';
-import { agentEnv, run } from './exec.js';
+import { spawnTool } from './exec.js';
 import * as live from './live.js';
+import { developerDir as findDeveloperDir, freeDiskGB, macosVersion, probe, xcodeVersion } from './macinfo.js';
+import { pickRecipe } from './recipes/index.js';
+import * as kit from './recipes/kit.js';
 import * as record from './record.js';
+import { agentHealth, isAgentHealth, writeStatus } from './runtime.js';
 import * as screen from './screen.js';
+import { retireLegacyJob } from './service.js';
 import * as sim from './sim.js';
-import { agentHome, loadAgentConfig, loadState, projectPaths, saveState } from './state.js';
+import { agentHome, loadAgentConfig, loadState, pairCommand, projectPaths, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
 
@@ -56,41 +61,32 @@ function requireProject(id) {
   return projectPaths(id);
 }
 
+// Marks the Mac busy and keeps it awake until the returned release() is called
+// (calling it again does nothing).
 function claim(label) {
   if (busy) throw new HttpError(409, `The Mac is busy (${busy}). Try again when it finishes.`);
   busy = label;
-}
-
-async function probe(url, timeoutMs = 3000) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    const text = await res.text();
-    return { ok: res.ok, status: res.status, body: text.slice(0, 200) };
-  } catch (err) {
-    return { ok: false, error: err.cause?.code || err.message };
-  }
+  writeStatus({ busy }, { now: true }); // not debounced: `clean` checks it before deleting builds
+  const unhold = awake.hold(label);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    busy = null;
+    writeStatus({ busy });
+    unhold();
+  };
 }
 
 async function info() {
-  const out = async (cmd, args) => {
-    try {
-      const r = await run(cmd, args, { capture: true });
-      return r.code === 0 ? r.stdout.toString().trim() : null;
-    } catch {
-      return null;
-    }
-  };
-  const developerDir = await out('xcode-select', ['-p']);
-  const df = await out('df', ['-k', os.homedir()]);
-  const availKb = df ? Number(df.split('\n')[1]?.trim().split(/\s+/)[3]) : NaN;
+  const developerDir = await findDeveloperDir();
   return {
     version: VERSION,
-    macos: await out('sw_vers', ['-productVersion']),
-    xcode: (await out('xcodebuild', ['-version']))?.split('\n')[0] || null,
+    macos: await macosVersion(),
+    xcode: await xcodeVersion(),
     developerDir,
     deviceHub: developerDir ? fs.existsSync(path.join(developerDir, '..', 'Applications', 'DeviceHub.app')) : false,
-    cocoapods: (await out('pod', ['--version']))?.split('\n').pop() || null,
-    axe: (await screen.axeVersion()) || null,
+    cocoapods: (await probe('pod', ['--version']))?.split('\n').pop() || null,
     idbCompanion: (await live.findCompanion()) || null,
     hostApp: await live.hostAppRunning(),
     live: live.liveStatus(),
@@ -99,7 +95,8 @@ async function info() {
     arch: process.arch,
     memoryGB: Math.round(os.totalmem() / 1e9),
     freeMemoryGB: Number((os.freemem() / 1e9).toFixed(1)),
-    freeDiskGB: Number.isFinite(availKb) ? Math.round(availKb / 1e6) : null,
+    freeDiskGB: await freeDiskGB(),
+    awake: awake.awakeStatus(),
   };
 }
 
@@ -109,7 +106,7 @@ async function syncManifest(body) {
   const { project, files } = body;
   const p = requireProject(project);
   if (!files || typeof files !== 'object') throw new HttpError(400, 'Missing files');
-  claim('sync');
+  const release = claim('sync');
   try {
     fs.mkdirSync(p.src, { recursive: true });
     const state = loadState(project);
@@ -140,13 +137,13 @@ async function syncManifest(body) {
     saveState(project, state);
     return { need, deleted };
   } finally {
-    busy = null;
+    release();
   }
 }
 
 async function syncUpload(req, project) {
   const p = requireProject(project);
-  claim('sync');
+  const release = claim('sync');
   try {
     fs.mkdirSync(p.src, { recursive: true });
     await new Promise((resolve, reject) => {
@@ -168,18 +165,33 @@ async function syncUpload(req, project) {
     saveState(project, state);
     return { ok: true, files: count };
   } finally {
-    busy = null;
+    release();
   }
 }
 
 // ---- run -----------------------------------------------------------------
 
 async function runIos(req, res, body) {
-  const { project, device, metroUrl, rebuild = false, clean = false, cng = true, showUI = false } = body;
+  const { project, device, rebuild = false, clean = false, cng = true, showUI = false } = body;
+  const devServerUrl = body.devServerUrl || body.metroUrl;
   const p = requireProject(project);
-  if (!fs.existsSync(path.join(p.src, 'package.json'))) throw new HttpError(400, 'Project has not been synced yet');
-  claim('build');
+  if (!fs.existsSync(p.src)) throw new HttpError(400, 'Project has not been synced yet');
+  let recipe;
+  try {
+    recipe = pickRecipe(p.src, body.recipe);
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+  const release = claim('build');
+  try {
+    await runClaimed(res, { project, device, rebuild, clean, cng, showUI, devServerUrl, p, recipe });
+  } finally {
+    release();
+  }
+}
 
+// The run itself, while claim('build') is held.
+async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, devServerUrl, p, recipe }) {
   res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' });
   const emit = (event) => {
     if (!res.destroyed) res.write(`${JSON.stringify(event)}\n`);
@@ -198,51 +210,53 @@ async function runIos(req, res, body) {
   const started = Date.now();
   const state = loadState(project);
 
+  const ctx = {
+    src: p.src,
+    derived: p.derived,
+    state,
+    options: { cng, clean, devServerUrl },
+    sim,
+    onLine,
+    step,
+    info: (msg) => emit({ t: 'info', msg }),
+    warn: (msg) => emit({ t: 'warn', msg }),
+  };
+
   try {
     step('Preparing simulator');
     const dev = await sim.resolveDevice(device);
     emit({ t: 'info', msg: `${dev.name} (${dev.runtime})` });
     if (dev.state !== 'Booted') await sim.boot(dev.udid);
     if (showUI) await sim.showUI();
+    ctx.info(`${recipe.name} project`);
 
-    step('Checking JS dependencies');
-    const installed = await build.ensureDeps(p.src, state, { onLine });
-    saveState(project, state);
-    emit({ t: 'info', msg: installed ? 'Dependencies installed' : 'Dependencies unchanged' });
+    if (recipe.deps) {
+      step('Checking JS dependencies');
+      const installed = await recipe.deps(ctx);
+      saveState(project, state);
+      emit({ t: 'info', msg: installed ? 'Dependencies installed' : 'Dependencies unchanged' });
+    }
 
     step('Fingerprinting native code');
-    const fp = await build.fingerprint(p.src, { cng });
+    const fp = await recipe.fingerprint(ctx);
     emit({ t: 'info', msg: `${fp.hash.slice(0, 12)} via ${fp.source}` });
 
     let appPath = build.cachedApp(p.builds, fp.hash);
     if (!appPath || rebuild || clean) {
       step('Building native iOS app (the slow part, only when native code changes)');
-      const built = await build.buildIos({ src: p.src, derived: p.derived, cng, clean, onLine, onStep: step });
+      const built = await recipe.build(ctx);
       appPath = build.cacheApp(built, p.builds, fp.hash);
     } else {
       emit({ t: 'info', msg: 'Native code unchanged, reusing the cached build' });
     }
 
     step('Installing app');
-    const meta = await build.readAppMeta(appPath);
+    const meta = await kit.readAppMeta(appPath);
     await sim.terminate(dev.udid, meta.bundleId);
     await sim.install(dev.udid, appPath);
 
     step('Launching');
-    if (metroUrl) {
-      const status = await probe(`${metroUrl}/status`);
-      if (!status.ok || !status.body.includes('running')) {
-        emit({ t: 'warn', msg: `The Mac can't reach Metro at ${metroUrl} (${status.error || status.status}). Is "npx expo start" running, and is port allowed in Windows Firewall?` });
-      }
-    }
-    if (meta.devClientScheme && metroUrl) {
-      const url = `${meta.devClientScheme}://expo-development-client/?url=${encodeURIComponent(metroUrl)}`;
-      await sim.openUrl(dev.udid, url);
-      emit({ t: 'info', msg: `Opened ${url}` });
-    } else {
-      await sim.launch(dev.udid, meta.bundleId);
-      if (!meta.devClientScheme) emit({ t: 'warn', msg: 'expo-dev-client was not detected, so the app was launched without a Metro URL.' });
-    }
+    await recipe.launch(ctx, { udid: dev.udid, appPath, meta });
 
     state.lastRun = { udid: dev.udid, bundleId: meta.bundleId, executable: meta.executable, at: Date.now() };
     saveState(project, state);
@@ -251,7 +265,6 @@ async function runIos(req, res, body) {
     logStream.write(`\nFAILED: ${err.message}\n`);
     emit({ t: 'done', ok: false, error: err.message, tail: err.tail || [], ms: Date.now() - started, logFile });
   } finally {
-    busy = null;
     logStream.end();
     res.end();
   }
@@ -300,9 +313,10 @@ async function streamLogs(req, res, query) {
   const args = ['simctl', 'spawn', udid, 'log', 'stream', '--style', 'compact'];
   if (!query.get('all') && state.lastRun?.executable) args.push('--predicate', `process == "${state.lastRun.executable.replace(/"/g, '')}"`);
   res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-  const child = spawn('xcrun', args, { env: agentEnv() });
+  const child = spawnTool('xcrun', args);
   child.stdout.pipe(res);
   child.stderr.pipe(res);
+  child.on('error', () => res.end());
   child.on('close', () => res.end());
   req.on('close', () => child.kill());
 }
@@ -350,8 +364,8 @@ async function streamScreen(req, res, query) {
 async function screenStatus(query) {
   const dev = await sim.resolveDevice(query.get('device'));
   let points = null;
-  try { points = await screen.screenPoints(dev.udid); } catch { /* no frame yet */ }
-  return { device: dev, points, stream: screen.hubInfo(dev.udid), axe: (await screen.axeVersion()) || null };
+  try { points = screen.screenPoints(dev.udid); } catch { /* no frame yet */ }
+  return { device: dev, points, stream: screen.hubInfo(dev.udid) };
 }
 
 // ---- server --------------------------------------------------------------
@@ -364,11 +378,11 @@ export function startAgent({ port } = {}) {
     const url = new URL(req.url, 'http://agent');
     const route = `${req.method} ${url.pathname}`;
     try {
-      if (route === 'GET /health') return sendJson(res, 200, { ok: true, name: 'devbridge-agent', version: VERSION, platform: process.platform });
+      if (route === 'GET /health') return sendJson(res, 200, { ok: true, name: 'devbridge-agent', version: VERSION, protocol: PROTOCOL, platform: process.platform });
       if (!checkAuth(req, cfg.token)) return sendJson(res, 401, { error: 'Bad or missing token. Pair again with "devbridge pair".' });
       const client = clients.clientOf(req);
       if (route === 'POST /pair') {
-        if (!client) throw new HttpError(400, 'This PC runs an older devbridge. Update it (npm install -g .) and pair again.');
+        if (!client) throw new HttpError(400, 'This PC runs an older devbridge. Update devbridge on this PC and run "devbridge pair" again.');
         const body = await readJson(req, 64 * 1024);
         return sendJson(res, 200, { ok: true, ...clients.pair(client, { force: !!body.force }) });
       }
@@ -382,7 +396,7 @@ export function startAgent({ port } = {}) {
         case 'GET /probe': {
           const target = url.searchParams.get('url') || '';
           if (!/^https?:\/\//.test(target)) throw new HttpError(400, 'Only http(s) URLs can be probed');
-          return sendJson(res, 200, await probe(target));
+          return sendJson(res, 200, await kit.probe(target));
         }
         case 'POST /sync/manifest': return sendJson(res, 200, await syncManifest(await readJson(req)));
         case 'POST /sync/upload': return sendJson(res, 200, await syncUpload(req, url.searchParams.get('project')));
@@ -422,6 +436,7 @@ export function startAgent({ port } = {}) {
         case 'GET /screen': return sendJson(res, 200, await screenStatus(url.searchParams));
         case 'POST /input': {
           const ev = await readJson(req, 64 * 1024);
+          try { screen.checkInput(ev); } catch (err) { throw new HttpError(400, err.message); }
           const dev = await sim.resolveDevice(ev.device);
           await screen.sendInput(dev.udid, ev);
           return sendJson(res, 200, { ok: true });
@@ -466,15 +481,31 @@ export function startAgent({ port } = {}) {
         .catch((err) => { try { ws.close(1011, err.message.slice(0, 120)); } catch { /* ignore */ } });
     });
   });
+  server.on('error', async (err) => {
+    if (err.code !== 'EADDRINUSE') {
+      console.error(color.red(`The agent could not listen on port ${listenPort}: ${err.message}`));
+      process.exit(1);
+    }
+    // Only one agent at a time: a second one (brew service plus a manual
+    // `serve`, say) leaves quietly; anything else on the port is an error.
+    if (isAgentHealth(await agentHealth(listenPort, 2000))) {
+      console.log(`Another devbridge agent is already running on port ${listenPort}.`);
+      retireLegacyJob(); // the old KeepAlive LaunchAgent would otherwise restart us forever
+      process.exit(0);
+    }
+    console.error(color.red(`Port ${listenPort} is used by another program. Stop it, or start the agent with --port.`));
+    process.exit(1);
+  });
   server.listen(listenPort, '0.0.0.0', () => {
+    const boundPort = server.address().port; // differs from listenPort when 0 was asked for
     const addrs = Object.values(os.networkInterfaces()).flat()
       .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
-    console.log(color.bold(`devbridge agent ${VERSION} listening on port ${listenPort}`));
+    console.log(color.bold(`devbridge agent ${VERSION} listening on port ${boundPort}`));
     console.log(`Data folder: ${agentHome}`);
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
     console.log('\nPair from your Windows PC with:');
     for (const a of addrs.length ? addrs : ['<mac-ip>']) {
-      console.log(color.cyan(`  devbridge pair ${a} ${cfg.token}${listenPort !== 7878 ? ` --port ${listenPort}` : ''}`));
+      console.log(color.cyan(`  ${pairCommand(a, cfg.token, boundPort)}`));
     }
   });
   return server;

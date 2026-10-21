@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.6.2';
+// Agent and client are compatible when these are equal. An agent that reports
+// no protocol predates versioning and counts as 0. See docs/protocol.md.
+export const PROTOCOL = 1;
 export const DEFAULT_PORT = 7878;
 export const DEFAULT_METRO_PORT = 8081;
 

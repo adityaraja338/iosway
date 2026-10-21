@@ -1,0 +1,97 @@
+name: Bug report
+description: Something in devbridge doesn't work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please don't use this form for security problems; see SECURITY.md instead.
+        Before posting logs, remove anything private, such as the agent token, IP addresses you'd rather not share, and project names.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe the problem, including any error message.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start Metro with `npx expo start --dev-client`
+        2. Run `devbridge run ios`
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: input
+    id: version-pc
+    attributes:
+      label: devbridge version on the PC
+      description: Output of `devbridge --version` on Windows.
+      placeholder: "0.4.0"
+    validations:
+      required: true
+
+  - type: input
+    id: version-mac
+    attributes:
+      label: devbridge version on the Mac
+      description: Output of `devbridge --version` on the Mac.
+      placeholder: "0.4.0"
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: input
+    id: macos-xcode
+    attributes:
+      label: macOS and Xcode version
+      placeholder: "macOS 26.1, Xcode 27.0"
+    validations:
+      required: true
+
+  - type: input
+    id: framework
+    attributes:
+      label: Framework and version
+      description: Expo is the only supported framework today. Include the Expo SDK version.
+      placeholder: "Expo SDK 55 with expo-dev-client"
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `devbridge doctor`
+      description: Run it on Windows from your project folder, with Metro running.
+      render: text
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        The agent's log is at `~/Library/Logs/devbridge-agent.log` on the Mac. When a run fails, devbridge prints the path of that run's full log on the Mac at the end of its output. Paste the relevant part of either.
+      render: text
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Network setup (wired, Wi-Fi, Tailscale), which window you used (native or browser), screenshots.

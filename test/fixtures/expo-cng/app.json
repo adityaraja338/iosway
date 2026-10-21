@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "DevbridgeCng",
+    "slug": "devbridge-cng",
+    "version": "1.0.0",
+    "ios": {
+      "bundleIdentifier": "com.devbridge.test.cng"
+    }
+  }
+}

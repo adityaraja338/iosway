@@ -67,7 +67,7 @@ pub fn hid_from_scancode(scan: u32, extended: bool) -> Option<u32> {
     Some(code)
 }
 
-// Keys the fallback (AXe) mode sends as key presses rather than typed text.
+// Keys the fallback (POST /input) mode sends as key presses rather than typed text.
 pub fn fallback_key(vk: u16) -> Option<u32> {
     match vk {
         0x0D => Some(40), // Enter

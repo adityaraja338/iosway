@@ -1,0 +1,99 @@
+// Expo (dev builds with expo-dev-client). The reference recipe.
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { LOCKFILES } from '../../common.js';
+import * as kit from './kit.js';
+
+export const id = 'expo';
+export const name = 'Expo';
+
+export function detect(src) {
+  return kit.packageDeps(src).has('expo');
+}
+
+export const deps = kit.installJsDeps;
+
+// Hash of everything that affects the native binary. Uses Expo's own
+// @expo/fingerprint from the project when available.
+export async function fingerprint({ src, options: { cng } }) {
+  try {
+    const req = createRequire(path.join(src, 'package.json'));
+    const mod = req('@expo/fingerprint');
+    const create = mod.createFingerprintAsync || mod.default?.createFingerprintAsync;
+    const opts = { platforms: ['ios'] };
+    // In prebuild mode, ios/ is generated on the Mac and must not change the hash.
+    if (cng) opts.ignorePaths = ['ios/**', 'android/**'];
+    const result = await create(src, opts);
+    if (result?.hash) return { hash: result.hash, source: '@expo/fingerprint' };
+  } catch {
+    // fall through to the simple fingerprint
+  }
+  const hash = kit.hashPaths(src, {
+    files: [
+      'package.json', ...LOCKFILES.map(([f]) => f), 'app.json', 'app.config.js',
+      'app.config.ts', 'app.config.mjs', 'app.config.cjs', 'eas.json',
+    ],
+    dirs: ['plugins', ...(cng ? [] : ['ios'])],
+  });
+  return { hash, source: 'fallback' };
+}
+
+export async function build({ src, derived, options: { cng, clean }, onLine, step }) {
+  const ios = path.join(src, 'ios');
+  if (cng) {
+    step('Running expo prebuild');
+    const args = ['expo', 'prebuild', '--platform', 'ios', '--no-install'];
+    if (clean) args.push('--clean');
+    await kit.runOk('npx', args, { cwd: src, env: kit.agentEnv({ CI: '1' }), onLine });
+  } else if (!fs.existsSync(ios)) {
+    throw new Error('This project has no ios/ folder. Remove it from .gitignore rules or let devbridge run prebuild.');
+  }
+
+  step('Installing CocoaPods');
+  await kit.podInstall(ios, { onLine });
+
+  const { workspace, scheme } = kit.findWorkspace(ios);
+  step(`Compiling with xcodebuild (scheme ${scheme})`);
+  return kit.xcodebuild({
+    src, workspace, scheme, derived, clean, onLine,
+    // Don't bundle JS into the app and don't start a Metro on the Mac:
+    // the app loads JS from Metro on the Windows PC.
+    env: { SKIP_BUNDLING: '1', RCT_NO_LAUNCH_PACKAGER: '1' },
+  });
+}
+
+// How long the dev client gets between "simctl launch" and the openurl. Opening
+// the URL tears down the JS runtime the launch started; doing it while that
+// runtime is still starting shows a red "[runtime not ready]: React Native Runtime
+// is shutting down" toast for a few seconds (seen on iOS 27). A guess, not
+// measured: it should outlast the launcher's start-up on a normal Mac.
+export const LAUNCH_SETTLE_MS = 1500;
+
+export async function launch({ options: { devServerUrl }, sim, info, warn }, { udid, meta }) {
+  if (devServerUrl) {
+    const metro = await kit.metroRunning(devServerUrl);
+    if (!metro.ok) {
+      const port = URL.canParse(devServerUrl) ? new URL(devServerUrl).port || '80' : '8081';
+      // EHOSTUNREACH is macOS's Local Network privacy blocking this agent (the
+      // simulator's apps may still get through); Windows Firewall times out instead.
+      warn(String(metro.error).includes('EHOSTUNREACH')
+        ? `The Mac can't reach Metro at ${devServerUrl} (${metro.error}): macOS keeps the agent off your network. On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent`
+        : `The Mac can't reach Metro at ${devServerUrl} (${metro.error}). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`);
+    }
+  }
+  // expo-dev-client registers an "exp+<slug>" scheme.
+  const devClientScheme = meta.urlSchemes.find((s) => s.startsWith('exp+'));
+  if (devClientScheme && devServerUrl) {
+    const url = `${devClientScheme}://expo-development-client/?url=${encodeURIComponent(devServerUrl)}`;
+    // Launch first: iOS 27 answers an openurl for an app that isn't in front with
+    // an "Open in <app>?" alert, and nothing happens until someone taps Open.
+    await sim.launch(udid, meta.bundleId);
+    await new Promise((resolve) => setTimeout(resolve, LAUNCH_SETTLE_MS));
+    await sim.openUrl(udid, url);
+    info(`Opened ${url}`);
+  } else {
+    await sim.launch(udid, meta.bundleId);
+    if (!devClientScheme) warn('expo-dev-client was not detected, so the app was launched without a Metro URL.');
+  }
+}

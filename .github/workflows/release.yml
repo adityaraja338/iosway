@@ -1,0 +1,196 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching package.json, VERSION in src/common.js and the
+# Cargo workspace version) to: build the Windows zip (devbridge.exe,
+# devbridge-view.exe) on Windows, then test, npm pack, create the GitHub release
+# with the tgz, install.sh, the zip, its .sha256 and install.ps1, and update
+# the devbridge-agent formula in adityaraja338/homebrew-devbridge.
+#
+# The release job runs on Ubuntu: nothing there needs a Mac (tests use fake Mac
+# tools, npm pack and gh are platform independent, and the sha256 is computed
+# by Node), and Linux runners start faster and cost a tenth of macOS minutes.
+# The formula itself is exercised on macOS by the CI workflow's macos-agent job.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # devbridge.exe and devbridge-view.exe, zipped with LICENSE, README.txt and
+  # install.ps1 (the same files as CI's devbridge-windows-x64 artifact).
+  windows:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: The tag matches the Cargo version
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "cargo metadata exited $LASTEXITCODE" }
+          $cargoVersion = ($meta.packages | Where-Object { $_.name -eq 'devbridge-cli' }).version
+          Write-Host "tag=$env:TAG Cargo=$cargoVersion"
+          if ($env:TAG -ne "v$cargoVersion") {
+            Write-Host "::error::Tag $env:TAG and the Cargo workspace version $cargoVersion must agree (tag = v<version>)."
+            exit 1
+          }
+          "VERSION=$cargoVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: cargo test -p devbridge-core -p devbridge-cli --locked
+        env:
+          DEVBRIDGE_E2E: '1'
+      - run: cargo build --release --locked -p devbridge-cli -p devbridge-view
+
+      - name: Zip and sha256
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'devbridge-windows-x64'
+          $dist = Join-Path $env:RUNNER_TEMP 'dist'
+          New-Item -ItemType Directory -Path $stage, $dist -Force | Out-Null
+          Copy-Item target/release/devbridge.exe, target/release/devbridge-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
+          $got = & "$stage/devbridge.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "devbridge.exe --version exited $LASTEXITCODE" }
+          Write-Host "devbridge.exe --version: $got"
+          if ("$got".Trim() -ne $env:VERSION) { throw "devbridge.exe --version printed '$got', expected $env:VERSION" }
+          $name = 'devbridge-windows-x64.zip'
+          $zip = Join-Path $dist $name
+          # The files sit at the top of the zip, so install.ps1 unpacks them straight into its folder.
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          # sha256sum format: lowercase hex, two spaces, the file name. No BOM.
+          [IO.File]::WriteAllText("$zip.sha256", "$hash  $name`n")
+          Get-Content "$zip.sha256"
+          Get-ChildItem $dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devbridge-windows-x64
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+
+  release:
+    needs: windows
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Secrets can't be read in `if:`, so expose whether the tap token exists.
+      HAS_TAP_TOKEN: ${{ secrets.TAP_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: The tag matches the version
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          CODE_VERSION=$(node --input-type=module -e "import('./src/common.js').then((m) => console.log(m.VERSION))")
+          CARGO_VERSION=$(node -e '
+            const toml = require("fs").readFileSync("Cargo.toml", "utf8");
+            const m = toml.match(/^\[workspace\.package\][^[]*?^version\s*=\s*"([^"]+)"/m);
+            console.log(m ? m[1] : "");
+          ')
+          echo "tag=$TAG package.json=$PKG_VERSION common.js=$CODE_VERSION Cargo.toml=$CARGO_VERSION"
+          if [ "$TAG" != "v$PKG_VERSION" ] || [ "$CODE_VERSION" != "$PKG_VERSION" ] || [ "$CARGO_VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Tag $TAG, package.json $PKG_VERSION, src/common.js VERSION $CODE_VERSION and the Cargo workspace version $CARGO_VERSION must agree (tag = v<version>)."
+            exit 1
+          fi
+          echo "VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - run: npm test
+
+      - name: npm pack
+        run: |
+          npm pack
+          TGZ="devbridge-$VERSION.tgz"
+          test -f "$TGZ"
+          sha256sum "$TGZ"
+          echo "TGZ=$TGZ" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: devbridge-windows-x64
+          path: dist
+
+      - name: Check the Windows zip
+        run: |
+          ls -l dist
+          (cd dist && sha256sum -c devbridge-windows-x64.zip.sha256)
+
+      - name: GitHub release
+        run: |
+          ASSETS=("$TGZ" install.sh dist/devbridge-windows-x64.zip dist/devbridge-windows-x64.zip.sha256 packaging/windows/install.ps1)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists; replacing its assets."
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" --title "devbridge $VERSION" --generate-notes
+          fi
+
+      - name: Render the formula
+        run: |
+          node scripts/render-formula.mjs \
+            "https://github.com/adityaraja338/devbridge/releases/download/$TAG/$TGZ" \
+            "$TGZ" devbridge-agent.rb
+          cat devbridge-agent.rb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devbridge-agent-formula
+          path: devbridge-agent.rb
+
+      - name: No TAP_TOKEN, so the tap isn't updated
+        if: env.HAS_TAP_TOKEN != 'true'
+        run: echo "::warning::The TAP_TOKEN secret isn't set, so adityaraja338/homebrew-devbridge wasn't updated. Copy the devbridge-agent-formula artifact to Formula/devbridge-agent.rb in the tap by hand."
+
+      - name: Check out the tap
+        if: env.HAS_TAP_TOKEN == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: adityaraja338/homebrew-devbridge
+          token: ${{ secrets.TAP_TOKEN }}
+          path: tap
+
+      - name: Update the tap
+        if: env.HAS_TAP_TOKEN == 'true'
+        working-directory: tap
+        run: |
+          mkdir -p Formula
+          cp ../devbridge-agent.rb Formula/devbridge-agent.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/devbridge-agent.rb
+          if git diff --cached --quiet; then
+            echo "The tap already has this formula."
+          else
+            git commit -m "devbridge-agent $VERSION"
+            git push
+          fi

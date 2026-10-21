@@ -1,6 +1,21 @@
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
+import { PROTOCOL, VERSION } from '../common.js';
+
+// The protocol an agent reports in /health or the session hello. Agents from
+// before versioning report none and count as 0.
+export const agentProtocol = (msg) => (Number.isInteger(msg.protocol) ? msg.protocol : 0);
+export const macTooOld = (msg) => `The Mac runs devbridge ${msg.version} (protocol ${agentProtocol(msg)}). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent`;
+const pcTooOld = (msg) => `This PC runs devbridge ${VERSION} but the Mac expects protocol ${agentProtocol(msg)}. Update devbridge on this PC.`;
+
+// Null when this PC can work with the agent. Protocol 0 agents are still used
+// for what they support; a missing endpoint is reported where it's hit.
+export function protocolProblem(msg) {
+  const theirs = agentProtocol(msg);
+  if (theirs === PROTOCOL || theirs === 0) return null;
+  return theirs < PROTOCOL ? macTooOld(msg) : pcTooOld(msg);
+}
 
 // Sent with every request: the token, and which PC this is.
 export function agentHeaders(cfg) {
@@ -26,11 +41,7 @@ export function request(cfg, method, pathname, { json, body, headers = {}, timeo
       },
     }, resolve);
     req.on('timeout', () => req.destroy(new Error(`Timed out talking to the Mac at ${cfg.host}:${cfg.port}`)));
-    req.on('error', (err) => {
-      if (err.code === 'ECONNREFUSED' || err.code === 'EHOSTUNREACH' || err.code === 'ETIMEDOUT') {
-        reject(new Error(`Can't reach the Mac agent at ${cfg.host}:${cfg.port} (${err.code}). Is it running?`));
-      } else reject(err);
-    });
+    req.on('error', (err) => reject(unreachable(cfg, err)));
     if (body) body.on('error', reject).pipe(req);
     else req.end(json !== undefined ? JSON.stringify(json) : undefined);
   });
@@ -53,10 +64,19 @@ export async function requestJson(cfg, method, pathname, opts) {
   }
   if (res.statusCode >= 400) {
     const err = new Error(data.error || `HTTP ${res.statusCode}`);
+    err.statusCode = res.statusCode;
     err.tail = data.tail;
     throw err;
   }
   return data;
+}
+
+// A connection error, said the same way for every way of reaching the agent.
+function unreachable(cfg, err) {
+  if (err.code === 'ECONNREFUSED' || err.code === 'EHOSTUNREACH' || err.code === 'ETIMEDOUT') {
+    return new Error(`Can't reach the Mac agent at ${cfg.host}:${cfg.port} (${err.code}). Is it running?`);
+  }
+  return err;
 }
 
 // The address this PC uses to reach the Mac, which is also the address the
@@ -69,6 +89,6 @@ export function localAddressTo(cfg) {
       resolve(addr);
     });
     sock.on('timeout', () => { sock.destroy(); reject(new Error('Timed out connecting to the Mac')); });
-    sock.on('error', reject);
+    sock.on('error', (err) => reject(unreachable(cfg, err)));
   });
 }
