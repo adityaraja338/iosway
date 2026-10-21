@@ -68,13 +68,29 @@ export async function requestJson(cfg, method, pathname, opts) {
   } catch {
     data = { error: text };
   }
-  if (res.statusCode >= 400) {
-    const err = new Error(data.error || `HTTP ${res.statusCode}`);
-    err.statusCode = res.statusCode;
-    err.tail = data.tail;
-    throw err;
-  }
+  if (res.statusCode >= 400) throw agentError(res.statusCode, data);
   return data;
+}
+
+// What "devbridge pair" means for this CLI, which can't pair with a code (M3).
+const CODE_PAIRING = 'This Node CLI can\'t pair with a code. Install devbridge.exe and run devbridge pair: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
+const SHARED_PAIRING = 'With this Node CLI: devbridge pair <mac-ip> <token> [--force] (devbridge-agent token on the Mac prints the token).';
+
+// The agent's 0.7 refusals tell the PC to run "devbridge pair", which is
+// devbridge.exe's pairing (with a code). Says what that means for this CLI.
+export function withPairHint(msg) {
+  if (!/\bdevbridge pair\b/.test(msg || '')) return msg;
+  const hint = /pairs with a code/.test(msg) ? CODE_PAIRING : SHARED_PAIRING;
+  return `${msg}\n  ${hint}`;
+}
+
+// An agent error answer ({ error, code, tail, ... }) as an Error.
+export function agentError(statusCode, data = {}) {
+  const err = new Error(withPairHint(data.error || `HTTP ${statusCode}`));
+  err.statusCode = statusCode;
+  err.code = data.code;
+  err.tail = data.tail;
+  return err;
 }
 
 // A connection error, said the same way for every way of reaching the agent.

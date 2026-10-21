@@ -37,6 +37,11 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-21: M3 wave 2 running (base 3247b8e)
+- W6 merged: the window sends one Wake-on-LAN packet when the Mac becomes unreachable (`desktop/src/net.rs`); Node client fixes for 0.7 agents (`src/cli.js`, `src/client/http.js` and `session.js`); `test/node-client-m3.test.js`.
+- W5 (the CLI and core `doctor.rs`) was cut off by a quota limit after writing all 18 files. Its build, CLI unit tests (40), clippy (Windows and Linux) and fmt pass. A new agent is finishing it in the same worktree, `.claude/worktrees/agent-a55977851ce0f9270`: review against plan section 5, a smoke test against the real agent with fakes, the report.
+- 6 e2e twins fail with W5 (basics, doctor, run_ios_and_logs, run_ios_failing_build, lost_connection, lost_during_a_build) because the Rust output changes on purpose (new help and doctor lines, tunnel mode). Updating those comparisons is W7's job; W5's report says which, if any, are real bugs.
+
 ### 2026-10-21: M3 wave 1 merged (W1–W4)
 - The first wave 1 agents stopped partway (session cut-off); new agents finished each in the same worktree.
 - **W1, agent pairing and clients:**

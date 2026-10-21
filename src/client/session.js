@@ -1,6 +1,8 @@
 import WebSocket from 'ws';
 import { heartbeat } from '../common.js';
-import { agentHeaders, protocolProblem } from './http.js';
+import { agentHeaders, protocolProblem, withPairHint } from './http.js';
+
+const UNPAIRED = 'This PC was unpaired on the Mac. Pair again: devbridge pair';
 
 // A control connection to the Mac, kept open while a long-running command runs.
 // Both sides send heartbeats, so a lost connection is noticed within about 3 s.
@@ -30,7 +32,7 @@ export function openSession(cfg, { reconnect = false, onState = () => {} } = {})
     });
     sock.on('unexpected-response', (_req, res) => {
       const msg = decodeURIComponent(res.headers['x-devbridge-error'] || '') || `The Mac answered HTTP ${res.statusCode}.`;
-      if (res.statusCode === 401 || res.statusCode === 403) refused = msg;
+      if (res.statusCode === 401 || res.statusCode === 403) refused = withPairHint(msg);
       else if (res.statusCode === 404) refused = 'The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent';
       sock.terminate();
     });
@@ -52,6 +54,8 @@ export function openSession(cfg, { reconnect = false, onState = () => {} } = {})
     sock.on('close', (code, reason) => {
       if (stopped || ws !== sock) return;
       if (code === 4003) refused = reason.toString() || 'This Mac was paired with another PC.';
+      // 0.7 agents: this PC was unpaired on the Mac, or its token revoked.
+      if (code === 4001) refused = withPairHint(reason.toString() || UNPAIRED);
       if (refused) {
         stopped = true;
         set('refused', refused);

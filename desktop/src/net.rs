@@ -114,11 +114,15 @@ pub async fn set_pasteboard(client: &reqwest::Client, cfg: &Config, udid: &str, 
 // The control connection: tells the window within ~3 s when the Mac goes away,
 // and keeps retrying until it's back. Only the first offline message is shown
 // until the Mac is lost again; a refusal is final.
+// When the Mac can't be reached and a Wake-on-LAN address is saved (pairing,
+// doctor), the magic packet goes out once per loss, in the background: the
+// session keeps retrying, and comes back by itself once the Mac is awake.
 pub async fn session_task(cfg: Config, ui: UiSink) {
     let session = Session::open(&cfg, Reconnect::Immediately);
     let mut states = session.watch();
     let mut last_offline: Option<String> = None;
     let mut online = false;
+    let mut woken = false;
     // The task ends after a final state (Refused), which has been seen by then.
     while states.changed().await.is_ok() {
         let state = states.borrow_and_update().clone();
@@ -134,6 +138,7 @@ pub async fn session_task(cfg: Config, ui: UiSink) {
                     ui.send(UiEvent::Mac(MacState::Offline(msg)));
                 }
                 online = true;
+                woken = false;
                 ui.send(UiEvent::Mac(MacState::Online));
             }
             SessionState::Offline(Offline::Lost) => {
@@ -144,6 +149,14 @@ pub async fn session_task(cfg: Config, ui: UiSink) {
             }
             SessionState::Offline(Offline::Unreachable(e)) => {
                 online = false;
+                if !woken {
+                    woken = true;
+                    if let Some(info) = cfg.wake.clone() {
+                        tokio::spawn(async move {
+                            let _ = devbridge_core::wake::send(&info).await;
+                        });
+                    }
+                }
                 if last_offline.is_none() {
                     let msg = format!("Can't reach the Mac at {}: {e}.", cfg.host);
                     last_offline = Some(msg.clone());
