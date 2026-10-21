@@ -1,7 +1,13 @@
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
-import { PROTOCOL, VERSION } from '../common.js';
+import { VERSION } from '../common.js';
+
+// The protocol this (deprecated) Node client speaks. It sends no
+// x-devbridge-protocol header, so a 0.7 agent treats it as protocol 1, exactly
+// like a 0.6 client; it never gets the M3 features (code pairing, the tunnel,
+// reverse). PROTOCOL in common.js is the agent's.
+export const CLIENT_PROTOCOL = 1;
 
 // The protocol an agent reports in /health or the session hello. Agents from
 // before versioning report none and count as 0.
@@ -13,8 +19,8 @@ const pcTooOld = (msg) => `This PC runs devbridge ${VERSION} but the Mac expects
 // for what they support; a missing endpoint is reported where it's hit.
 export function protocolProblem(msg) {
   const theirs = agentProtocol(msg);
-  if (theirs === PROTOCOL || theirs === 0) return null;
-  return theirs < PROTOCOL ? macTooOld(msg) : pcTooOld(msg);
+  if (theirs === CLIENT_PROTOCOL || theirs === 0) return null;
+  return theirs < CLIENT_PROTOCOL ? macTooOld(msg) : pcTooOld(msg);
 }
 
 // Sent with every request: the token, and which PC this is.

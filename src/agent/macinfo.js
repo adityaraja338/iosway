@@ -34,3 +34,18 @@ export async function freeDiskGB() {
 export function macosVersion() {
   return probe('sw_vers', ['-productVersion']);
 }
+
+// The Mac's name for pairing and Bonjour: `scutil --get ComputerName`, else
+// os.hostname() without ".local". W0 skeleton: the hostname only; W2 adds scutil.
+export async function computerName() {
+  return os.hostname().replace(/\.local$/i, '');
+}
+
+// Wake-on-LAN details of the interface a request came in on: the interface in
+// os.networkInterfaces() whose IPv4 address equals `localAddress`
+// (req.socket.localAddress, with any ::ffff: prefix removed):
+// { mac, interface, address, netmask }, else null. W0 skeleton: always null; W2 writes it.
+export function wakeInfo(localAddress) {
+  void localAddress;
+  return null;
+}

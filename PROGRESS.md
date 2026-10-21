@@ -36,6 +36,27 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-21: M3 W0 merged (contracts and skeleton)
+- **What landed:**
+  - version 0.7.0; PROTOCOL 2 with negotiation (`negotiateProtocol` in `src/common.js`); `/health` and the session hello report `p`, `protocolMin` and `protocolMax`; `DEVBRIDGE_FAKE_PROTOCOL=1` test seam
+  - `Config` gains `agentId`, `macName`, `tokenKind`, `tokenIssuedAt` and `wake`, plus a 4th header `x-devbridge-protocol`
+  - new types, `Error::Agent.details`, close-code constants
+  - skeletons: core `discovery`, `netif`, `wake`, `tunnel` and `tunnel_files`; agent `tunnel.js`, `bonjour.js`, `pairing.js` and `admin.js` (safe no-ops); CLI `unpair`, `reverse`, `tunnel` and `wake` stubs
+  - `server.js` hooks
+  - the protocol.md draft contract
+- **Results:** npm 166 (165 pass, 1 skipped); cargo cli 31, e2e 15, core 68, golden 3, protocol 23, session 11; clippy (Windows and Linux) and fmt clean; the window builds.
+- **Deviations from the plan:**
+  - `unpair` returns `Unpaired{mac_name, mac_forgot}`
+  - `serve_one(&Config, …)` returns `Err(msg)`
+  - small additions to `clients.js`: `addSession` takes a `protocol` option; `admit`, `isConnected(id)` and `track(socket, id)` stubs
+- **Open points for wave 1:**
+  - `NotPaired` wording: W4 and W7 change it together
+  - 4001 in `session.rs` (W4); `check_hello`: a non-hello first message vs a hello with no protocol (W4)
+  - `doctor` compares the protocol with `PROTOCOL`, not the range (W5)
+  - how `clients.isConnected` learns about `/tunnel` (W1 decides, e.g. `tunnel.portsFor(id).connected`)
+  - the error shape of `admit()` (W1 may export a shared `HttpError`)
+  - `/info.tunnel` is the calling PC's `{connected, ports}`
+
 ### 2026-10-21: M1 and M2 checklists passed on a real Mac (0.6.1)
 - **Setup:** Mac mini, macOS 26.6.2, Xcode 27, iOS 27 simulators. PC on Windows 11. Test app: a fresh Expo 58 app with `expo-dev-client`.
 - **How:**

@@ -4,9 +4,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DEFAULT_METRO_PORT, DEFAULT_PORT, PROTOCOL, VERSION, color } from './common.js';
+import { DEFAULT_METRO_PORT, DEFAULT_PORT, VERSION, color } from './common.js';
 import { configDir, loadConfig, newClientId, requireConfig, saveConfig } from './client/config.js';
-import { agentProtocol, localAddressTo, macTooOld, protocolProblem, readBody, request, requestJson } from './client/http.js';
+import { CLIENT_PROTOCOL, agentProtocol, localAddressTo, macTooOld, protocolProblem, readBody, request, requestJson } from './client/http.js';
 import { holdSession } from './client/session.js';
 import { detectCng, findProjectRoot, projectId, syncProject } from './client/sync.js';
 
@@ -59,7 +59,7 @@ On Windows (inside your Expo project):
 `;
 
 // devbridge.exe (crates/cli) replaces this CLI on Windows. Shown on --help and doctor only.
-export const DEPRECATION = '! The Node CLI is deprecated and will be removed in 0.7 (M4). Install devbridge.exe: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
+export const DEPRECATION = '! The Node CLI is deprecated and will be removed in 0.8 (M4). Install devbridge.exe: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
 
 function deprecationNotice() {
   if (process.platform === 'win32') console.error(color.yellow(DEPRECATION));
@@ -145,7 +145,7 @@ async function doctorCmd(args) {
     const theirs = agentProtocol(health);
     const problem = protocolProblem(health);
     if (problem) bad(problem);
-    else if (theirs !== PROTOCOL) warn(`Agent protocol ${theirs} (from before protocol versioning), this PC protocol ${PROTOCOL}. Most things work; update the Mac to ${VERSION} when you can.`);
+    else if (theirs !== CLIENT_PROTOCOL) warn(`Agent protocol ${theirs} (from before protocol versioning), this PC protocol ${CLIENT_PROTOCOL}. Most things work; update the Mac to ${VERSION} when you can.`);
     else ok(`Protocol ${theirs} on the Mac and on this PC`);
   }
   if (info.xcode) ok(`${info.xcode}${info.deviceHub ? ', Device Hub present' : ''}`);

@@ -90,6 +90,16 @@ pub fn spawn_detached(_exe: &Path, _args: &[impl AsRef<OsStr>]) -> io::Result<()
     ))
 }
 
+/// Ends a process (`devbridge tunnel stop`, after the helper ignored `stop`
+/// for 3 s): TerminateProcess on Windows, SIGTERM on Unix. M3 also adds Unix
+/// versions of `spawn_detached` (`process_group(0)`, null stdio) and
+/// `pid_alive` (`/proc/<pid>`, else `kill -0`) for the helper (W5).
+#[allow(dead_code)] // W0 skeleton; `tunnel stop` (W5) uses it.
+pub fn kill(pid: u32) -> io::Result<()> {
+    let _ = pid;
+    todo!("W5")
+}
+
 /// A `Command` for npx: `npx.cmd` on Windows (Rust runs .cmd files through
 /// cmd.exe with safe quoting), `npx` elsewhere. Used by `run android`.
 pub fn npx() -> Command {

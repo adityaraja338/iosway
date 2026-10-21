@@ -68,9 +68,46 @@ pub fn metro_url(host: &str, port: u16) -> String {
     format!("http://{host}:{port}")
 }
 
+/// `http://localhost:<mac_port>`, the `devServerUrl` sent to `/run` in tunnel
+/// mode (ATS allows plain http to localhost on iOS).
+pub fn tunnel_url(mac_port: u16) -> String {
+    format!("http://localhost:{mac_port}")
+}
+
+/// The PC address picked for direct mode by [`direct_host`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DirectHost {
+    /// The address to put in `metroUrl`.
+    pub ip: String,
+    /// Whether the Mac reached Metro there through `/probe` (None if not checked).
+    pub reachable: Option<bool>,
+    /// When no candidate answered: the EHOSTUNREACH (Local Network) text or the
+    /// firewall text from `doctor`, printed yellow before the build.
+    pub problem: Option<String>,
+}
+
+/// Picks the PC address the Mac can reach Metro on. Candidates:
+/// [`local_address_to`] (the route the OS picks), then this PC's other IPv4
+/// addresses on the Mac's subnet (`netif`). All are checked at once through
+/// `/probe?url=http://<ip>:<port>/status` (3 s); the first in candidate order
+/// that answers wins. If none answers, the route address with a `problem`.
+pub async fn direct_host(
+    client: &crate::client::Client,
+    cfg: &Config,
+    port: u16,
+) -> Result<DirectHost> {
+    let _ = (client, cfg, port);
+    todo!("W4")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tunnel_urls() {
+        assert_eq!(tunnel_url(8081), "http://localhost:8081");
+    }
 
     #[test]
     fn unmaps_ipv4_mapped_addresses() {

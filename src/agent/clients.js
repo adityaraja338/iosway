@@ -25,7 +25,9 @@ export function clientOf(req) {
 }
 
 export const pairedClient = () => bound;
-export const isConnected = () => sessions.size > 0;
+// Whether a PC (the paired one when `id` is left out) has a control connection
+// open. M3 (W1): counts /session and /tunnel (tunnel.portsFor(id).connected).
+export const isConnected = (id) => sessions.size > 0 && (id === undefined || id === bound?.id);
 
 // The status file's `connected`: the paired PC's name while it has a session open.
 const reportConnected = () => writeStatus({ connected: sessions.size ? bound?.name || null : null });
@@ -72,8 +74,28 @@ function bind(client) {
   }
 }
 
+// M3 (W1) rewrites this module: clients.json with a record and a token for each
+// PC, and authenticate(req), admit(client), claim(client, { force }) (was pair),
+// issueToken(client, via), rotate(client), unpair(id, why), list() and
+// revokeShared(). Sockets and sessions are then tracked per client id.
+
+// Lets `client` ({ id, name }) in, or throws an error with `status` and `code`.
+// W0: today's rule (one paired PC, 403 other-client). M3 (W1): the active PC goes
+// through; another paired PC becomes the active one if the active PC has no
+// /session or /tunnel open; otherwise 403 in-use.
+export function admit(client) {
+  const reason = rejectReason(client);
+  if (!reason) return;
+  const err = new Error(reason);
+  err.status = 403;
+  err.code = 'other-client';
+  throw err;
+}
+
 // Remember the connection so it can be cut when the PC disappears or is replaced.
-export function track(socket) {
+// `clientId` is the PC it belongs to (W0: ignored; there is one paired PC).
+export function track(socket, clientId) {
+  void clientId;
   if (sockets.has(socket)) return;
   sockets.add(socket);
   socket.once('close', () => sockets.delete(socket));
@@ -84,7 +106,9 @@ function dropAll() {
   sockets.clear();
 }
 
-export function addSession(ws, client) {
+// `protocol` is the one negotiated with this PC (negotiateProtocol in common.js),
+// reported in the hello.
+export function addSession(ws, client, { protocol = PROTOCOL } = {}) {
   // Keep the Mac awake while the PC is connected; released once, whichever way the session ends.
   const entry = { ws, hb: null, release: awake.hold('pc') };
   sessions.add(entry);
@@ -110,5 +134,5 @@ export function addSession(ws, client) {
       log(`${client.name} disconnected`);
     }
   });
-  ws.send(JSON.stringify({ t: 'hello', version: VERSION, protocol: PROTOCOL }));
+  ws.send(JSON.stringify({ t: 'hello', version: VERSION, protocol }));
 }

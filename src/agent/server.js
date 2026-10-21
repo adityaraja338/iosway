@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import * as tar from 'tar';
 import { WebSocketServer } from 'ws';
-import { PROTOCOL, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, sha1File } from '../common.js';
+import { MIN_CLIENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, negotiateProtocol, sha1File } from '../common.js';
 import * as awake from './awake.js';
+import * as bonjour from './bonjour.js';
 import * as build from './build.js';
 import * as clients from './clients.js';
 import { spawnTool } from './exec.js';
@@ -19,6 +20,7 @@ import { agentHealth, isAgentHealth, writeStatus } from './runtime.js';
 import * as screen from './screen.js';
 import { retireLegacyJob } from './service.js';
 import * as sim from './sim.js';
+import * as tunnel from './tunnel.js';
 import { agentHome, loadAgentConfig, loadState, pairCommand, projectPaths, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
@@ -370,6 +372,17 @@ async function screenStatus(query) {
 
 // ---- server --------------------------------------------------------------
 
+// The agent's protocol range. DEVBRIDGE_FAKE_PROTOCOL (tests only) lowers the
+// top, so the agent behaves as a protocol-1 (0.6) agent for the client.
+function protocolRange() {
+  const fake = Number(process.env.DEVBRIDGE_FAKE_PROTOCOL);
+  const max = Number.isInteger(fake) && fake >= MIN_CLIENT_PROTOCOL && fake < PROTOCOL ? fake : PROTOCOL;
+  return { min: MIN_CLIENT_PROTOCOL, max };
+}
+
+// The protocol this request's client and the agent agree on (plan 2.1).
+const protocolOf = (req) => negotiateProtocol(req.headers[PROTOCOL_HEADER], protocolRange());
+
 export function startAgent({ port } = {}) {
   const cfg = loadAgentConfig();
   const listenPort = Number(port || process.env.DEVBRIDGE_PORT || cfg.port);
@@ -378,7 +391,13 @@ export function startAgent({ port } = {}) {
     const url = new URL(req.url, 'http://agent');
     const route = `${req.method} ${url.pathname}`;
     try {
-      if (route === 'GET /health') return sendJson(res, 200, { ok: true, name: 'devbridge-agent', version: VERSION, protocol: PROTOCOL, platform: process.platform });
+      if (route === 'GET /health') {
+        const { min, max } = protocolRange();
+        return sendJson(res, 200, {
+          ok: true, name: 'devbridge-agent', version: VERSION, protocol: protocolOf(req),
+          protocolMin: min, protocolMax: max, platform: process.platform,
+        });
+      }
       if (!checkAuth(req, cfg.token)) return sendJson(res, 401, { error: 'Bad or missing token. Pair again with "devbridge pair".' });
       const client = clients.clientOf(req);
       if (route === 'POST /pair') {
@@ -434,6 +453,7 @@ export function startAgent({ port } = {}) {
         case 'GET /logs': return await streamLogs(req, res, url.searchParams);
         case 'GET /stream': return await streamScreen(req, res, url.searchParams);
         case 'GET /screen': return sendJson(res, 200, await screenStatus(url.searchParams));
+        case 'GET /tunnel/ports': return sendJson(res, 200, tunnel.portsFor(client.id));
         case 'POST /input': {
           const ev = await readJson(req, 64 * 1024);
           try { screen.checkInput(ev); } catch (err) { throw new HttpError(400, err.message); }
@@ -452,6 +472,8 @@ export function startAgent({ port } = {}) {
   server.requestTimeout = 0; // builds can take a long time
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {
+      tunnel.stopAll();
+      bonjour.stop();
       screen.stopAll();
       live.stopAllCompanions();
       process.exit(0);
@@ -459,7 +481,9 @@ export function startAgent({ port } = {}) {
   }
 
   // WebSockets: /session is the PC's control connection (heartbeats, so either side
-  // notices a lost connection within seconds); /live carries H.264 frames out and input in.
+  // notices a lost connection within seconds); /live carries H.264 frames out and input in;
+  // /tunnel is the PC's tunnel control connection. /tunnel/data is a raw TCP
+  // stream (Upgrade: devbridge-tcp) and never goes through the WebSocket server.
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://agent');
@@ -467,15 +491,18 @@ export function startAgent({ port } = {}) {
       socket.write(`HTTP/1.1 ${status}\r\nx-devbridge-error: ${encodeURIComponent(msg)}\r\nConnection: close\r\n\r\n`);
       socket.destroy();
     };
-    if (!['/live', '/session'].includes(url.pathname)) return refuse('404 Not Found', `No route ${url.pathname}`);
+    if (!['/live', '/session', '/tunnel', '/tunnel/data'].includes(url.pathname)) return refuse('404 Not Found', `No route ${url.pathname}`);
     if (!checkAuth(req, cfg.token)) return refuse('401 Unauthorized', 'The Mac rejected the token. Pair again.');
     const client = clients.clientOf(req);
     const rejected = clients.rejectReason(client);
     if (rejected) return refuse('403 Forbidden', rejected);
-    clients.track(socket);
+    clients.track(socket, client.id);
     socket.setNoDelay(true);
+    if (url.pathname === '/tunnel/data') return tunnel.handleData(req, socket, head, client);
+    const protocol = protocolOf(req);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      if (url.pathname === '/session') return clients.addSession(ws, client);
+      if (url.pathname === '/session') return clients.addSession(ws, client, { protocol });
+      if (url.pathname === '/tunnel') return tunnel.attachControl(ws, client, { protocol });
       heartbeat(ws); // a silent drop closes the viewer, which lifts a finger still held down
       live.attachViewer(ws, { device: url.searchParams.get('device'), quality: url.searchParams.get('quality') })
         .catch((err) => { try { ws.close(1011, err.message.slice(0, 120)); } catch { /* ignore */ } });
@@ -507,6 +534,8 @@ export function startAgent({ port } = {}) {
     for (const a of addrs.length ? addrs : ['<mac-ip>']) {
       console.log(color.cyan(`  ${pairCommand(a, cfg.token, boundPort)}`));
     }
+    // W1 passes agent.json's agentId and state.macName() here.
+    bonjour.start({ port: boundPort, agentId: cfg.agentId, macName: os.hostname().replace(/\.local$/i, '') });
   });
   return server;
 }

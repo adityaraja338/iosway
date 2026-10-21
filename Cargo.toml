@@ -7,7 +7,7 @@ members = ["crates/core", "crates/cli", "desktop"]
 resolver = "2"
 
 [workspace.package]
-version = "0.6.2"
+version = "0.7.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/adityaraja338/devbridge"
@@ -17,12 +17,14 @@ devbridge-core = { path = "crates/core" }
 flate2 = "1.1"
 futures-util = { version = "0.3.31", default-features = false, features = ["sink", "std"] }
 gethostname = "1.1"
+if-addrs = "0.15"
 getrandom = "0.2.15"
 lexopt = "0.3.2"
 reqwest = { version = "0.12.9", default-features = false, features = ["json", "stream"] }
 serde = { version = "1.0.215", features = ["derive"] }
 serde_json = "1.0.133"
 sha1 = "0.10.6"
+simple-dns = "0.12"
 tar = "0.4.44"
 tempfile = "3"
 tokio = "1.41.1"

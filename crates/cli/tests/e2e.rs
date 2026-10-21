@@ -707,7 +707,7 @@ impl World {
 /// The Node CLI's deprecation notice (on Windows, on stderr, for `--help` and
 /// `doctor`) has no Rust counterpart: checks it's there and takes it out.
 fn drop_deprecation(cli: Cli, out: &mut Out) {
-    const NOTICE: &str = "! The Node CLI is deprecated and will be removed in 0.7 (M4).";
+    const NOTICE: &str = "! The Node CLI is deprecated and will be removed in 0.8 (M4).";
     if cli == Cli::Node && cfg!(windows) {
         let line = out
             .stderr
@@ -1537,6 +1537,13 @@ fn transcript_doctor() {
             drop_deprecation(cli, &mut out);
             // Free memory changes from one moment to the next.
             out.stdout = mask_digits_on(&out.stdout, "GB free right now");
+            // Each client gets the protocol it negotiated: the Node client
+            // sends no x-devbridge-protocol header (protocol 1), Rust sends 2.
+            let theirs = if cli == Cli::Node { 1 } else { 2 };
+            out.stdout = out.stdout.replace(
+                &format!("Protocol {theirs} on the Mac and on this PC"),
+                "Protocol <P> on the Mac and on this PC",
+            );
             record(&mut t, args, &out);
         };
         doctor(&here, &["doctor"]);

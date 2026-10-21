@@ -25,12 +25,17 @@ pub enum Error {
     /// The agent answered with status >= 400 (`requestJson`). `message` is the
     /// body's `error`, or "HTTP {status}" when there is none (see [`Error::agent`]);
     /// `tail` is the body's `tail` (printed under the message); `code` is the
-    /// body's `code` (e.g. "other-client" on a 403). Display: `message`.
+    /// body's `code` (e.g. "other-client" on a 403, or the pairing codes
+    /// `wrong-code`, `pairing-locked`, `pairing-closed`, `in-use`); `details` is
+    /// the whole JSON body (`Value::Null` when it wasn't JSON), for the extra
+    /// fields some codes carry (`attemptsLeft` with `wrong-code`, `by` with
+    /// `in-use`). Display: `message`.
     Agent {
         status: u16,
         message: String,
         tail: Vec<String>,
         code: Option<String>,
+        details: serde_json::Value,
     },
     /// The agent speaks another protocol: `version::mac_too_old` or
     /// `version::pc_too_old`. Display: the message.
@@ -74,6 +79,25 @@ impl Error {
             message,
             tail,
             code,
+            details: serde_json::Value::Null,
+        }
+    }
+
+    /// The agent's `code` for [`Error::Agent`] (e.g. "wrong-code"), else None.
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Error::Agent { code, .. } => code.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The agent's whole error body for [`Error::Agent`], else `Value::Null`.
+    /// `err.details()["attemptsLeft"]` is the tries left after a wrong code.
+    pub fn details(&self) -> &serde_json::Value {
+        static NULL: serde_json::Value = serde_json::Value::Null;
+        match self {
+            Error::Agent { details, .. } => details,
+            _ => &NULL,
         }
     }
 

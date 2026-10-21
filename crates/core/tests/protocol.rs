@@ -11,7 +11,7 @@ use devbridge_core::mjpeg::PartParser;
 use devbridge_core::run::{RunDone, RunEvent, RunRequest};
 use devbridge_core::session::{Session, SessionState};
 use devbridge_core::types::{LogsQuery, SimRequest};
-use devbridge_core::version::{pc_too_old, protocol_problem};
+use devbridge_core::version::{mac_too_old, pc_too_old, protocol_problem};
 use devbridge_core::ws::{self, check_hello, connect_ws, ConnectError, Hello, OLDER_AGENT};
 use devbridge_core::{metro, Error, VERSION};
 use serde_json::json;
@@ -31,24 +31,29 @@ fn health(protocol: Option<i64>) -> impl Fn(&support::Request) -> Reply {
 }
 
 #[tokio::test]
-async fn health_with_protocol_2_is_pc_too_old() {
-    let agent = MockAgent::http(health(Some(2))).await;
+async fn health_with_protocol_3_is_pc_too_old() {
+    let agent = MockAgent::http(health(Some(3))).await;
     let h = Client::new(agent.config()).health().await.unwrap();
     assert_eq!(h.name.as_deref(), Some("devbridge-agent"));
     let problem = protocol_problem(&h).expect("a problem");
     assert_eq!(problem, pc_too_old(&h));
     assert_eq!(
         problem,
-        format!("This PC runs devbridge {VERSION} but the Mac expects protocol 2. Update devbridge on this PC.")
+        format!("This PC runs devbridge {VERSION} but the Mac expects protocol 3. Update devbridge on this PC.")
     );
 }
 
 #[tokio::test]
-async fn health_with_protocol_0_or_none_is_fine() {
-    for protocol in [Some(0), None, Some(1)] {
+async fn health_with_protocol_1_or_2_is_fine_and_0_or_none_is_mac_too_old() {
+    for protocol in [Some(1), Some(2)] {
         let agent = MockAgent::http(health(protocol)).await;
         let h = Client::new(agent.config()).health().await.unwrap();
         assert_eq!(protocol_problem(&h), None, "{protocol:?}");
+    }
+    for protocol in [Some(0), None] {
+        let agent = MockAgent::http(health(protocol)).await;
+        let h = Client::new(agent.config()).health().await.unwrap();
+        assert_eq!(protocol_problem(&h), Some(mac_too_old(&h)), "{protocol:?}");
     }
 }
 
@@ -69,6 +74,7 @@ async fn requests_carry_the_devbridge_headers() {
     assert_eq!(req.header("authorization"), Some("Bearer test-token"));
     assert_eq!(req.header("x-devbridge-client"), Some(support::CLIENT_ID));
     assert_eq!(req.header("x-devbridge-client-name"), Some("TEST-PC"));
+    assert_eq!(req.header("x-devbridge-protocol"), Some("2"));
 }
 
 #[tokio::test]
@@ -492,10 +498,10 @@ async fn run_stream_bad_line_and_refusal() {
 }
 
 #[tokio::test]
-async fn hello_with_protocol_2_is_a_mismatch() {
-    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(2)), Then::Serve)).await;
+async fn hello_with_protocol_3_is_a_mismatch() {
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(3)), Then::Serve)).await;
     let mut ws = connect_ws(&agent.config(), "/session").await.unwrap();
-    let expected = format!("This PC runs devbridge {VERSION} but the Mac expects protocol 2. Update devbridge on this PC.");
+    let expected = format!("This PC runs devbridge {VERSION} but the Mac expects protocol 3. Update devbridge on this PC.");
     assert_eq!(
         check_hello(&mut ws).await,
         Hello::Mismatch(expected.clone())
@@ -538,10 +544,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Compatible {
-            version: Some("0.3.0".into()),
-            protocol: 0
-        }
+        Hello::Mismatch("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent".into())
     );
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(

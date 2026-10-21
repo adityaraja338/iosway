@@ -144,14 +144,25 @@ async fn hold_when_unreachable() {
 }
 
 #[tokio::test]
-async fn old_agent_without_protocol_is_online() {
+async fn old_agent_without_protocol_is_refused() {
+    // Protocol 0 (0.4.0 and older) is dropped in 0.7: "update the Mac".
     let agent = MockAgent::session(|_| SessionPlan::Hello(hello(None), Then::Serve)).await;
+    let e = Session::hold(&agent.config()).await.err().unwrap();
+    assert!(
+        matches!(&e, Error::Refused(m) if m.starts_with("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac")),
+        "{e:?}"
+    );
+}
+
+#[tokio::test]
+async fn protocol_1_agent_is_online() {
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(1)), Then::Serve)).await;
     let session = Session::hold(&agent.config()).await.unwrap();
     assert_eq!(
         session.state(),
         SessionState::Online {
-            version: Some("0.3.0".into()),
-            protocol: 0
+            version: Some("9.9.9".into()),
+            protocol: 1
         }
     );
     // Served (pongs flow): still online after more than the heartbeat timeout.

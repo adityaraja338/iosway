@@ -115,6 +115,8 @@ mod tests {
             previous: None,
             info,
             file: "x".into(),
+            mac_name: None,
+            agent_id: None,
         };
         assert_eq!(mac_line(&o), "  macOS 26.0, Xcode not found, 16 GB RAM");
         o.info.xcode = Some("Xcode 26.0".into());

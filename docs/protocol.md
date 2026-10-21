@@ -6,8 +6,15 @@ native Windows window (`desktop/`) are built on, and the Node client (`src/cli.j
 `src/client/`). It is written from the code; if the two disagree, the code wins and
 this file needs fixing.
 
-Protocol version described here: **1** (devbridge 0.4.0, unchanged through 0.6.2). Items marked
+Protocol version described here: **2** (devbridge 0.7.0), which also serves
+protocol-1 clients (devbridge 0.4.0 through 0.6.2) as before. Items marked
 **(unverified)** are read from the code but not confirmed against a real Mac.
+
+> **M3 draft.** The protocol-2 sections (marked **(0.7)**) were written first,
+> as the contract for the M3 work (docs/plans/m3-connect.md), and the code is
+> being written to them. Until M3 is done, where this file and the code
+> disagree about a (0.7) item, this file is the intent. Everything else
+> describes the code as it is.
 
 Since 0.5.0 the agent ships as its own command, `devbridge-agent` (Homebrew
 formula `devbridge-agent`), and the server runs as `devbridge-agent serve`
@@ -19,7 +26,11 @@ protocol didn't change.
 - Plain HTTP/1.1 and WebSocket on one port, default **7878** (`DEFAULT_PORT` in
   `src/common.js`; the agent's `~/.devbridge/agent.json` `port`, `--port` or
   `DEVBRIDGE_PORT` override it). The agent listens on `0.0.0.0`.
-- No TLS and no discovery. The user types the Mac's IP when pairing.
+- No TLS (M9). Traffic, tokens included, is plaintext on the LAN.
+- **Discovery (0.7):** the agent advertises `_devbridge._tcp` with Bonjour
+  (see Bonjour), and `devbridge pair` lists the Macs it finds. Pairing by
+  address (`devbridge pair <mac-ip>`) always works too. Clients before 0.7 have
+  no discovery: the user types the Mac's IP.
 - JSON bodies are UTF-8 with `content-type: application/json`. The agent parses an
   empty body as `{}`.
 - The agent never times a request out (`server.requestTimeout = 0`), because builds
@@ -29,35 +40,101 @@ protocol didn't change.
 
 ## Authentication and the paired PC
 
-Every request and WebSocket upgrade, except `GET /health`, carries three headers:
+Every request and WebSocket upgrade, except `GET /health` and `POST /pair/code`,
+carries these headers (`agentHeaders` in Node, `Config::headers` in the Rust core):
 
 | Header | Value |
 | --- | --- |
-| `authorization` | `Bearer <token>`. The token is generated on the Mac (24 random bytes, base64url) and stored in `~/.devbridge/agent.json`. Compared in constant time. |
+| `authorization` | `Bearer <token>`: this PC's own token (0.7), or the Mac's shared token. Both are 24 random bytes, base64url. See Tokens. |
 | `x-devbridge-client` | This PC's client id: `^[A-Za-z0-9_-]{8,64}$`. Generated once per PC and saved in `%APPDATA%\devbridge\config.json` as `clientId`: 16 random bytes in base64url, 22 characters (`newClientId()` in Node, `new_client_id()` in the Rust core). Both clients share the file, so they are the same PC to the agent. |
 | `x-devbridge-client-name` | A display name: the hostname, for both clients, with characters outside printable ASCII removed (`PC` if nothing is left). The agent strips other characters, cuts it to 80 and uses `another PC` if it's empty. |
+| `x-devbridge-protocol` | **(0.7)** The newest protocol the client speaks, as a decimal integer (`2` from devbridge.exe and the window). Sent with every request and upgrade, `GET /health` included. The Node client and every client before 0.7 send none, which means protocol 1. See Versioning. |
 
-**One paired PC** (`src/agent/clients.js`). The Mac works with one PC at a time,
-recorded in `~/.devbridge/client.json` as `{ id, name, pairedAt }`.
+### Tokens (0.7)
 
-- `POST /pair` makes the calling PC the paired one. It is refused with 409 if a
-  *different* PC is paired and currently has a control connection open, unless the
-  body has `force: true`.
-- Pairing a different PC closes the old PC's `/session` sockets with close code
-  **4003** and reason `This Mac was paired with <name>`, then destroys the old PC's
-  other connections about 300 ms later.
-- Every other authenticated request from a PC that isn't the paired one gets 403.
+- **Own tokens.** The agent issues each PC its own token (code pairing, or
+  `POST /token/rotate`) and stores only its SHA-256 (base64url) in
+  `~/.devbridge/clients.json`. The PC saves it as config.json `token` with
+  `tokenKind: "pc"`.
+- **The shared token** is agent.json `token`, the only token before 0.7. It is
+  kept on Macs upgraded from 0.6 for 0.7.x, never created on a fresh install,
+  revoked with `devbridge-agent token --revoke`, and removed in 0.8. A PC that
+  authenticates with it gets a record (`via: "shared"`). A protocol-2 client
+  that still has it swaps it for its own token (`POST /token/rotate`) on its
+  next command.
+- **Rotation.** A protocol-2 client rotates its own token when it is more than
+  30 days old. The previous token stays valid for 7 days (`prevTokenHash`, until
+  `prevValidUntil`), so the window, the CLI and the tunnel helper, which reload
+  config.json at different times, don't race.
+- Tokens are compared in constant time.
+
+### Paired PCs and the active PC
+
+The Mac remembers up to **16** paired PCs (pairing a 17th is refused) and works
+with **one at a time**, the *active* PC. Before 0.7 it remembered one PC in
+`~/.devbridge/client.json` `{ id, name, pairedAt }`; 0.7 migrates that file into
+`clients.json` (one PC, `via: "shared"`, active) and keeps writing `client.json`
+(`{id,name,pairedAt}` of the active PC) throughout 0.7.x, so a downgrade to 0.6
+still knows its PC.
+
+A PC is **connected** while it has a `/session` or a `/tunnel` open.
+
+- **Automatic switch (0.7):** a request from a paired PC that isn't the active
+  one makes it the active PC if the active PC isn't connected. The old PC's
+  stray sockets are destroyed and the switch is logged.
+- Otherwise it gets **403** `{ "code": "in-use", "error": "This Mac is in use by <name> right now. Run \"devbridge pair --force\" on this PC to take it over." }`
+  (agents before 0.7: 403 `other-client`, "This Mac is paired with <name>. …").
+- `POST /pair` (with a token) makes the calling PC the active one: 409 `in-use`
+  if a *different* PC is connected, unless the body has `force: true`. With
+  `force`, the other PC's `/session` and `/tunnel` are closed with **4003** and
+  reason `This Mac was paired with <name>`, and its other connections are
+  destroyed about 300 ms later.
 - If no PC is paired yet (an agent upgraded from before pairing), the first PC
   that sends a valid client id is paired automatically.
 
-Order of checks for HTTP requests (`startAgent` in `src/agent/server.js`):
+### Order of checks (0.7)
 
-1. `GET /health` is answered without any checks.
-2. Wrong or missing token: **401** `{ "error": "Bad or missing token. Pair again with \"devbridge pair\"." }`
-3. `POST /pair`: missing or malformed `x-devbridge-client` gives **400**; otherwise it pairs (see above).
-4. Missing or malformed `x-devbridge-client`: **403** `{ "error": "This PC runs an older devbridge. ...", "code": "other-client" }`.
-5. A client id other than the paired one: **403** `{ "error": "This Mac is paired with <name>. ...", "code": "other-client" }`.
-6. The route runs. The request's TCP socket is remembered so it can be cut when the PC goes away or is replaced.
+`startAgent` in `src/agent/server.js`, for HTTP requests and upgrades alike:
+
+1. `GET /health`: no checks.
+2. `/admin/*`: the Mac-local admin API (see there). Never reaches the steps below.
+3. `POST /pair/code`: no bearer token. A missing or malformed
+   `x-devbridge-client` gives **400**; otherwise see Pairing by code.
+4. **The bearer token:**
+   - its SHA-256 is looked up in `clients.json`, against each PC's `tokenHash`,
+     and `prevTokenHash` while its grace hasn't run out: a match is that PC
+     (`via: "pc"`);
+   - otherwise, if the shared token exists and matches: `via: "shared"`, the
+     PC taken from `x-devbridge-client`;
+   - otherwise **401** `{ "error": "This PC isn't paired with this Mac. Pair again: devbridge pair" }`.
+     A client without `x-devbridge-protocol` on a Mac without a shared token
+     gets instead: `This Mac pairs with a code now. Install devbridge 0.7 on this PC and run devbridge pair.`
+5. A missing or malformed `x-devbridge-client`: **403** `{ "error": "This PC runs an older devbridge. ...", "code": "other-client" }`.
+6. With `via: "pc"`, an `x-devbridge-client` other than the token's PC:
+   **401** `{ "error": "This token belongs to another PC. Pair again: devbridge pair" }`.
+7. The pairing routes run here: `POST /pair`, `DELETE /pair`, `POST /token/rotate`.
+8. **Admission** (the active PC rule above): 403 `in-use` if refused. A PC with
+   the shared token and no record gets a record first.
+9. The route runs. The request's TCP socket is remembered (per PC) so it can be
+   cut when the PC goes away, is replaced or is unpaired.
+
+Upgrades (`/session`, `/live`, `/tunnel`, `/tunnel/data`) go through the same
+checks; refusals stay bare HTTP responses (see Upgrade refusals).
+
+**Agents before 0.7** check: the token (401 `Bad or missing token. Pair again with "devbridge pair".`),
+then `POST /pair` (400 without a client id), then the client id (403
+`other-client`), then the route.
+
+### Close codes
+
+On `/session` and `/tunnel` (and `/live` where noted there):
+
+| Code | Meaning | Client |
+| --- | --- | --- |
+| 4001 | **(0.7)** This PC was unpaired on the Mac, or its token (or the shared token it used) was revoked. | Final: stop and show the reason, default `This PC was unpaired on the Mac. Pair again: devbridge pair`. |
+| 4003 | Another PC took the Mac over. The reason says which. | Final. |
+| 4009 | **(0.7, `/tunnel` only)** Replaced by a newer `/tunnel` from the same PC. | The connection's owner (the tunnel helper) exits. |
+| 1001 | The agent is stopping. | Reconnect. |
 
 ## Errors
 
@@ -72,10 +149,12 @@ Unless a route says otherwise, a failure is a JSON body with the status set:
 | Status | When |
 | --- | --- |
 | 400 | Bad input: invalid project id, unsafe path, missing field, invalid JSON body, unknown action. |
-| 401 | Bad or missing token. |
-| 403 | Not the paired PC (`code: "other-client"`). |
+| 401 | Bad or missing token, or (0.7) another PC's token. |
+| 403 | Not the paired PC (`code: "other-client"`), another PC is connected (0.7, `code: "in-use"`), or a pairing-code refusal (0.7, see Pairing by code). |
 | 404 | No such route: `{ "error": "No route <METHOD> <path>" }`. Routes match on method and path, so a wrong method is also 404. |
-| 409 | The Mac is busy with a sync or build (`The Mac is busy (sync). Try again when it finishes.`), or `POST /pair` while another PC is connected. |
+| 409 | The Mac is busy with a sync or build (`The Mac is busy (sync). Try again when it finishes.`), or `POST /pair` / `POST /pair/code` while another PC is connected (0.7: `code: "in-use"`). |
+| 410 | **(0.7)** `GET /tunnel/data` for a connection that expired. |
+| 501 | **(0.7 skeleton only)** A route that exists but isn't written yet. |
 | 413 | Body larger than the route's limit. |
 | 500 | Anything else, such as a failed `simctl` call. |
 
@@ -97,9 +176,9 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether an agent is running: `devbridge-agent status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a devbridge agent already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "devbridge-agent", "version": "0.5.0", "protocol": 1, "platform": "darwin" }` |
-| `POST /pair` | `{ "force"?: bool }` (64 KiB limit). | `{ "ok": true, "previous": "<old PC name>" \| null }` |
-| `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, pairedWith, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the agent is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. |
+| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether an agent is running: `devbridge-agent status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a devbridge agent already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "devbridge-agent", "version": "0.7.0", "protocol": 2, "protocolMin": 1, "protocolMax": 2, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin" }`. `protocol` is the negotiated one (see Versioning): 1 for a request without `x-devbridge-protocol`. **(0.7)** `protocolMin` and `protocolMax` are the agent's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. Agents before 0.7 send only `ok, name, version, protocol, platform`. |
+| `POST /pair` | `{ "force"?: bool }` (64 KiB limit). (0.7) Makes this PC the active one; see Paired PCs. | `{ "ok": true, "previous": "<old PC name>" \| null }`; 409 `in-use` while another PC is connected and `force` isn't set. |
+| `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, pairedWith, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the agent is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. **(0.7)** Also `agentId`, `macName`; `pcs` (the number of paired PCs); `wake`: `{ mac, interface, address, netmask }` of the Mac's interface this request came in on (`req.socket.localAddress` matched against `os.networkInterfaces()`), or `null`; `tunnel`: this PC's `{ connected, ports }` as `GET /tunnel/ports`; `bonjour`: `{ state: "registered" \| "failed" \| "off", name }`. `awake.reasons` can also hold `"tunnel"` (while a tunnel data stream is open). |
 | `GET /devices[?all]` | `all` (any value) includes non-iOS runtimes. | `{ "devices": [device, ...] }`, newest runtime first. |
 | `GET /probe?url=` | An `http://` or `https://` URL the Mac should fetch (3 s timeout). Used to check that the Mac reaches Metro. | `{ "ok", "status", "body" }` (body cut to 200 chars), or `{ "ok": false, "error" }`. Always 200 once the URL is accepted. |
 | `POST /sync/manifest` | `{ "project": id, "files": { "<rel path>": "<sha1 hex>" } }` (64 MiB limit). | `{ "need": ["<rel path>", ...], "deleted": n }`. See Sync. |
@@ -114,6 +193,11 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 | `GET /stream?device=&fps=` | `fps` 1 to 30, default 30. Boots the device if needed. | `multipart/x-mixed-replace; boundary=devbridgeframe` with header `x-device-udid`. Each part: `--devbridgeframe\r\nContent-Type: image/jpeg\r\nContent-Length: <n>\r\n\r\n<jpeg>\r\n`. Frames are dropped, not queued, for a slow reader. This is the fallback view, from `simctl` screenshots (a few frames per second). |
 | `GET /screen?device=` | | `{ "device": device, "points": { width, height, at } \| null, "stream": { mode, size, frames, viewers, lastError } \| null }`. `mode` is always `screenshot`; agents before 0.6 also sent `axe` and `axeFailures`. |
 | `POST /input` | Fallback-view input, `{ "device"?, "kind", ... }` (64 KiB limit). See the input table. Sent through idb_companion's HID service (started if needed); a bad event is a 400. | `{ "ok": true }`. Events for one device run in order. |
+| `POST /pair/code` | **(0.7)** No bearer token; needs a valid `x-devbridge-client` (else 400). `{ "code": "123456", "force"?: bool }` (64 KiB limit; spaces and dashes in `code` are stripped). See Pairing by code. | `{ "ok": true, "token", "agentId", "macName", "previous": "<old PC name>" \| null, "active": true }` |
+| `DELETE /pair` | **(0.7)** | `{ "ok": true }`. Removes this PC's record and token, and closes its connections with 4001. |
+| `POST /token/rotate` | **(0.7)** No body. | `{ "token", "agentId", "macName", "issuedAt" }`. Through the shared token: this PC's first own token. Through its own token: a new one; the old one stays valid for 7 days. |
+| `GET /tunnel/ports` | **(0.7)** | `{ "connected": bool, "ports": [ { "port", "pcPort", "macPort", "listening": bool, "error"?, "connections" } ] }` for this PC. `connected` is whether its `/tunnel` is up; `connections` counts the port's waiting and open streams. |
+| `GET /tunnel/data?id=` | **(0.7)** An upgrade (`Upgrade: devbridge-tcp`), not a plain request. See Tunnel. | `101`, then raw bytes. |
 
 ### `POST /sim` actions
 
@@ -199,15 +283,26 @@ treat the run as lost.
 
 Clients should ignore unknown `t` values and unknown fields.
 
+**Tunnel mode (0.7).** A protocol-2 client sends
+`devServerUrl: "http://localhost:<macPort>"` when its tunnel is up (see
+Tunnel), so the app on the simulator reaches Metro through the Mac's loopback.
+The recipe checks Metro (`/status`) at that URL, and the `warn` it sends when
+Metro doesn't answer depends on the mode:
+
+- tunnel up: `Metro on the PC didn't answer through the tunnel (<error>). Is "npx expo start" running on the PC?`
+- a localhost URL with no tunnel listening on that port: `No tunnel from the PC for port <p>. Run devbridge run ios again, or devbridge tunnel to check it.`
+- any other URL (direct mode): the text as before.
+
 ## Control WebSocket (`/session`)
 
-`ws://<mac>:<port>/session`, with the three headers. A long-running client command
+`ws://<mac>:<port>/session`, with the headers. A long-running client command
 (and the native window, for its whole life) keeps one open so both sides notice a
 lost connection within about 3 seconds.
 
 - Right after the upgrade the agent sends one text message:
-  `{ "t": "hello", "version": "0.4.0", "protocol": 1 }`. Agents before protocol 1
-  send no `protocol`.
+  `{ "t": "hello", "version": "0.7.0", "protocol": 2 }`. `protocol` is the
+  negotiated one (from the upgrade's `x-devbridge-protocol`, as for `/health`).
+  Agents before protocol 1 send no `protocol`.
 - Nothing else is sent on it today. Clients send nothing.
 - **Heartbeat** (`heartbeat` in `src/common.js`, `pump` in `crates/core/src/ws.rs`):
   each side sends a WebSocket ping every 1000 ms. Any pong or message counts as a
@@ -216,24 +311,27 @@ lost connection within about 3 seconds.
   other session of that PC is still answering, the agent destroys all of that PC's
   connections: run and log streams, live views, fallback streams.
 - Close code **4003** means the Mac was paired with another PC; the reason says
-  which. Clients stop and show it rather than reconnecting.
+  which. **(0.7)** **4001** means this PC was unpaired (or its token revoked).
+  Clients stop and show the reason rather than reconnecting (see Close codes).
 - Clients reconnect after other losses: the Node CLI 1 s later when asked to, the
   window straight away and then every second while the Mac is unreachable.
 
 ### Upgrade refusals
 
-For `/session` and `/live`, a refused upgrade is a bare HTTP response (no body)
-with the reason in a URI-encoded `x-devbridge-error` header:
+For `/session`, `/live`, `/tunnel` and `/tunnel/data`, a refused upgrade is a
+bare HTTP response (no body) with the reason in a URI-encoded
+`x-devbridge-error` header:
 
 | Status | When |
 | --- | --- |
-| 404 | Path other than `/live` or `/session`. Clients take this as an agent too old to have the endpoint. |
-| 401 | Bad or missing token. |
-| 403 | Not the paired PC, or a missing client id. |
+| 404 | Path other than `/live`, `/session`, `/tunnel` or `/tunnel/data`. Clients take this as an agent too old to have the endpoint. Also an unknown `/tunnel/data` id. |
+| 401 | Bad or missing token, or (0.7) another PC's token. |
+| 403 | Not the paired PC, a missing client id, or (0.7) `in-use`. |
+| 410 | **(0.7)** `/tunnel/data` for a connection that has expired. |
 
 ## Live-view WebSocket (`/live`)
 
-`ws://<mac>:<port>/live?device=<udid or name>&quality=<q>`, with the three
+`ws://<mac>:<port>/live?device=<udid or name>&quality=<q>`, with the
 headers. Real-time video and touch through idb_companion on the Mac
 (`src/agent/live.js`). `quality` is `sharp`, `balanced` or `light`; anything else
 keeps the device's current quality (initially `balanced`). The agent pings it like
@@ -293,25 +391,245 @@ An unknown `t` gets an `error` reply (`Unknown message <t>`).
 - It is the only `/live` client. The browser window and its local relay were
   removed in 0.6.
 
+## Pairing by code (0.7)
+
+The way to pair from 0.7. The user opens a pairing window on the Mac
+(`devbridge-agent pair`, through the admin API) and types the 6-digit code it
+shows into `devbridge pair` on the PC.
+
+**The window** (`src/agent/pairing.js`, in memory only): 2 minutes, 3 tries,
+single use. The code is `crypto.randomInt(0, 1e6)`, zero-padded to 6 digits,
+compared in constant time. Opening a window replaces any open one. While one is
+open, `/health` has `pairing: true`.
+
+**`POST /pair/code { code, force? }`** (no bearer token; a valid
+`x-devbridge-client` is required, else 400):
+
+| Case | Answer | The window |
+| --- | --- | --- |
+| No window open (never opened, expired, used, locked or cancelled) | 403 `{ "code": "pairing-closed", "error": "Pairing isn't open on the Mac. Run devbridge-agent pair on the Mac." }` | |
+| Wrong code, tries left | 403 `{ "code": "wrong-code", "attemptsLeft": n, "error" }` | one try used |
+| Wrong code, the third | 403 `{ "code": "pairing-locked", "error" }` | closed (`locked`) |
+| Right code, another PC connected, no `force` | 409 `{ "code": "in-use", "by": "<name>", "error" }` | unchanged: no try counted, the code still works, so the PC can resend with `force` |
+| Right code | 200 `{ ok, token, agentId, macName, previous, active: true }` | used up and closed (`paired`) |
+
+On success the PC's record is created or updated with a new own token
+(`via: "code"`, only its hash stored) and it becomes the active PC; with
+`force`, the PC that was connected gets 4003. Two PCs sending the same code at
+once: the first wins and the second gets `pairing-closed`.
+
+Anyone on the LAN can burn the 3 tries; that only closes the window. The odds of
+guessing are 3 in 10⁶ per window.
+
+**The PC side** (`pairing::pair_with_code`): `GET /health` first (with
+`x-devbridge-protocol`). A protocol-1 agent can't pair by code: the client says
+`The Mac runs devbridge <v>, which pairs with a token. …`. After `POST /pair/code`
+it saves config.json with `token`, `tokenKind: "pc"`, `tokenIssuedAt`,
+`agentId`, `macName` and `wake` (from `GET /info`), keeping `clientId`.
+
+**The shared-token path** stays for 0.7.x: `devbridge pair <ip> <token>` does
+`POST /pair` with the shared token, and a protocol-2 client then swaps it for
+its own token with `POST /token/rotate`.
+
+## Tunnel (0.7)
+
+Metro and `devbridge reverse` ports reach `localhost` on the Mac without the
+Mac ever opening a connection to the PC (so no Windows Firewall rule, and no
+macOS Local Network permission for the agent): the Mac listens on its own
+loopback, and the PC opens every connection.
+
+One TCP connection accepted on the Mac becomes one TCP connection from the PC,
+upgraded to a raw byte stream. TCP itself then gives backpressure, half-close
+and reset, and a big bundle download can't stall HMR messages. The cost is one
+extra handshake per new connection.
+
+### Control WebSocket (`/tunnel`)
+
+`ws://<mac>:<port>/tunnel`, with the headers. One per PC: a newer `/tunnel`
+from the same PC closes the old one with **4009**. Heartbeat as `/session`
+(each side pings every 1 s, drops after 3 s of silence). It counts as
+"connected" for the active-PC rule. The agent holds the awake reason `tunnel`
+only while at least one data stream of the PC is open.
+
+Messages are JSON text with a type in `t`. Unknown `t` values are ignored.
+
+Agent to PC:
+
+| `t` | Fields | When |
+| --- | --- | --- |
+| `hello` | `version`, `protocol` | First, as on `/session` (negotiated protocol). |
+| `ports` | `ports: [ { port, pcPort, macPort, listening: true } \| { port, pcPort, macPort, listening: false, error } ]` | After every change to the PC's ports. `error` is `Port 3000 is in use on the Mac.` or `Ports below 1024 can't be used on the Mac.` |
+| `open` | `id`, `port` (the Mac port), `pcPort` | A connection was accepted on the Mac. `id` is 16 random bytes, base64url. |
+| `error` | `msg` | A message from the PC was bad. |
+
+PC to agent:
+
+| `t` | Fields | When |
+| --- | --- | --- |
+| `ports` | `ports: [ { port, pcPort, name: "metro" \| "reverse" } ]` | The whole wanted set: after the hello and after every change. The agent reconciles: it opens new ports and closes removed ones; connections already open on a removed port keep going. |
+| `refused` | `id`, `msg` | The PC's local port for `id` didn't answer. |
+
+**Limits:** at most 16 ports per PC; ports 1024–65535 only; never the agent's
+own port. `macPort = port + DEVBRIDGE_TUNNEL_PORT_OFFSET`, an offset for tests
+on one machine that is 0 in real use (so the Mac port equals the PC port).
+
+**Mac listeners:** for each port, `net.createServer({ pauseOnConnect: true,
+allowHalfOpen: true })` on `127.0.0.1:macPort` and on `[::1]:macPort`
+(`localhost` may resolve to `::1` first, for the dev client and for the
+agent's own Metro check). If `::1` fails with EADDRNOTAVAIL (no IPv6
+loopback), that is ignored; any other failure on either address makes the port
+`listening: false` with its error. Only the Mac's own loopback is listened on;
+other local users of the Mac can reach these ports. At most 256 connections
+waiting or open per PC; beyond that a new connection is destroyed.
+
+**An accepted connection** is kept paused in `pending[id]` and the agent sends
+`open`. If no data stream for `id` arrives within **5 s**, or the PC sends
+`refused`, the Mac-side socket is reset (`resetAndDestroy`) and the agent logs
+`PC's port <pcPort> didn't answer`.
+
+**Losing the control connection:** the PC's listeners stay up for a **10 s
+grace**. Connections that arrive during it wait, paused, for the tunnel to come
+back (up to 5 s each). After the grace, the listeners close and all of the PC's
+data streams are destroyed. On 4001, 4003 or 4009 everything of that PC closes
+at once.
+
+### Data streams (`GET /tunnel/data`)
+
+For each `open`, the PC opens a new TCP connection to the agent's port and sends:
+
+```
+GET /tunnel/data?id=<id> HTTP/1.1
+Host: <mac>:<port>
+Connection: Upgrade
+Upgrade: devbridge-tcp
+authorization: Bearer <token>
+x-devbridge-client: <client id>
+x-devbridge-client-name: <name>
+x-devbridge-protocol: 2
+```
+
+It goes through the usual checks; the id must belong to a pending connection of
+the same PC (else 404; 410 once it has expired). The agent answers exactly
+
+```
+HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: devbridge-tcp\r\n\r\n
+```
+
+then writes any bytes that arrived after the request's header to the Mac-side
+socket, pipes both ways and resumes the Mac-side socket. From then on the bytes
+are raw in both directions. This upgrade never goes through the WebSocket server.
+
+| Event | Propagated as |
+| --- | --- |
+| FIN on either side | `end()` / `shutdown()` on the other side (half-close kept) |
+| Error or reset on either side | A reset on the other (`resetAndDestroy` on the agent; linger 0 and drop on the PC) |
+| The control connection is lost and the grace ends | All of the PC's data streams destroyed |
+
+Backpressure: `pipe()` on the agent, `copy_bidirectional` on the PC.
+
+**The PC's side** (`crates/core/src/tunnel.rs`):
+
+- It reads the response into a buffer up to `\r\n\r\n` (8 KiB at most). Bytes
+  after the header belong to the stream and are written to the local socket
+  first.
+- It connects only to `127.0.0.1:pcPort`, then `[::1]:pcPort` (2 s each), and
+  only for ports in its own allowlist (`tunnel.json`): an agent can't make the
+  PC connect anywhere else.
+- It does the local connect and the upgrade at the same time; if either fails,
+  it closes both (and sends `refused` if the local side failed).
+- A background helper (`devbridge tunnel serve`) holds the tunnel so it
+  outlives `devbridge run ios`. It reloads config.json before each connect and
+  reconnects 1 s after a loss; it exits on 401/403, 4001, 4003, 4009, a protocol
+  mismatch, `devbridge tunnel stop`, or a change of Mac.
+
+## Bonjour (0.7)
+
+After it starts listening, the agent runs
+
+```
+dns-sd -R "<macName>" _devbridge._tcp local <port> id=<agentId> name=<macName> proto=2 port=<port> ver=<version>
+```
+
+| TXT key | Value |
+| --- | --- |
+| `id` | `agentId`, the Mac's identity (stable across address changes) |
+| `name` | `macName` |
+| `proto` | the agent's newest protocol (`protocolMax`) |
+| `port` | the agent's port (also in the SRV record) |
+| `ver` | the agent's version |
+
+`Name Registered` and `Name Conflict` in its output are logged and written to
+the status file as `bonjour: { state, name }` (also in `GET /info`). If it exits
+it is restarted with a backoff from 1 s up to 30 s; it is killed when the agent
+stops. agent.json `bonjour: false` or `DEVBRIDGE_BONJOUR=0` turns it off.
+
+**Clients** find agents with one-shot legacy-unicast mDNS queries
+(RFC 6762 §5.1 and §6.7) from an ephemeral UDP port, never binding 5353: a PTR
+query for `_devbridge._tcp.local` to 224.0.0.251:5353 from each up, non-loopback
+IPv4 interface, three times over 2 s. Responders answer by unicast; the host is
+the A record on the receiving interface's subnet, else the packet's source.
+Results are deduplicated by `id`, and each is checked with `GET /health`
+(1.5 s), which gives the real protocol and version. `DEVBRIDGE_MDNS_TARGET=<ip:port>`
+sends the queries there instead; `DEVBRIDGE_MDNS_TARGET=off` turns discovery off
+(tests always set it).
+
+A client that knows the Mac's `agentId` re-finds it this way when its saved
+address stops answering, and saves the new address.
+
+## Mac-local admin API (0.7)
+
+**Not part of the client protocol**: only `devbridge-agent` on the Mac uses it
+(`pair`, `pcs`, `unpair`, `token --revoke` while the agent runs). Every
+`/admin/*` request must come from a socket on `127.0.0.1` or `::1` (else 403)
+and carry `authorization: Bearer <adminToken>` (agent.json `adminToken`, 24
+random bytes, created at first start; else 401). Errors are `{ error }`.
+
+| Method and path | Request | Response |
+| --- | --- | --- |
+| `POST /admin/pairing` | `{ "seconds"?: 120 }` | `{ code, expiresAt, attemptsLeft: 3 }`. Replaces any open window. |
+| `GET /admin/pairing` | | `{ open, expiresAt, attemptsLeft, closedBecause: "paired" \| "expired" \| "locked" \| "cancelled" \| null, pairedPC: { id, name } \| null }` |
+| `DELETE /admin/pairing` | | Closes the window (`cancelled`). |
+| `GET /admin/pcs` | | The paired PCs, each with `active` and `connected`. |
+| `DELETE /admin/pcs/:id` | | Unpairs one PC: 4001 to its connections, its sockets destroyed, its tunnel listeners closed. |
+| `POST /admin/token/revoke` | | Deletes the shared token. PCs still on it get 401, and 4001 on their open sessions. |
+
 ## Versioning
 
-- `PROTOCOL` in `src/common.js` (and its copy, `PROTOCOL` in
-  `crates/core/src/version.rs`, which `desktop/src/net.rs` re-exports) is a single
-  integer. `test/version.test.js` checks that the two are equal. The agent reports it as `protocol` in
-  `GET /health` and in the `/session` `hello`.
-- **Agent and client are compatible when their protocols are equal.**
-- A missing `protocol` field means **protocol 0**: an agent from before versioning
-  (devbridge 0.4.0 and older). For now clients keep working with protocol 0
-  agents where the agent has what they need, and report "too old" only where an
-  endpoint is actually missing (a 404 such as `POST /pair` on an agent from before
-  pairing, or `/record` and `/pasteboard` in the window).
-- When the protocols differ (and the agent's isn't 0), the client stops and says
-  which side to update:
-  - Mac older: `The Mac runs devbridge <X> (protocol <N>). Update it to <Y> and restart the agent.`
-  - PC older: `This PC runs devbridge <X> but the Mac expects protocol <N>. Update devbridge on this PC.`
+- **The range rule (0.7):** an agent serves clients of protocol
+  `[MIN_CLIENT_PROTOCOL, PROTOCOL]` (`src/common.js`), and a client works with
+  agents of protocol `[MIN_AGENT_PROTOCOL, PROTOCOL]`
+  (`crates/core/src/version.rs`). Each release keeps the previous protocol. In
+  0.7: `PROTOCOL = 2`, `MIN_CLIENT_PROTOCOL = 1`, `MIN_AGENT_PROTOCOL = 1`.
+  `test/version.test.js` checks that the two copies of `PROTOCOL` and
+  `MIN_CLIENT_PROTOCOL` are equal; `desktop/src/net.rs` re-exports the core's.
+- **Negotiation:** a protocol-2 client sends `x-devbridge-protocol: <its
+  PROTOCOL>` with every request and upgrade. The agent works out `p`:
+  - header missing (or not a decimal integer): `p = 1`, since every client
+    before 0.7 is protocol 1;
+  - otherwise `p = min(header, PROTOCOL)`;
+  - if `p < MIN_CLIENT_PROTOCOL`, it reports `PROTOCOL` instead, so the client
+    says "update this PC".
+
+  It reports `protocol: p` in `GET /health` and in the hellos of `/session` and
+  `/tunnel`, plus `protocolMin` and `protocolMax` (its range) in `/health`.
+  `DEVBRIDGE_FAKE_PROTOCOL=1` (tests only) makes an agent's range `[1, 1]`.
+- **The client's check** (`protocol_problem`) on the reported `protocol`:
+  - in `[MIN_AGENT_PROTOCOL, PROTOCOL]`: fine. What the agent can do follows
+    from it (`Features`): code pairing, own tokens, the tunnel and `reverse`
+    need protocol 2;
+  - below (including 0 or missing: agents from 0.4.0 and older, dropped in
+    0.7): `The Mac runs devbridge <X> (protocol <N>). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent`;
+  - above: `This PC runs devbridge <X> but the Mac expects protocol <N>. Update devbridge on this PC.`
+- **The Node client** (deprecated, removed in 0.8) is protocol 1
+  (`CLIENT_PROTOCOL` in `src/client/http.js`) and sends no header. It keeps the
+  0.6 rule: compatible when the agent reports exactly 1, or 0.
 - Where it's checked: `devbridge pair` (from `/health`, before pairing),
-  `devbridge doctor` (reports both protocols), and the native window (from the
-  `hello`; a mismatch is shown as a refused Mac).
+  `devbridge doctor` (reports both protocols), every command through
+  `ensure_ready`, and the native window (from the `hello`; a mismatch is shown
+  as a refused Mac).
+- **Timeline:** 0.7 adds protocol 2 and keeps protocol 1 (0.6 PCs and Macs keep
+  working, with the shared token). 0.8 drops protocol 1 and the shared token: a
+  0.6 PC is then told to update, instead of getting 401s.
 - **Bump `PROTOCOL`** when a change would break the other side: a route, message
   or field removed or renamed, a meaning changed, or a new required request field.
   Bump both copies together.

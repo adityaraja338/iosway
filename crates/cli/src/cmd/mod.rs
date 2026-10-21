@@ -8,11 +8,15 @@ pub mod doctor;
 pub mod logs;
 pub mod mac;
 pub mod pair;
+pub mod reverse;
 pub mod run;
 pub mod sim;
 pub mod stream_test;
 pub mod sync;
+pub mod tunnel;
+pub mod unpair;
 pub mod view;
+pub mod wake;
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -118,12 +122,14 @@ pub(crate) fn without_tail(e: Error) -> Error {
             status,
             message,
             code,
+            details,
             ..
         } => Error::Agent {
             status,
             message,
             tail: vec![],
             code,
+            details,
         },
         e => e,
     }

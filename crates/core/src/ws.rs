@@ -29,6 +29,20 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000);
 /// (a 404 on the upgrade: an agent from before WebSockets).
 pub const OLDER_AGENT: &str = "The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent";
 
+/// Close code: this PC was unpaired on the Mac, or its token was revoked. Final:
+/// stop and show the reason (default [`UNPAIRED_REASON`]).
+pub const CLOSE_UNPAIRED: u16 = 4001;
+/// Close code: another PC took the Mac over. Final.
+pub const CLOSE_TAKEN_OVER: u16 = 4003;
+/// Close code on `/tunnel` only: replaced by a newer `/tunnel` from the same PC.
+/// The helper that held it exits.
+pub const CLOSE_REPLACED: u16 = 4009;
+/// Close code: the agent is stopping. Reconnect.
+pub const CLOSE_GOING_AWAY: u16 = 1001;
+
+/// The reason shown for [`CLOSE_UNPAIRED`] when the close frame has none.
+pub const UNPAIRED_REASON: &str = "This PC was unpaired on the Mac. Pair again: devbridge pair";
+
 const NO_ANSWER: &str = "no answer; is the Mac awake and on this network?";
 
 pub type Ws = WebSocketStream<TcpStream>;

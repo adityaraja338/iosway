@@ -1,10 +1,28 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-export const VERSION = '0.6.2';
-// Agent and client are compatible when these are equal. An agent that reports
-// no protocol predates versioning and counts as 0. See docs/protocol.md.
-export const PROTOCOL = 1;
+export const VERSION = '0.7.0';
+// The agent's protocol range: it serves clients of protocol MIN_CLIENT_PROTOCOL
+// to PROTOCOL, and reports the one it agrees on with each client (see
+// negotiateProtocol). PROTOCOL must match the Rust core's (crates/core/src/version.rs,
+// which also has MIN_AGENT_PROTOCOL, the client's half of the rule).
+// test/version.test.js checks both. See "Versioning" in docs/protocol.md.
+export const PROTOCOL = 2;
+export const MIN_CLIENT_PROTOCOL = 1;
+// Protocol-2 clients send their protocol with every request and upgrade.
+export const PROTOCOL_HEADER = 'x-devbridge-protocol';
+
+// The protocol the agent reports to a client (`protocol` in /health and the
+// hellos): min(header, max), where a missing or malformed header means 1 (every
+// client before 0.7 is protocol 1). Below `min` the agent reports `max`, so the
+// client says "update this PC". `max` is lowered only by the test seam
+// DEVBRIDGE_FAKE_PROTOCOL (an agent that speaks protocol 1 only).
+export function negotiateProtocol(header, { min = MIN_CLIENT_PROTOCOL, max = PROTOCOL } = {}) {
+  const raw = Array.isArray(header) ? header[0] : header;
+  const n = typeof raw === 'string' && /^\s*\d+\s*$/.test(raw) ? Number(raw) : 1;
+  const p = Math.min(n, max);
+  return p < min ? max : p;
+}
 export const DEFAULT_PORT = 7878;
 export const DEFAULT_METRO_PORT = 8081;
 

@@ -10,6 +10,16 @@ use std::sync::OnceLock;
 
 use devbridge_core::Error;
 
+/// Prints `question` (no newline), reads one line from stdin and returns it
+/// trimmed; None when stdin isn't a terminal (or at EOF). For `pair`'s "Which
+/// Mac? [1-n]: ", "Code: " and "Take it over? [y/N] ", shared with the `view`
+/// 1/2 prompt (W5).
+#[allow(dead_code)] // W0 skeleton; W5 uses it.
+pub fn prompt(question: &str) -> Option<String> {
+    let _ = question;
+    todo!("W5")
+}
+
 /// Whether to colour, decided once.
 pub fn use_color() -> bool {
     static USE: OnceLock<bool> = OnceLock::new();
