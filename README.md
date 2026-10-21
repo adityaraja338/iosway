@@ -32,7 +32,7 @@ On the Mac:
 
 On the Windows PC:
 
-- Node.js 20 or newer
+- Node.js 20 or newer for Expo and Metro (`npx expo start`). devbridge.exe itself doesn't need Node.
 - Your Expo project using `expo-dev-client`
 - Both machines on the same network (wired is best)
 
