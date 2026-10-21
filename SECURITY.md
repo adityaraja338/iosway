@@ -2,9 +2,15 @@
 
 ## How devbridge works, security-wise
 
-The agent on the Mac accepts a project's source code from a paired PC, installs its dependencies, builds it and runs it. Anyone who has the agent's token can make the Mac run code of their choice. Treat the token like the password to your Mac user account.
+The agent on the Mac accepts a project's source code from a paired PC, installs its dependencies, builds it and runs it. Anyone who has a valid token for the agent can make the Mac run code of their choice. Treat a PC's token (in `%APPDATA%\devbridge\config.json`) like the password to your Mac user account.
 
-Traffic between the PC and the Mac is plain HTTP and WebSocket. It is not encrypted yet, so anyone on the same network can read the token, your source code and the simulator video. Use devbridge on a network you trust. To reach the Mac from elsewhere, use Tailscale or WireGuard; don't forward the agent's port on your router.
+**Pairing.** Since 0.7 a PC pairs with a 6-digit code that `devbridge-agent pair` shows on the Mac. A code works once, for 2 minutes, and the third wrong code closes pairing. So someone guessing has 3 tries in 10⁶ per pairing window. Anyone on the network can use up those 3 tries; that only closes the window, and you open a new one. The code is compared in constant time, and the agent keeps only its hash.
+
+**Tokens.** Each PC gets its own token (24 random bytes). The Mac stores only a SHA-256 hash of each one, in `~/.devbridge/clients.json`, readable only by you. `devbridge-agent unpair` removes a PC and closes its connections. A Mac upgraded from 0.6 still has the old shared token in `~/.devbridge/agent.json` for 0.6 PCs until 0.8; `devbridge-agent token --revoke` deletes it. Fresh installs have none. The Mac-local admin API, which `devbridge-agent pair`, `pcs` and `unpair` use, only answers on the Mac's loopback and needs a separate admin token from agent.json.
+
+**Traffic.** Traffic between the PC and the Mac is plain HTTP and WebSocket, and stays so until encryption comes (M9). Anyone on the same network can read the pairing code as it's typed, the tokens, your source code, the tunnel's traffic and the simulator video. Use devbridge on a network you trust. To reach the Mac from elsewhere, use Tailscale or WireGuard; don't forward the agent's port on your router.
+
+**The tunnel.** For Metro and `devbridge reverse`, the agent listens on the Mac's loopback only (`127.0.0.1` and `::1`), never on the network. But any program or other user logged in to the Mac can connect to those ports while the tunnel is up, and so reach Metro or your backend on the PC. On the PC, the tunnel helper only connects to `localhost` ports that this PC asked for (its allowlist in `tunnel.json`), so a Mac can't make the PC connect anywhere else.
 
 These are known limits. If you have a concrete way to improve them, please open a normal issue or pull request.
 
@@ -13,13 +19,15 @@ These are known limits. If you have a concrete way to improve them, please open 
 Please report these privately:
 
 - Getting the agent to do anything without a valid token.
+- Pairing without the code, guessing it with better odds than 3 in 10⁶, or using one PC's token as another PC.
+- Reaching the admin API from another machine, or without the admin token.
+- Making the PC's tunnel helper connect to a port it didn't ask for, or to another host.
 - Reading or writing files outside the project folder on the Mac, for example through sync paths or archive extraction.
-- Getting the local viewer server on the PC (bound to 127.0.0.1) to act for a page or process that shouldn't have access, or leaking the token to the browser window.
-- A second PC taking over the Mac without the token, or getting around the one-PC-at-a-time rule.
+- A second PC taking over the Mac without a valid token, or getting around the one-PC-at-a-time rule.
 - Command injection through device names, project names, URLs or other input that reaches a shell or tool on either machine.
 - Bugs in the native window (`desktop/`) that a malicious agent or stream could use to attack the PC.
 
-Out of scope: problems in Xcode, the iOS Simulator, idb_companion, CocoaPods or npm packages themselves (please report those upstream), and attacks that already need the token or full control of either machine.
+Out of scope: problems in Xcode, the iOS Simulator, idb_companion, CocoaPods or npm packages themselves (please report those upstream), attacks that already need a token or full control of either machine, and the known limits above (reading plaintext traffic on the LAN, using up the 3 tries of a pairing window, other users of the Mac reaching the tunnel's loopback ports).
 
 ## Supported versions
 

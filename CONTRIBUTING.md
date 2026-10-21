@@ -8,14 +8,14 @@ Expo is the only supported framework today. The project is young, so bug reports
 
 | Path | What's there |
 |---|---|
-| `src/agent/` | The Mac agent: HTTP and WebSocket server, sync, native builds, simulator control, live view |
+| `src/agent/` | The Mac agent: HTTP and WebSocket server, sync, native builds, simulator control, live view. Since 0.7 also `clients.js` (the paired PCs and their tokens), `pairing.js` (the pairing code), `admin.js` (the Mac-local admin API), `tunnel.js` (the tunnel) and `bonjour.js` (advertising with `dns-sd`) |
 | `src/agent/cli.js` | The `devbridge-agent` command. Its subcommands live next to it: `setup.js` (setup and doctor), `checks.js` (what they check), `service.js` (`install`/`uninstall`), `clean.js`, `awake.js` (keep-awake), `paths.js`, `runtime.js` (the status file) and `macinfo.js` |
 | `src/client/` | The Node CLI's Windows side: pairing config, HTTP and session to the agent, sync |
-| `src/cli.js`, `bin/devbridge.js` | The Node `devbridge` command (deprecated on Windows; removed in 0.7) |
+| `src/cli.js`, `bin/devbridge.js` | The Node `devbridge` command (deprecated on Windows; removed in 0.8) |
 | `bin/devbridge-agent.js` | The `devbridge-agent` command on the Mac |
 | `Cargo.toml`, `Cargo.lock` | The Rust workspace: `crates/core`, `crates/cli` and `desktop`. Builds go to `target/` |
-| `crates/core/` | `devbridge-core`: the Rust client (config, pairing, doctor, session, sync, run, devices). No Windows-only code |
-| `crates/cli/` | `devbridge-cli`, which builds `devbridge.exe`: the same commands, flags and wording as the Node CLI |
+| `crates/core/` | `devbridge-core`: the Rust client (config, pairing, doctor, session, sync, run, devices, and since 0.7 discovery, netif, wake, tunnel and tunnel_files). No Windows-only code |
+| `crates/cli/` | `devbridge-cli`, which builds `devbridge.exe`: the Node CLI's commands, flags and wording, plus the 0.7 ones (code pairing, `unpair`, `reverse`, `tunnel`, `wake`) |
 | `desktop/` | `devbridge-view`, the native Windows simulator window (`devbridge-view.exe`), built on the core |
 | `proto/` | `idb.proto`, copied from Meta's idb, for talking to idb_companion |
 | `packaging/` | The Homebrew formula template (`packaging/homebrew/devbridge-agent.rb.tmpl`), and the Windows installer and zip README (`packaging/windows/install.ps1`, `README.txt`) |
@@ -47,7 +47,35 @@ npm test
 
 `npm test` runs `scripts/test.mjs`, which finds every `test/*.test.js` and runs them with `node --test`. Extra arguments are passed on, for example `npm test -- --test-name-pattern=clean`.
 
-The tests replace Xcode, simctl, CocoaPods, brew, launchctl, pmset and the other Mac tools with fake Node scripts in `test/fakes/`, so they run on Windows, Linux or macOS without a real Mac. `DEVBRIDGE_FAKE_TOOLS` points the agent at that folder, and `DEVBRIDGE_FAKE_STATE` names a JSON file the fakes read and write, so a test can start from a Mac that isn't set up yet and see a fix take effect. [`test/fakes/_lib.js`](test/fakes/_lib.js) explains the state keys and their defaults (a fully set-up Mac).
+The tests replace Xcode, simctl, CocoaPods, brew, launchctl, pmset and the other Mac tools with fake Node scripts in `test/fakes/`, so they run on Windows, Linux or macOS without a real Mac. `DEVBRIDGE_FAKE_TOOLS` points the agent at that folder, and `DEVBRIDGE_FAKE_STATE` names a JSON file the fakes read and write, so a test can start from a Mac that isn't set up yet and see a fix take effect. [`test/fakes/_lib.js`](test/fakes/_lib.js) explains the state keys and their defaults (a fully set-up Mac). `DEVBRIDGE_FAKE_LOG` names a file where each fake records its call, and `DEVBRIDGE_FAKE_FAIL` lists fakes that should fail.
+
+Two fakes came with 0.7:
+
+- `test/fakes/dns-sd.js` stands in for Bonjour. It prints what the real `dns-sd -R` prints ("Registering Service …", then "Name now registered and active") and runs until it's killed or its parent is gone. It records its calls in the fake state (`dnssd`), not in `DEVBRIDGE_FAKE_LOG`, because every agent starts it right after listening and a late line would upset tests that check the exact call log. With `DEVBRIDGE_FAKE_MDNS_PORT` set it also answers mDNS queries for its registration on UDP `127.0.0.1:<port>`, so discovery can be tested end to end. The state's `dnssdConflict` makes it report a name conflict.
+- `test/fakes/scutil.js` answers `scutil --get ComputerName` with `Test Mac` (the state's `computerName` changes it).
+
+### Test seams
+
+These environment variables exist for tests. Don't rely on them in real use.
+
+| Variable | Read by | What it does |
+|---|---|---|
+| `DEVBRIDGE_MDNS_TARGET` | Rust core (`discovery.rs`) | `<ip:port>` sends the Bonjour queries there, unicast, instead of to the network; `off` (or any value that isn't an address) turns discovery off |
+| `DEVBRIDGE_FAKE_MDNS_PORT` | `test/fakes/dns-sd.js` | The UDP port on `127.0.0.1` where the fake answers mDNS queries |
+| `DEVBRIDGE_FAKE_DNSSD_MAX_MS` | `test/fakes/dns-sd.js` | How long the fake runs at most (default 30 minutes), so it's never left behind |
+| `DEVBRIDGE_WAKE_TARGET` | Rust core (`wake.rs`) | `<ip:port>` sends the Wake-on-LAN packets there instead of broadcasting; `off` (or any value that isn't an address) sends nothing |
+| `DEVBRIDGE_NETWORK` | Rust CLI (`run ios`, `doctor`) | `direct` or `tunnel`. `direct` makes `run ios` connect directly, as `--direct` does. `tunnel` doesn't override `--direct` or `--metro-host`. Also for users |
+| `DEVBRIDGE_TUNNEL_PORT_OFFSET` | Agent (`tunnel.js`), Rust CLI (`reverse`) | The Mac listens on the PC's port plus this offset, so the PC side and the Mac side of a tunnel can run on one machine. Only with it may `reverse <port>:<pc-port>` use two different ports |
+| `DEVBRIDGE_TUNNEL_PENDING_MS` | Agent (`tunnel.js`) | How long an accepted connection waits for the PC's data stream (default 5000) |
+| `DEVBRIDGE_TUNNEL_GRACE_MS` | Agent (`tunnel.js`) | How long the tunnel's listeners stay up after the PC's control connection is lost (default 10000) |
+| `DEVBRIDGE_PAIRING_MS` | Agent (`pairing.js`) | How long a pairing code lasts, in ms (default 2 minutes) |
+| `DEVBRIDGE_FAKE_PROTOCOL` | Agent (`server.js`, `bonjour.js`) | `1` makes the agent speak protocol 1 only, like a 0.6 agent |
+| `DEVBRIDGE_BONJOUR` | Agent (`bonjour.js`) | `0` (or `false`, `off`, `no`) turns Bonjour off, like agent.json `"bonjour": false`. Also for users |
+| `DEVBRIDGE_HOME` | Agent | The agent's data folder instead of `~/.devbridge` |
+| `DEVBRIDGE_CLIENT_HOME` | Both clients | The PC's config folder instead of `%APPDATA%\devbridge` |
+| `DEVBRIDGE_ASSUME_TTY` | Agent (`setup`, `clean`) | `1` makes them ask questions as on a terminal |
+
+**Tests never touch the real network, and e2e never browses it.** Every test that runs discovery sets `DEVBRIDGE_MDNS_TARGET` (to an in-test responder or the fake `dns-sd`, or `off`), and every test that may send Wake-on-LAN sets `DEVBRIDGE_WAKE_TARGET`. The e2e harness (`crates/cli/tests/e2e.rs`) sets both for every command it runs. That way a test never finds a real Mac on your network (the maintainer's, say), never pairs with it, and never broadcasts on it. Keep it so when you add a test. The one test that browses the real network, `real_network` in `crates/core/tests/discovery.rs`, is `#[ignore]`d and only runs by hand. Tests that run agents on one machine set `DEVBRIDGE_TUNNEL_PORT_OFFSET`, so the Mac side of a tunnel doesn't collide with the PC side's port.
 
 To see what a command prints on a fresh Mac, run it with the fakes and temporary folders:
 
@@ -73,6 +101,8 @@ cargo check -p devbridge-view
 The window crate is Windows-only, so on Linux run only `cargo test -p devbridge-core -p devbridge-cli`.
 
 The golden tests (`crates/core/tests/golden.rs`) check that the Rust sync sees a project exactly as the Node client does, and the end-to-end tests (`crates/cli/tests/e2e.rs`) run the Rust CLI and the Node CLI against the Node agent with the fake Mac tools and compare what they print. Both run Node code, so run `npm ci` first. Without `node` or `node_modules` they skip with a message; set `DEVBRIDGE_E2E=1` to make that a failure, as CI does. To read the transcripts the end-to-end tests compare, set `DEVBRIDGE_E2E_DUMP` to a folder.
+
+`devbridge run ios` and `devbridge reverse` start a background helper, `devbridge tunnel serve`, that outlives the command. A test that starts one must stop it when it ends: `devbridge tunnel stop` with the same `DEVBRIDGE_CLIENT_HOME`, or kill the pid in `tunnel-state.json` in that folder.
 
 CI runs `cargo fmt --check` and `cargo clippy` on `devbridge-core` and `devbridge-cli` only. Never run `cargo fmt` on the desktop crate as a whole: it has hand-formatted code. Match the formatting around your change instead.
 
