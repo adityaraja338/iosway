@@ -47,7 +47,7 @@ describe('expo-cng: first run', () => {
   });
 
   test('calls the Mac tools in order: boot, deps, prebuild, pods, xcodebuild, install, open', () => {
-    const wanted = ['simctl list', 'simctl boot', 'simctl bootstatus', 'npm ci', 'npx expo prebuild', 'pod install', 'xcodebuild', 'simctl install', 'simctl openurl'];
+    const wanted = ['simctl list', 'simctl boot', 'simctl bootstatus', 'npm ci', 'npx expo prebuild', 'pod install', 'xcodebuild', 'simctl install', 'simctl launch', 'simctl openurl'];
     assert.ok(inOrder(labels(first.calls), wanted), `calls were:\n${labels(first.calls).join('\n')}`);
   });
 
@@ -62,7 +62,11 @@ describe('expo-cng: first run', () => {
   test('opens the dev client with the exp+<slug> scheme and the Metro URL', () => {
     const open = first.calls.find((c) => label(c) === 'simctl openurl');
     assert.deepEqual(open.args.slice(2), [IPHONE, `exp+devbridge-cng://expo-development-client/?url=${encodeURIComponent(metro.url)}`]);
-    assert.equal(labels(first.calls).includes('simctl launch'), false, 'no plain launch when the dev client is present');
+    // Launched first, so iOS doesn't ask "Open in <app>?" for the URL.
+    const launch = first.calls.find((c) => label(c) === 'simctl launch');
+    assert.ok(launch, 'the app is launched before the URL is opened');
+    assert.deepEqual(launch.args.slice(2, 3), [IPHONE]);
+    assert.ok(inOrder(labels(first.calls), ['simctl launch', 'simctl openurl']));
   });
 
   test('builds the prebuilt workspace for the simulator', () => {

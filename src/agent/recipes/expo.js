@@ -75,6 +75,9 @@ export async function launch({ options: { devServerUrl }, sim, info, warn }, { u
   const devClientScheme = meta.urlSchemes.find((s) => s.startsWith('exp+'));
   if (devClientScheme && devServerUrl) {
     const url = `${devClientScheme}://expo-development-client/?url=${encodeURIComponent(devServerUrl)}`;
+    // Launch first: iOS 27 answers an openurl for an app that isn't in front with
+    // an "Open in <app>?" alert, and nothing happens until someone taps Open.
+    await sim.launch(udid, meta.bundleId);
     await sim.openUrl(udid, url);
     info(`Opened ${url}`);
   } else {
