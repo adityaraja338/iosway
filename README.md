@@ -333,6 +333,8 @@ To skip more files, add a `.devbridgeignore` file at the project root with one p
 
 **"The Mac can't reach Metro."** Check the firewall rule, that Windows calls the network Private, and that Metro is running. `devbridge doctor` tests this from the Mac's side.
 
+**"The Mac can't reach Metro (EHOSTUNREACH)", but the app loads.** macOS's Local Network privacy is keeping the agent off your network (the simulator's apps have their own permission). On the Mac, turn on **node** in System Settings › Privacy & Security › Local Network, then run `brew services restart devbridge-agent`.
+
 **The app opens but shows the dev client launcher.** Metro probably wasn't reachable when it launched. Fix the connection, then run `devbridge run ios` again (it won't rebuild).
 
 **CocoaPods errors about encoding or Ruby.** The agent sets a UTF-8 locale. If you use rbenv or asdf for Ruby, put its shims first on the agent's PATH with an `extraPath` entry in `~/.devbridge/agent.json`, next to the token (use full paths; `~` isn't expanded):

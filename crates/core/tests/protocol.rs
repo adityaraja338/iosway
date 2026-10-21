@@ -731,3 +731,72 @@ async fn sync_uploads_only_files_from_the_manifest() {
         .collect();
     assert_eq!(names, ["a.js"]);
 }
+
+/// A Metro stand-in on 127.0.0.1 that answers every request with "packager-status:running".
+fn fake_metro() -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().flatten() {
+            let mut buf = [0u8; 2048];
+            let _ = conn.read(&mut buf);
+            let body = "packager-status:running";
+            let _ = write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn doctor_points_ehostunreach_at_local_network_and_timeouts_at_the_firewall() {
+    use devbridge_core::doctor::{doctor, DoctorOptions, Level};
+    let metro = fake_metro();
+    for (error, hint) in [
+        (
+            "connect EHOSTUNREACH 127.0.0.1:1",
+            "System Settings › Privacy & Security › Local Network",
+        ),
+        (
+            "connect ETIMEDOUT 127.0.0.1:1",
+            "Allow it in Windows Firewall",
+        ),
+    ] {
+        let agent = MockAgent::http(move |req| match req.path.split('?').next().unwrap() {
+            "/health" => Reply::json(200, json!({ "ok": true, "name": "devbridge-agent", "version": VERSION, "protocol": 1, "platform": "darwin" })),
+            "/info" => Reply::json(200, json!({ "version": VERSION, "macos": "26.0", "arch": "arm64", "node": "v24", "memoryGB": 16, "freeMemoryGB": 4, "freeDiskGB": 100 })),
+            "/probe" => Reply::json(200, json!({ "ok": false, "error": error })),
+            _ => support::not_found(req),
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = devbridge_core::ConfigStore::at(dir.path().join("client"));
+        store.save(&agent.config()).unwrap();
+        let report = doctor(
+            &store,
+            DoctorOptions {
+                metro_port: metro,
+                cwd: dir.path().to_path_buf(),
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let line = report
+            .lines
+            .iter()
+            .find(|l| l.text.starts_with("The Mac can't reach Metro"))
+            .unwrap_or_else(|| panic!("no Metro line in {:#?}", report.lines));
+        assert_eq!(line.level, Level::Bad);
+        assert!(line.text.contains(error), "{}", line.text);
+        assert!(
+            line.details.iter().any(|d| d.contains(hint)),
+            "{error}: {:#?}",
+            line.details
+        );
+    }
+}

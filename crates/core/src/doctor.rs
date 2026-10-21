@@ -70,7 +70,9 @@ pub struct DoctorReport {
 ///     ok: Ok `The Mac can reach Metro at http://{ip}:{p}`; else Bad
 ///     `The Mac can't reach Metro at http://{ip}:{p} ({error or status}).` with details
 ///     `  Allow it in Windows Firewall (PowerShell as admin):` and
-///     `  New-NetFirewallRule -DisplayName "Metro {p}" -Direction Inbound -Protocol TCP -LocalPort {p} -Action Allow -Profile Private`.
+///     `  New-NetFirewallRule -DisplayName "Metro {p}" -Direction Inbound -Protocol TCP -LocalPort {p} -Action Allow -Profile Private`,
+///     or, for EHOSTUNREACH (macOS Local Network privacy), the two lines pointing to
+///     System Settings › Privacy & Security › Local Network.
 /// 13. project from `cwd`: Ok `Project: {root} (prebuild mode, ios/ is generated on the Mac)` or
 ///     `Project: {root} (ios/ folder is synced from this PC)`; none: Warn
 ///     `Not inside a project folder, so project checks were skipped.`
@@ -186,13 +188,23 @@ pub async fn doctor(
                     .status
                     .map_or_else(|| "undefined".into(), |s| s.to_string()),
             };
-            out.push(
-                Level::Bad,
-                format!("The Mac can't reach Metro at {url} ({why})."),
+            // EHOSTUNREACH comes from macOS's Local Network privacy blocking the
+            // agent; Windows Firewall drops packets, which times out instead.
+            let details = if why.contains("EHOSTUNREACH") {
+                vec![
+                    "  macOS keeps the agent off your network. On the Mac, turn on node in".into(),
+                    "  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent".into(),
+                ]
+            } else {
                 vec![
                     "  Allow it in Windows Firewall (PowerShell as admin):".into(),
                     format!("  New-NetFirewallRule -DisplayName \"Metro {p}\" -Direction Inbound -Protocol TCP -LocalPort {p} -Action Allow -Profile Private"),
-                ],
+                ]
+            };
+            out.push(
+                Level::Bad,
+                format!("The Mac can't reach Metro at {url} ({why})."),
+                details,
             );
         }
     }

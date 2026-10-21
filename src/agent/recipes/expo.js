@@ -68,7 +68,11 @@ export async function launch({ options: { devServerUrl }, sim, info, warn }, { u
     const metro = await kit.metroRunning(devServerUrl);
     if (!metro.ok) {
       const port = URL.canParse(devServerUrl) ? new URL(devServerUrl).port || '80' : '8081';
-      warn(`The Mac can't reach Metro at ${devServerUrl} (${metro.error}). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`);
+      // EHOSTUNREACH is macOS's Local Network privacy blocking this agent (the
+      // simulator's apps may still get through); Windows Firewall times out instead.
+      warn(String(metro.error).includes('EHOSTUNREACH')
+        ? `The Mac can't reach Metro at ${devServerUrl} (${metro.error}): macOS keeps the agent off your network. On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent`
+        : `The Mac can't reach Metro at ${devServerUrl} (${metro.error}). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`);
     }
   }
   // expo-dev-client registers an "exp+<slug>" scheme.

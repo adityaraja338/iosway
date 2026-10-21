@@ -175,8 +175,15 @@ async function doctorCmd(args) {
     if (remote.ok) ok(`The Mac can reach Metro at http://${myIp}:${metroPort}`);
     else {
       bad(`The Mac can't reach Metro at http://${myIp}:${metroPort} (${remote.error || remote.status}).`);
-      console.log(color.dim('  Allow it in Windows Firewall (PowerShell as admin):'));
-      console.log(color.dim(`  New-NetFirewallRule -DisplayName "Metro ${metroPort}" -Direction Inbound -Protocol TCP -LocalPort ${metroPort} -Action Allow -Profile Private`));
+      // EHOSTUNREACH comes from macOS's Local Network privacy blocking the agent;
+      // Windows Firewall drops packets, which times out instead.
+      if (String(remote.error).includes('EHOSTUNREACH')) {
+        console.log(color.dim('  macOS keeps the agent off your network. On the Mac, turn on node in'));
+        console.log(color.dim('  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent'));
+      } else {
+        console.log(color.dim('  Allow it in Windows Firewall (PowerShell as admin):'));
+        console.log(color.dim(`  New-NetFirewallRule -DisplayName "Metro ${metroPort}" -Direction Inbound -Protocol TCP -LocalPort ${metroPort} -Action Allow -Profile Private`));
+      }
     }
   }
 
