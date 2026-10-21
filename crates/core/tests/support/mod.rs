@@ -40,6 +40,15 @@ pub fn closed_port() -> u16 {
     l.local_addr().unwrap().port()
 }
 
+/// A port that takes connections and never answers, like an address the Mac
+/// left: requests time out instead of being refused (a refusal means the Mac is
+/// there and only the agent is stopped). Keep the listener while it's in use.
+pub fn silent_port() -> (std::net::TcpListener, u16) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    (l, port)
+}
+
 /// An HTTP request the mock received.
 #[derive(Clone, Debug)]
 pub struct Request {

@@ -331,8 +331,9 @@ function waitForEnter() {
 
 // Opens a pairing window on the running agent and shows its code. --json
 // prints it and leaves the window open (for scripts); otherwise this waits
-// until a PC pairs, the code expires (Enter for a new one on a terminal), three
-// wrong codes close it, or Ctrl+C (which closes the window).
+// until a PC pairs, the code expires (Enter for a new one on a terminal; without
+// one it just exits), three wrong codes close it, or Ctrl+C (which closes the
+// window).
 async function pairCmd(args) {
   const { values } = parseArgs({ args, options: { json: { type: 'boolean' }, seconds: { type: 'string' } } });
   let seconds;
@@ -387,6 +388,9 @@ async function pairCmd(args) {
     console.log(color.dim(`  Or, if the PC doesn't find this Mac: devbridge pair ${info.addresses[0] || '<mac-ip>'}${port !== DEFAULT_PORT ? ` --port ${port}` : ''}`));
   };
   show(win);
+  console.log(color.dim(process.stdin.isTTY
+    ? '  Waiting for the PC. Ctrl+C to stop.'
+    : '  Waiting for the PC until the code expires.'));
   const stop = () => {
     adminCall(port, 'DELETE', '/admin/pairing').finally(() => {
       console.log('\nPairing cancelled.');

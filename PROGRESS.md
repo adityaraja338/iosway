@@ -37,6 +37,12 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-21: 0.7.0 release: CI fixes (install.sh hang, rust-linux)
+- **CI on f673fcf:** cancelled. `macos-agent` hung in "install.sh against the local tap", and `rust-linux` failed `ensure_ready_finds_a_mac_that_moved`.
+- **The hang:** install.sh probed the agent with `devbridge-agent pair >/dev/null`. In 0.7 that opens a 2-minute pairing window and waits for it, so it took 20 tries × 2 min. Now it probes with `status --json`. It runs `pair </dev/tty` only when a terminal is there, with a "Ctrl+C stops waiting" line. Without a terminal it skips pairing and prints a hint. `pair` already exited at expiry without a TTY; it now says so ("Waiting for the PC until the code expires.") and on a TTY says Ctrl+C stops it. The test now uses an open stdin pipe that never ends (the `curl | bash` case), replacing the old stdin-ignored test.
+- **rust-linux:** the review fix (no discovery on ECONNREFUSED) broke the test's "Mac moved" setup: on Linux a closed localhost port refuses at once. On Windows it passed only because a refused localhost connect takes about 2 s, longer than the 1.5 s `/health` timeout. The test now uses `support::silent_port()`, a port that accepts and never answers, like a vanished Mac.
+- **Open question for the maintainer:** a Mac whose old DHCP address now belongs to another device that refuses connections won't be rediscovered: the error says "Is it running?" and nothing runs discovery. Run `devbridge pair` again, or revisit the ECONNREFUSED rule.
+
 ### 2026-10-21: M3 code review (6c7506d..f095801), fixes merged
 - **Fixed:**
   1. **Shared-token rotation:** `POST /token/rotate` through the shared token could replace any PC's own token (the shared token doesn't say which PC is calling), locking that PC out and taking its identity. It's now **409 `has-own-token`** for a PC that already has one. A PC re-paired by the Node CLI keeps working on the shared token; a code gives it a new own token. Test in `auth.test.js`; the e2e migration test is updated to match.

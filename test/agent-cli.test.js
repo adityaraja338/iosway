@@ -420,6 +420,31 @@ test('setup, doctor and clean either run or say they are not in this build', () 
   }
 });
 
+// install.sh under CI or `curl | bash` without a terminal: stdin is a pipe that
+// never ends, so waiting for Enter there would hang forever.
+test('pair without a terminal shows the code and exits when it expires, without waiting for Enter', async (t) => {
+  const agent = await serving({ DEVBRIDGE_PAIRING_MS: '1500' });
+  t.after(() => agent.stop());
+
+  const child = spawn(process.execPath, [bin, 'pair'], { env: agent.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  children.add(child);
+  t.after(() => { child.kill(); children.delete(child); });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  const timer = setTimeout(() => child.kill(), 15000);
+  const [exitCode] = await once(child, 'exit');
+  clearTimeout(timer);
+  children.delete(child);
+  assert.equal(exitCode, 1, `it should exit by itself:\n${out}`);
+  assert.match(out, /Pairing code: \d{3} \d{3}/);
+  assert.match(out, /Waiting for the PC until the code expires\./);
+  assert.match(out, /The code expired\. Run devbridge-agent pair for a new one\./);
+  assert.doesNotMatch(out, /Press Enter/);
+  assert.doesNotMatch(out, /Ctrl\+C/);
+  assert.equal(JSON.parse((await get(agent.port, '/health')).body).pairing, false, 'no window left open');
+});
+
 test('pair shows a code, waits, and says which PC paired; pcs, unpair and token --revoke go through the agent', async (t) => {
   const agent = await serving();
   t.after(() => agent.stop());
@@ -509,18 +534,4 @@ test('pair: three wrong codes close the window and pair says so', async (t) => {
   assert.match(out, /Three wrong codes, so pairing closed/);
   // The right code no longer works either.
   assert.equal(JSON.parse((await sendCode(agent.port, code)).body).code, 'pairing-closed');
-});
-
-test('pair without a TTY says the code expired', async (t) => {
-  const agent = await serving({ DEVBRIDGE_PAIRING_MS: '1500' });
-  t.after(() => agent.stop());
-  const r = await new Promise((resolve) => {
-    const child = spawn(process.execPath, [bin, 'pair'], { env: agent.env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { out += d; });
-    child.on('exit', (code) => resolve({ code, out }));
-  });
-  assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /The code expired\. Run devbridge-agent pair for a new one\./);
 });

@@ -1269,7 +1269,8 @@ async fn ensure_ready_finds_a_mac_that_moved() {
     });
     std::env::set_var(devbridge_core::discovery::TARGET_ENV, &target);
     let (_dir, store) = temp_store();
-    let mut cfg = support::config(closed_port());
+    let (_gone, gone_port) = support::silent_port();
+    let mut cfg = support::config(gone_port);
     cfg.token_kind = Some(TokenKind::Pc);
     cfg.token_issued_at = Some(devbridge_core::time::iso_string(
         std::time::SystemTime::now(),
