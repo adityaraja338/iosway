@@ -32,7 +32,9 @@ impl ConfigStore {
                 .unwrap_or_else(|| PathBuf::from("."));
             home.join(".config").join("devbridge")
         };
-        ConfigStore { dir }
+        ConfigStore {
+            dir: normalize(&dir),
+        }
     }
 
     /// A store in a given folder (tests, and anything that already knows it).
@@ -126,6 +128,31 @@ pub struct Config {
     /// Keys this client doesn't know, kept so a save doesn't drop them.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Node's `path.normalize`, which its `path.join` applies: one separator style
+/// (`C:/x/y` is `C:\x\y` on Windows), no doubled separators, and `.` and `..`
+/// worked out by hand. A relative path keeps its leading `..`s, as in Node.
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::Prefix(_) | Component::RootDir) => {}
+                _ => out.push(".."),
+            },
+            c => out.push(c.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
 }
 
 fn default_port() -> u16 {
@@ -298,11 +325,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn normalize_like_node() {
+        let n = |p: &str| normalize(Path::new(p));
+        assert_eq!(n("/x//y/./z/../w"), Path::new("/x/y/w"));
+        assert_eq!(n("/.."), Path::new("/"));
+        assert_eq!(n("../a/../../b"), Path::new("../../b"));
+        assert_eq!(n("a/.."), Path::new("."));
+        if cfg!(windows) {
+            // DEVBRIDGE_CLIENT_HOME=C:/x/y: "Saved to C:\x\y\config.json", as in Node.
+            let store = ConfigStore::at(n("C:/x/y/"));
+            assert_eq!(store.file().to_str(), Some(r"C:\x\y\config.json"));
+            assert_eq!(n(r"C:\x/..\y"), Path::new(r"C:\y"));
+        }
+    }
+
     // The only test that touches the process environment (tests run in parallel).
     #[test]
     fn from_env_uses_devbridge_client_home() {
         let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("DEVBRIDGE_CLIENT_HOME", dir.path());
+        // Forward slashes, as a shell or a script may set it on Windows.
+        let home = dir.path().to_str().unwrap().replace('\\', "/");
+        std::env::set_var("DEVBRIDGE_CLIENT_HOME", &home);
         let store = ConfigStore::from_env();
         std::env::remove_var("DEVBRIDGE_CLIENT_HOME");
         assert_eq!(store, ConfigStore::at(dir.path()));
