@@ -420,12 +420,13 @@ function inUse(name) {
 // Step 8: lets `client` ({ id, name, via }) in, or throws an HttpError.
 // - No active PC: the client becomes it (a record is made if needed).
 // - The active PC goes through.
-// - Another paired PC with its own token becomes the active one if the active
-//   PC isn't connected; else 403 in-use.
-// - A PC on the shared token (with or without a record) gets the 0.6 answer,
-//   403 other-client, and has to pair (POST /pair, which "devbridge pair" does).
-//   So 0.6 PCs, and the Node client on the shared token, see exactly the 0.6
-//   rule; the automatic switch is for PCs with their own token (0.7).
+// - Another paired PC becomes the active one if the active PC isn't connected;
+//   else 403 in-use.
+// - A PC on the shared token without a record gets one (via "shared") and is
+//   then admitted the same way (docs/plans/m3-connect.md 2.3, step 8): the
+//   shared token already lets it take the Mac with POST /pair, so switching
+//   to it while the active PC is idle gives it nothing new. 0.6 PCs and the
+//   Node client thus follow the same rule as 0.7 PCs.
 export function admit(client) {
   if (!client) throw new HttpError(403, OLD_PC, { code: 'other-client' });
   const active = activeRecord();
@@ -435,12 +436,8 @@ export function admit(client) {
     return;
   }
   if (active.id === client.id) return;
-  const rec = find(client.id);
-  if (!rec || client.via === 'shared') {
-    throw new HttpError(403, `This Mac is paired with ${active.name}. Run "devbridge pair" on this PC to switch the Mac to it.`, { code: 'other-client' });
-  }
   if (isConnected(active.id)) throw inUse(active.name);
-  activate(rec, 'switched to');
+  activate(ensureRecord(client, client.via || 'shared'), 'switched to');
   save();
 }
 

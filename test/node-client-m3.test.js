@@ -78,14 +78,23 @@ describe('Node client on the shared token', () => {
     assert.match(r.stderr, /This PC isn't paired with this Mac\. Pair again: devbridge pair\n {2}With this Node CLI: devbridge pair <mac-ip> <token>/);
   });
 
-  test('another PC on the shared token: 403 other-client, with the hint', async () => {
+  test('another PC on the shared token: 403 in-use (with the hint) while the first is connected, switched to once it is idle', async () => {
     const own = readConfig();
+    const held = await holdSession(own);
     writeConfig({ ...own, clientId: 'node-other-pc-0000000001' });
     try {
       const r = await cli(['devices']);
       assert.equal(r.status, 1);
-      assert.match(r.stderr, /This Mac is paired with .+ Run "devbridge pair" on this PC to switch the Mac to it\.\n {2}With this Node CLI/);
+      assert.match(r.stderr, /This Mac is in use by .+ right now\. Run "devbridge pair --force" on this PC to take it over\.\n {2}With this Node CLI/);
+      held.ws.close();
+      await held.closed;
+      // The agent (in this process) sees the close a moment after the client does.
+      const { isConnected } = await import('../src/agent/clients.js');
+      for (let i = 0; i < 100 && isConnected(own.clientId); i++) await new Promise((res) => setTimeout(res, 20));
+      const switched = await cli(['devices']);
+      assert.equal(switched.status, 0, switched.stderr);
     } finally {
+      held.ws.terminate();
       writeConfig(own);
     }
   });
@@ -174,4 +183,9 @@ describe('Node client once the shared token is revoked', () => {
     assert.equal(pair.status, 1);
     assert.match(pair.stderr, /This Node CLI can't pair with a code/);
   });
+});
+
+test('a new client id never starts with "-", so devbridge-agent unpair <id> reads it as the id', async () => {
+  const { newClientId } = await import('../src/client/config.js');
+  for (let i = 0; i < 2000; i++) assert.match(newClientId(), /^[A-Za-z0-9_][A-Za-z0-9_-]{21}$/);
 });

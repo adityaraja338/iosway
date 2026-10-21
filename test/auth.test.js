@@ -136,18 +136,28 @@ test('the Mac switches to an idle paired PC by itself, and says in-use while the
   assert.equal(forced.body.previous, 'SWITCH-A');
   assert.equal((await s.closed).code, 4003);
   assert.equal(pairedClient().id, b.clientId);
-  // A PC on the shared token is never switched to (the 0.6 rule), with or
-  // without a record: it has to pair again (POST /pair).
+  // A PC on the shared token follows the same rule (plan 2.3, step 8): while
+  // B is connected it's told the Mac is in use; once B is idle, a stranger
+  // gets a record (via "shared") and is switched to, and so is A with the
+  // shared token.
+  const sb = await session(b);
   const stranger = { token: agent.token, clientId: 'pc-stranger-01', name: 'STRANGER' };
   let r = await agent.as(stranger, 'GET', '/devices', { protocol: null });
   assert.equal(r.status, 403);
-  assert.equal(r.body.code, 'other-client');
-  assert.equal(r.body.error, 'This Mac is paired with SWITCH-B. Run "devbridge pair" on this PC to switch the Mac to it.');
+  assert.equal(r.body.code, 'in-use');
+  assert.equal(pairedClient().id, b.clientId);
+  await close(sb);
+  // The agent sees the close a moment after the client does.
+  const { isConnected } = await import('../src/agent/clients.js');
+  for (let i = 0; i < 100 && isConnected(b.clientId); i++) await new Promise((res) => setTimeout(res, 20));
+  r = await agent.as(stranger, 'GET', '/devices', { protocol: null });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(pairedClient().id, 'pc-stranger-01');
+  assert.equal(pairedClient().via, 'shared');
   const sharedA = { ...a, token: agent.token };
   r = await agent.as(sharedA, 'GET', '/devices', { protocol: null });
-  assert.equal(r.status, 403, 'A has a record, but came with the shared token');
-  assert.equal(r.body.code, 'other-client');
-  assert.equal(pairedClient().id, b.clientId);
+  assert.equal(r.status, 200, 'A has a record and came with the shared token');
+  assert.equal(pairedClient().id, a.clientId);
 });
 
 test('unpairing closes the PC\'s session with 4001, and its token gives 401 afterwards', async () => {

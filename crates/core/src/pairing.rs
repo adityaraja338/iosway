@@ -240,15 +240,17 @@ pub async fn pair_with_code(store: &ConfigStore, req: CodePairRequest) -> Result
 pub struct Unpaired {
     /// config.json `macName`, else the host.
     pub mac_name: String,
-    /// True when the Mac answered `DELETE /pair`: "Unpaired from {mac_name}. Run
+    /// True when the Mac answered `DELETE /pair`, or answered 401 because it had
+    /// already forgotten this PC: "Unpaired from {mac_name}. Run
     /// devbridge pair to pair again." False when it couldn't be reached and only
     /// this PC forgot it: "Forgot {mac_name} on this PC; the Mac still lists it
     /// (devbridge-agent unpair on the Mac removes it)."
     pub mac_forgot: bool,
 }
 
-/// `devbridge unpair`: `DELETE /pair` (any failure, such as an unreachable Mac,
-/// a 401 or a 404 from a 0.6 agent, is not an error, see
+/// `devbridge unpair`: `DELETE /pair` (a 401 counts as done: the Mac already
+/// forgot this PC; any other failure, such as an unreachable Mac or a 404 from
+/// a 0.6 agent, is not an error, see
 /// [`Unpaired::mac_forgot`]), then saves config.json without `host`, `token`
 /// and the Mac's keys, keeping `clientId` (and keys this client doesn't know).
 /// A `tunnel.json` that exists is cleared and marked `stop`, so a running
@@ -256,11 +258,16 @@ pub struct Unpaired {
 pub async fn unpair(store: &ConfigStore) -> Result<Unpaired> {
     let cfg = store.require()?;
     let mac_name = non_empty(cfg.mac_name.as_deref()).unwrap_or_else(|| cfg.host.clone());
-    let mac_forgot = Client::new(cfg.clone())
+    // A 401 means the Mac doesn't know this token any more: it already forgot
+    // this PC (unpaired on the Mac, or the shared token was revoked).
+    let mac_forgot = match Client::new(cfg.clone())
         .with_json_timeout(SIDE_CALL_TIMEOUT)
         .unpair_self()
         .await
-        .is_ok();
+    {
+        Ok(_) => true,
+        Err(e) => e.status() == Some(401),
+    };
     let mut left = cfg;
     left.host = String::new();
     left.token = String::new();
@@ -287,7 +294,7 @@ pub async fn unpair(store: &ConfigStore) -> Result<Unpaired> {
 /// Something [`ensure_ready`] did on the way, which the CLI prints dim.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Note {
-    /// "  The Mac moved to {to}; saved."
+    /// "  The Mac moved to {to}; saved." `from` and `to` are `host:port`.
     Moved { from: String, to: String },
     /// "  The Mac isn't answering; sending Wake-on-LAN…"
     Waking,
@@ -340,9 +347,11 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
         if let Ok(Some(found)) = crate::discovery::find(&want, FIND_TIMEOUT).await {
             let to = found.host.to_string();
             if to != cfg.host || found.port != cfg.port {
-                let from = std::mem::replace(&mut cfg.host, to.clone());
+                let from = format!("{}:{}", cfg.host, cfg.port);
+                cfg.host = to;
                 cfg.port = found.port;
                 store.save(&cfg)?;
+                let to = format!("{}:{}", cfg.host, cfg.port);
                 on_note(Note::Moved { from, to });
                 health = health_of(&cfg).await;
             }
@@ -507,10 +516,13 @@ mod tests {
     #[test]
     fn note_lines() {
         let moved = Note::Moved {
-            from: "192.168.1.20".into(),
-            to: "192.168.1.40".into(),
+            from: "192.168.1.20:7878".into(),
+            to: "192.168.1.40:7878".into(),
         };
-        assert_eq!(moved.message(), "  The Mac moved to 192.168.1.40; saved.");
+        assert_eq!(
+            moved.message(),
+            "  The Mac moved to 192.168.1.40:7878; saved."
+        );
         assert_eq!(
             Note::Waking.message(),
             "  The Mac isn't answering; sending Wake-on-LAN…"

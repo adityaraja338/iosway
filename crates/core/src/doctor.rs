@@ -49,7 +49,8 @@ pub struct DoctorReport {
 /// is found (so the CLI prints progressively, as Node does) and returning them all.
 ///
 /// The checks and their exact text (`{…}` are values):
-/// 1. no config: Bad `Not paired. Run "devbridge pair <mac-ip> <token>" (the Mac prints this command).`, stop.
+/// 1. no config: Bad `Not paired with a Mac yet. Run: devbridge pair` (M3; Node
+///    still says `Not paired. Run "devbridge pair <mac-ip> <token>" (the Mac prints this command).`), stop.
 ///    Then `store.require()` (errors propagate), Ok `Paired with {host}:{port}`.
 /// 2. `GET /info`; error: Bad `{err}`, stop. Else Ok `Agent {version} on macOS {macos} ({arch})`.
 /// 3. `GET /health` (errors ignored): Bad `protocol_problem` (outside
@@ -106,9 +107,7 @@ pub async fn doctor(
     let p = opts.metro_port;
 
     if store.load().is_none() {
-        out.bad(
-            "Not paired. Run \"devbridge pair <mac-ip> <token>\" (the Mac prints this command).",
-        );
+        out.bad("Not paired with a Mac yet. Run: devbridge pair");
         return Ok(out.report);
     }
     let cfg = store.require()?;
@@ -473,6 +472,6 @@ mod tests {
         assert_eq!(report.lines[0].level, Level::Bad);
         assert!(report.lines[0]
             .text
-            .starts_with("Not paired. Run \"devbridge pair"));
+            .starts_with("Not paired with a Mac yet. Run: devbridge pair"));
     }
 }

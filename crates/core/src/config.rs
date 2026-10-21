@@ -262,9 +262,16 @@ impl Config {
 /// A new client id in Node's format: 16 random bytes, base64url without padding
 /// (22 characters), like `crypto.randomBytes(16).toString('base64url')`.
 pub fn new_client_id() -> String {
-    let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).expect("no system random source");
-    base64url(&bytes)
+    // base64url can start with "-", which `devbridge-agent unpair <id>` would
+    // read as an option, so draw again until it doesn't (as Node's newClientId).
+    loop {
+        let mut bytes = [0u8; 16];
+        getrandom::getrandom(&mut bytes).expect("no system random source");
+        let id = base64url(&bytes);
+        if !id.starts_with('-') {
+            return id;
+        }
+    }
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -472,6 +479,8 @@ mod tests {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
         assert_ne!(id, new_client_id());
+        // Never a leading "-", which a command line would read as an option.
+        assert!((0..2000).all(|_| !new_client_id().starts_with('-')));
         // Known vectors: Buffer.from(x).toString('base64url')
         assert_eq!(base64url(b""), "");
         assert_eq!(base64url(b"f"), "Zg");

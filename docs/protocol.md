@@ -97,16 +97,17 @@ Which PC a request is for is decided at step 8 of the order of checks below:
 - **No active PC** (none paired yet, or the active one was unpaired): the PC
   becomes the active one, and gets a record if it has none.
 - **The active PC** goes through.
-- **Another paired PC with its own token (0.7):** it becomes the active PC if
-  the active PC isn't connected. The old PC's `/session` and `/tunnel` get
-  4003 (it isn't connected, so that is only stray sockets such as live views),
-  and the switch is logged. If the active PC is connected, the request gets
+- **Another paired PC (0.7):** it becomes the active PC if the active PC isn't
+  connected. The old PC's `/session` and `/tunnel` get 4003 (it isn't
+  connected, so that is only stray sockets such as live views), and the switch
+  is logged. If the active PC is connected, the request gets
   **403** `{ "code": "in-use", "by": "<name>", "error": "This Mac is in use by <name> right now. Run \"devbridge pair --force\" on this PC to take it over." }`.
-- **A PC on the shared token, or one with no record:** the 0.6 rule, so 0.6 PCs
-  see exactly what they did before. It gets **403**
-  `{ "code": "other-client", "error": "This Mac is paired with <name>. Run \"devbridge pair\" on this PC to switch the Mac to it." }`
-  and has to pair (`POST /pair`, which `devbridge pair` does). There is no
-  automatic switch on the shared token in 0.7.x.
+  This holds for PCs with their own token and for PCs on the shared token
+  alike; a shared-token PC without a record gets one first (`via: "shared"`).
+  That gives the shared token nothing it didn't have: it can always take the
+  Mac with `POST /pair`. Unpairing a shared-token PC therefore doesn't lock it
+  out (it is switched to again once the active PC is idle); `devbridge-agent
+  token --revoke` does.
 
 `POST /pair` (with a token) makes the calling PC the active one: 409
 `{ "code": "in-use", "by", "error": "This Mac is in use by <name> right now. Pair again with --force to take it over." }`
@@ -147,8 +148,7 @@ what locks shared-token PCs out.
 7. The pairing routes run here, before admission: `POST /pair`, `DELETE /pair`,
    `POST /token/rotate`. So a PC that isn't the active one can still take the
    Mac over, unpair itself or get its own token.
-8. **Admission** (the rules under Paired PCs): 403 `in-use` or `other-client`
-   if refused.
+8. **Admission** (the rules under Paired PCs): 403 `in-use` if refused.
 9. The route runs. The request's TCP socket is remembered (per PC) so it can be
    cut when the PC goes away, is replaced or is unpaired. A keep-alive socket
    belongs to the PC whose request came on it last.
@@ -185,7 +185,7 @@ Unless a route says otherwise, a failure is a JSON body with the status set:
 | --- | --- |
 | 400 | Bad input: invalid project id, unsafe path, missing field, invalid JSON body, unknown action; (0.7) `POST /pair/code` without a valid client id. |
 | 401 | Bad or missing token, or (0.7) another PC's token. |
-| 403 | Not the active PC (`code: "other-client"`), another PC is connected (0.7, `code: "in-use"`), 16 PCs already paired (0.7, `code: "too-many-pcs"`), or a pairing-code refusal (0.7, see Pairing by code). |
+| 403 | A missing or malformed client id (`code: "other-client"`), another PC is connected (0.7, `code: "in-use"`), 16 PCs already paired (0.7, `code: "too-many-pcs"`), or a pairing-code refusal (0.7, see Pairing by code). |
 | 404 | No such route: `{ "error": "No route <METHOD> <path>" }`. Routes match on method and path, so a wrong method is also 404. |
 | 409 | The Mac is busy with a sync or build (`The Mac is busy (sync). Try again when it finishes.`), or `POST /pair` / `POST /pair/code` while another PC is connected (0.7: `code: "in-use"`). |
 | 413 | Body larger than the route's limit. |
@@ -368,7 +368,7 @@ bare HTTP response (no body) with the reason in a URI-encoded
 | 404 | Path other than `/live`, `/session`, `/tunnel` or `/tunnel/data`. Clients take this as an agent too old to have the endpoint. Also (0.7) a `/tunnel/data` id that is unknown or belongs to another PC: `No such tunnel connection.` |
 | 400 | **(0.7)** `/tunnel/data` without `Upgrade: devbridge-tcp`. |
 | 401 | Bad or missing token, or (0.7) another PC's token. |
-| 403 | Not the active PC (`other-client`), a missing client id, or (0.7) `in-use`. |
+| 403 | A missing or malformed client id (`other-client`), or (0.7) another PC is connected (`in-use`). |
 | 410 | **(0.7)** `/tunnel/data` for a connection that has expired or was already used (for 60 s afterwards): `This tunnel connection has expired.` |
 
 ## Live-view WebSocket (`/live`)

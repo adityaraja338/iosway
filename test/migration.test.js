@@ -47,17 +47,26 @@ test('the upgraded agent.json keeps its shared token and gains an agent id and a
   assert.equal(cfg.bonjour, true);
 });
 
-test('the migrated PC keeps working with the shared token, and other PCs are told the Mac is paired with it', async () => {
+test('the migrated PC keeps working with the shared token; another PC on it is switched to while the first is idle', async () => {
   const cfg = { host: '127.0.0.1', port: agent.port, token: agent.token, clientId: OLD_PC.id };
   const { devices } = await agent.client.http.requestJson(cfg, 'GET', '/devices');
   assert.ok(devices.length > 0);
-  const other = await agent.as({ token: agent.token, clientId: 'pc-someone-else' }, 'GET', '/devices', { protocol: null });
-  assert.equal(other.status, 403);
-  assert.equal(other.body.code, 'other-client');
   // The name follows what the PC sends (its hostname, for the Node client).
   const name = readJson('clients.json').pcs[0].name;
   assert.equal(name, os.hostname().replace(/[^ -~]/g, '') || 'PC');
-  assert.equal(other.body.error, `This Mac is paired with ${name}. Run "devbridge pair" on this PC to switch the Mac to it.`);
+  // The plan's rule (2.3, step 8): a PC on the shared token without a record
+  // gets one and becomes the active PC, since the first one isn't connected.
+  const other = await agent.as({ token: agent.token, clientId: 'pc-someone-else' }, 'GET', '/devices', { protocol: null });
+  assert.equal(other.status, 200, JSON.stringify(other.body));
+  let db = readJson('clients.json');
+  assert.equal(db.active, 'pc-someone-else');
+  assert.equal(db.pcs.find((pc) => pc.id === 'pc-someone-else').via, 'shared');
+  assert.equal(readJson('client.json').id, 'pc-someone-else');
+  // And back, the same way.
+  await agent.client.http.requestJson(cfg, 'GET', '/devices');
+  db = readJson('clients.json');
+  assert.equal(db.active, OLD_PC.id);
+  assert.equal(db.pcs.length, 2);
 });
 
 test('the mirror follows the active PC', async () => {
@@ -67,17 +76,14 @@ test('the mirror follows the active PC', async () => {
   const mirror = readJson('client.json');
   assert.equal(mirror.id, 'pc-new-code-01');
   assert.equal(mirror.name, 'NEW-PC');
-  assert.equal(readJson('clients.json').pcs.length, 2);
-  // The old PC is on the shared token, so it gets the 0.6 rule: refused until
-  // it pairs again (POST /pair), and then the mirror follows.
+  assert.equal(readJson('clients.json').pcs.length, 3);
+  // NEW-PC isn't connected, so the old PC (on the shared token) is switched
+  // back to by its next request, and the mirror follows.
   const cfg = { host: '127.0.0.1', port: agent.port, token: agent.token, clientId: OLD_PC.id };
-  const refused = await agent.as(cfg, 'GET', '/devices', { protocol: null });
-  assert.equal(refused.status, 403);
-  assert.equal(refused.body.code, 'other-client');
-  assert.match(refused.body.error, /This Mac is paired with NEW-PC\. Run "devbridge pair" on this PC to switch the Mac to it\./);
+  await agent.client.http.requestJson(cfg, 'GET', '/devices');
+  assert.equal(readJson('client.json').id, OLD_PC.id);
   await agent.client.http.requestJson(cfg, 'POST', '/pair', { json: { force: false } });
   assert.equal(readJson('client.json').id, OLD_PC.id);
-  await agent.client.http.requestJson(cfg, 'GET', '/devices');
 });
 
 // loadAgentConfig in a separate process, with its own DEVBRIDGE_HOME.

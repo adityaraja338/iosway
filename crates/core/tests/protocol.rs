@@ -1263,8 +1263,8 @@ async fn ensure_ready_finds_a_mac_that_moved() {
     assert_eq!(
         notes,
         [Note::Moved {
-            from: "127.0.0.1".into(),
-            to: "127.0.0.1".into()
+            from: format!("127.0.0.1:{}", cfg.port),
+            to: format!("127.0.0.1:{}", agent.port)
         }]
     );
     assert_eq!(ready.port, agent.port);

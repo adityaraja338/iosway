@@ -37,6 +37,19 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-10-21: M3 wave 3 merged (W7 e2e, W8 docs)
+- **W8 (docs):**
+  - `docs/protocol.md` is final for 0.7, checked against the code; README covers pairing by code, the tunnel, `reverse`, `tunnel`, `wake`, Direct mode and the new troubleshooting entries; CONTRIBUTING has the test seams; SECURITY and the Windows README are updated
+  - it documented 17 places where the code differs from the plan; they're in its report, for the review
+- **W7 (e2e):**
+  - 22 e2e tests, none ignored: the 3 old ones rewritten for M3, plus the 8 new ones (code pairing through discovery, three wrong codes, migration, a run through the tunnel, `reverse`, unpair on the Mac, two PCs, a protocol-1 agent)
+  - intended Node/Rust differences are named (`M3_HELP`, `node_as_m3`, `M3_DOCTOR`), and teardown stops the tunnel helpers
+  - core fixes: `unpair` after the Mac already forgot this PC; "Not paired with a Mac yet. Run: devbridge pair"; `Note::Moved` shows host:port
+- **`admit()` decision (W7):** shared-token PCs switch like any paired PC (the plan's rule); `other-client` 403 now only means a missing or bad client id. Docs updated to match.
+- **Fixed here:** a client id could start with "-" (1 in 64), which `devbridge-agent unpair <id>` read as an option; this was flaky in e2e. New ids never start with "-" (Node `newClientId`, Rust `new_client_id`), with tests, and the e2e passes the id after `--`.
+- **Results:** npm 237 (236 pass, 1 skipped); cargo cli 43, e2e 22 (3 runs in a row), core 99, discovery 9 (1 ignored), golden 3, protocol 37, session 11, tunnel 11; clippy (Windows and Linux) and fmt clean; the window builds.
+- **Next:** the M3 code review, then release 0.7.0 and the checklist (plan section 10), over SSH where possible.
+
 ### 2026-10-21: M3 W5 merged (the CLI and core doctor)
 - **What landed:** every command in plan section 5:
   - `pair` (discovery, code, `--code`, `--force`), `unpair`

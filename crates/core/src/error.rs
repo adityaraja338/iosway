@@ -9,7 +9,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug)]
 pub enum Error {
     /// No config, or one without a host or token (`requireConfig`).
-    /// "Not paired with a Mac yet. Run: devbridge pair <mac-ip> <token>"
+    /// "Not paired with a Mac yet. Run: devbridge pair"
     NotPaired,
     /// The agent's port refused or didn't answer (`request` in http.js).
     /// "Can't reach the Mac agent at {host}:{port} ({code}). Is it running?"
@@ -148,7 +148,7 @@ pub fn connect_code(kind: io::ErrorKind) -> Option<&'static str> {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NotPaired => f.write_str("Not paired with a Mac yet. Run: devbridge pair <mac-ip> <token>"),
+            Error::NotPaired => f.write_str("Not paired with a Mac yet. Run: devbridge pair"),
             Error::Unreachable { host, port, code } => write!(f, "Can't reach the Mac agent at {host}:{port} ({code}). Is it running?"),
             Error::Timeout { host, port } => write!(f, "Timed out talking to the Mac at {host}:{port}"),
             Error::Agent { message, .. } => f.write_str(message),
@@ -192,7 +192,7 @@ mod tests {
         let host = || "192.168.1.20".to_string();
         assert_eq!(
             Error::NotPaired.to_string(),
-            "Not paired with a Mac yet. Run: devbridge pair <mac-ip> <token>"
+            "Not paired with a Mac yet. Run: devbridge pair"
         );
         assert_eq!(
             Error::Unreachable {
