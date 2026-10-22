@@ -1334,8 +1334,11 @@ async fn ensure_ready_finds_a_mac_whose_old_address_refuses() {
 }
 
 /// A refusing port with discovery finding nothing (wrong agent id): no WoL
-/// packet is sent, the config is returned unchanged.
+/// packet is sent, the config is returned unchanged. Not on Windows: a refused
+/// loopback connect takes about 2 s there, past the 1.5 s `/health` timeout, so
+/// it reads as a sleeping Mac (`is_asleep_error`'s unit test covers refusals).
 #[tokio::test]
+#[cfg_attr(windows, ignore = "refused loopback connects are slow on Windows")]
 async fn ensure_ready_sends_no_wake_when_refused() {
     let _env = DISCOVERY_ENV.lock().await;
     // mDNS announces a different agent id so discovery won't match.
