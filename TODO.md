@@ -2,7 +2,7 @@
 
 Milestones in priority order. We work on one at a time; the next starts when the current one is signed off on a real Mac. Tags in brackets say what area an item belongs to.
 
-**Next up:** M3 (plan: `docs/plans/m3-connect.md`, branch `m3-connect`). M0–M2 are done and merged into `main`.
+**Next up:** M4 (needs a plan). M0–M2 are merged into `main`; M3 is done on `m3-connect` (PR #2), waiting for the merge.
 
 ---
 
@@ -82,16 +82,17 @@ Done when: `devbridge.exe` does everything the Node CLI does today, `devbridge-v
 Goal: pick your Mac from a list, type a 6-digit code, and the app reaches Metro and your backend with no firewall or `.env` changes.
 Done when: pairing a new PC takes no typing besides the code, and a fresh Windows install runs the app on the simulator with no firewall rule.
 
-- [ ] [pairing] Agent advertises `_devbridge._tcp` over Bonjour (`dns-sd -R` on the Mac, no new dependency). TXT record: agent id, Mac name, protocol version, port.
-- [ ] [pairing] The core browses for agents (`mdns-sd`). Handle Windows Firewall for UDP 5353; keep `devbridge pair <ip>` as the manual fallback.
-- [ ] [pairing] Pairing by short code: `devbridge-agent pair` opens a pairing window (about 2 minutes) and shows a 6-digit code; on the PC, pick the Mac and type the code.
-- [ ] [pairing] Limit attempts (about 3 wrong codes closes the window) and make codes single-use.
-- [ ] [pairing] On success the agent issues a per-PC token that the client stores; the user never sees it. Replaces the single global token in `agent.json`.
-- [ ] [pairing] `devbridge-agent unpair` / list paired PCs, and token rotation; keep the one-PC-at-a-time rule and `--force`.
-- [ ] [network] Tunnel Metro over the agent connection: the agent listens on the Mac's `localhost:8081` and forwards each TCP connection to Metro on the PC, so the dev client opens `http://localhost:8081`. Removes the 8081 firewall rule, the "network must be Private" step and the wrong-NIC problem (VPN, WSL, Hyper-V). Keep direct LAN mode as an option.
-- [ ] [network] `devbridge reverse 3000`: the same tunnel for backend ports, like `adb reverse`, so `localhost:3000` in the iOS app reaches the PC.
-- [ ] [network] In direct mode: pick the PC address on the interface that routes to the Mac.
-- [ ] [setup] Wake-on-LAN from the PC when the Mac doesn't answer.
+- [x] [pairing] Agent advertises `_devbridge._tcp` over Bonjour (`dns-sd -R` on the Mac, no new dependency). TXT record: agent id, Mac name, protocol version, port.
+- [x] [pairing] The core browses for agents with its own one-shot legacy-unicast query (`simple-dns`, not `mdns-sd`), so no UDP 5353 rule or firewall prompt; `devbridge pair <ip>` stays as the manual fallback.
+- [x] [pairing] Pairing by short code: `devbridge-agent pair` opens a pairing window (about 2 minutes) and shows a 6-digit code; on the PC, pick the Mac and type the code.
+- [x] [pairing] Limit attempts (about 3 wrong codes closes the window) and make codes single-use.
+- [x] [pairing] On success the agent issues a per-PC token that the client stores; the user never sees it. Replaces the single global token in `agent.json`.
+- [x] [pairing] `devbridge-agent unpair` / list paired PCs, and token rotation; keep the one-PC-at-a-time rule and `--force`.
+- [x] [network] Tunnel Metro over the agent connection: the agent listens on the Mac's `localhost:8081` and forwards each TCP connection to Metro on the PC, so the dev client opens `http://localhost:8081`. Removes the 8081 firewall rule, the "network must be Private" step and the wrong-NIC problem (VPN, WSL, Hyper-V). Keep direct LAN mode as an option.
+- [x] [network] `devbridge reverse 3000`: the same tunnel for backend ports, like `adb reverse`, so `localhost:3000` in the iOS app reaches the PC.
+- [x] [network] In direct mode: pick the PC address on the interface that routes to the Mac.
+- [x] [setup] Wake-on-LAN from the PC when the Mac doesn't answer.
+- [x] [release] v0.7.0 published; the M3 checklist passed on the real Mac on 2026-10-22 (two PCs tested with a stand-in second PC on one machine).
 
 ---
 

@@ -5,7 +5,7 @@ Read this first if you are picking up the work in a new session. It says where t
 ## Where things are
 
 - **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
-- **Current milestone:** M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
+- **Current milestone:** M3 is done (2026-10-22; PR #2 to merge). Before that: M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
 - **Branches:**
   - `m3-connect`: cut from `m2-rust-core` at 6c7506d (v0.6.2). **Work happens here.**
   - `m2-rust-core`: M0+M1+M2, the head of PR adityaraja338/devbridge#1 to `main`. Don't commit to it any more.
@@ -33,9 +33,46 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 1. (done) PR #1 merged into `main` (c63b258); `main` CI all green, including `macos-simulator`. M0–M2 are signed off.
 2. (done) M3 W0 and wave 1 (W1–W4) on `m3-connect`.
-3. M3 wave 2: W5 (CLI, core `doctor.rs`) and W6 (the window's WoL call, Node client fixes), as `docs/plans/m3-connect.md` section 9 says. Then wave 3 (W7 e2e, W8 docs), the review, and the maintainer checklist (section 10).
+3. (done) M3 waves 1–3, the review, v0.7.0, and most of the checklist (see the 2026-10-22 entry).
+4. (done) The M3 checklist passed and CI is green on 20b3acc (PR #2); M3 is ticked in TODO.md.
+5. Merge PR #2 into `main` (the maintainer), push the 0.7.0 formula to the tap when the maintainer says so, and look into the step-5 stall (the open finding in the 2026-10-22 entry), probably for 0.7.1. Then plan M4.
 
 ## Log
+
+### 2026-10-22: M3 checklist on the real Mac (most steps); the ECONNREFUSED fix
+- **How the work ran:** Claude orchestrated `agy` (Antigravity CLI) agents in a worktree and reviewed their diffs. Opus 4.6 and Sonnet 4.6 share one agy quota (it ran out mid-task); Gemini 3.8 Flash High finished it. `agy` needs the allow rule in `.claude/settings.local.json`, and `--mode auto` isn't available on this account.
+- **Smart App Control is On (enforcing) on this PC:** it blocks every freshly built Rust exe and proc-macro DLL (Code Integrity event 3077), so `cargo test` and even `cargo check` after a dependency rebuild fail here. The Rust tests now run in Docker: `docker run --rm -v <checkout>:/src -v devbridge-target:/target -e CARGO_TARGET_DIR=/target -w /src rust:1-bookworm cargo test -p devbridge-core --tests --locked`. Windows-only code is checked by CI's `rust-windows`. Turning SAC off can't be undone without reinstalling Windows: the maintainer's call. The released devbridge.exe runs (signing stays an M4 item).
+- **Fixed (c52e34b):** a Mac whose old address now refuses (the open question below) is found again: `ensure_ready` runs discovery on ECONNREFUSED too; no Wake-on-LAN for it. Two tests; the discovery tests in `protocol.rs` share a lock (`DEVBRIDGE_MDNS_TARGET` is process-wide). Linux: core protocol 40 (3 runs in a row), lib 98, discovery 9 (1 ignored), golden 3, session 11, tunnel 11; clippy clean. `cargo fmt --check` with rustfmt 1.99 flags committed `desktop/src/app.rs` (not touched; check CI's rustfmt).
+- **Checklist (plan section 10), passed:**
+  - 1: 0.6.2 `run ios` (bundle served) and the window against the 0.7.0 agent
+  - 2: v0.7.0 on the PC (zip sha256 checked; install.ps1 closed the window itself); "This PC now has its own token" once, then `pcs` shows "own token"; the Node CLI, devbridge.exe and the window work
+  - 3 (Private): `devbridge pair` found the Mac and paired with the code; no firewall prompt (the popup seen was Smart App Control blocking agy's test exes)
+  - 5/6 in part: `run ios` opens `localhost:8081`, the bundle comes through the tunnel, the manifest's `launchAsset` is `127.0.0.1:8081`
+  - 7 at the network level: `reverse 3000`, then `localhost:3000` on the Mac reaches the PC
+  - 8 in part: the helper outlives its terminal, `tunnel` lists it, `tunnel stop` ends it (the Mac's 8081 then times out: the listener grace)
+  - 10: three wrong codes close pairing on both sides; SIGINT on `devbridge-agent pair` gives "Pairing cancelled." and the code stops working
+  - 11: `logs` ends with "This PC was unpaired on the Mac"
+  - 14: after `token --revoke`, the Node `pair <ip> <token>` gets the code-pairing message
+- **Later the same day, also passed** (driven from this PC and over SSH; the simulator and the window checked with screenshots):
+  - 3 on Public: discovery and the code; no firewall dialog, no rule created
+  - 6 on Public with node.exe's allow rules off (the only rules that let Metro in; there's no 8081 port rule): the app loads; Fast Refresh (a text edit showed up); from the Mac, Metro answers through the tunnel and times out on the LAN address
+  - 7: `reverse 3000`, then `localhost:3000` on the Mac reaches the PC (a test server; the app's own fetch wasn't tried)
+  - 8: a 5 s Ethernet cut (adapter disabled), and the same helper recovered by itself; after `tunnel stop` the app shows "Failed to load app from http://localhost:8081"
+  - 9: `--direct` (Private, rules back) uses `192.168.29.100`, not the WSL adapter; the app loads
+  - 11: the window shows "This PC was unpaired on the Mac"
+  - 12, approximated with a second `DEVBRIDGE_CLIENT_HOME` on this PC: the Mac switches to PC2 while PC1 is idle; "in use" while PC1 has the window open; `pair --force` takes over and PC1's window shows "This Mac was paired with …" and "Not allowed by the Mac". Both PCs had the same name.
+  - 13: `pmset sleepnow`, then `devbridge wake`: awake in 7.7 s; the Mac's log says `DarkWake … Enet.MagicPacket`. Any other traffic to the Mac also wakes it ("Wake for network access"), so `ensure_ready`'s automatic WoL is hard to observe.
+  - 4–5: with node's Local Network access off and the Mac rebooted (by the maintainer), Bonjour still registers (`dns-sd -B` sees it), `devbridge pair` finds the Mac and pairs, and `run ios` in tunnel mode loads the app
+- **Open finding (step 5, first try):** the first `run ios` about 4 minutes after the reboot (load average 10, Spotlight indexing) failed with "Lost the connection to the Mac". The agent log has nothing between 07:11:47 and 07:12:40, then "stopped answering" and the tunnel drop in the same millisecond: the agent's event loop was blocked for about 50 s, or the whole Mac stalled. The build went on ("The Mac is busy (build)"), and a retry worked. Suspects: the synchronous hashing in `recipes/kit.js` `hashPaths`/`hashDir` (`readFileSync` on a cold disk), and the other `*Sync` calls in `server.js`/`build.js`. Next: log each run step's start on the agent, and move `hashPaths` to async reads.
+- **Checklist status:** every step passed (12 only with a stand-in second PC).
+- **CI:** c52e34b failed rust-windows: `ensure_ready_sends_no_wake_when_refused` got `[Waking]`, because a refused loopback connect takes about 2 s on Windows, past the 1.5 s `/health` timeout. 20b3acc skips that test on Windows (`is_asleep_error`'s unit test covers refusals); CI then green. `macos-agent` passes but brew reports "3 problems in 1 formula" (an audit warning; not looked at yet).
+- **Small finding:** `devbridge logs` prints a stray `getpwuid_r did not find a match for uid 501` line from the Mac's log tool.
+- **State left:** the shared token is revoked (step 14); this PC is paired with its own token; the test Expo app is `C:\Users\adi\skillrev\ezer-mobile`.
+
+### 2026-10-21: v0.7.0 released; the Mac upgraded to 0.7.0
+- **Release:** v0.7.0 published from 3049cbc (CI green). The tap repo still has 0.6.2: push the release run's `devbridge-agent-formula` artifact (sha256 `a61810ef…1dba`, checked against the tgz) when the maintainer says so.
+- **The Mac:** upgraded with brew, using the 0.7.0 formula copied into the local tap checkout and then reverted (`git checkout`), and the tgz placed in brew's cache. Don't set `HOMEBREW_NO_INSTALL_FROM_API`: it taps homebrew/core and then fails on `pkgconf`.
+- **Checklist step 1, partly done:** the agent is 0.7.0, Bonjour is registered, and `pcs` shows the PC as "shared token". The PC is still on 0.6.2: `doctor` (protocol 1 negotiated) and `devices` work. Still to check: 0.6.2 `run ios` and the window.
 
 ### 2026-10-21: 0.7.0 release: CI fixes (install.sh hang, rust-linux)
 - **CI on f673fcf:** cancelled. `macos-agent` hung in "install.sh against the local tap", and `rust-linux` failed `ensure_ready_finds_a_mac_that_moved`.
