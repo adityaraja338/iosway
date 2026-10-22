@@ -316,9 +316,9 @@ impl Note {
 /// What every command calls instead of `store.require()`:
 /// 1. `store.require()`
 /// 2. `/health` (1.5 s)
-/// 3. if it failed (or answered with another `agentId`) and `agent_id` is set:
-///    `discovery::find` (2 s); a Mac at a new address is saved (`Note::Moved`)
-///    and step 2 is retried
+/// 3. if it failed (including ECONNREFUSED, or answered with another
+///    `agentId`) and `agent_id` is set: `discovery::find` (2 s); a Mac at a
+///    new address is saved (`Note::Moved`) and step 2 is retried
 /// 4. if still unreachable (timeout, EHOSTUNREACH or ENETUNREACH, not
 ///    ECONNREFUSED) and `wake` is set: `Note::Waking`, `wake::send`, then
 ///    `wake::wait_awake` (30 s), and step 2 again
@@ -337,10 +337,10 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
     let mut cfg = store.require()?;
     let mut health = health_of(&cfg).await;
 
-    // A refused connection means the Mac is there and only the agent isn't
-    // running: no point looking for it elsewhere (and every command would wait).
+    // Whether the Mac might be elsewhere: any error (including ECONNREFUSED,
+    // since the old address may now belong to another device) or a different
+    // agentId, when we have an agent_id to look for.
     let other_mac = |h: &Result<Health>, cfg: &Config| match (h, &cfg.agent_id) {
-        (Err(Error::Unreachable { code, .. }), _) if *code == "ECONNREFUSED" => false,
         (Err(_), Some(_)) => true,
         (Ok(h), Some(want)) => h.agent_id.as_ref().is_some_and(|id| id != want),
         _ => false,

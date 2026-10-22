@@ -939,6 +939,9 @@ fn requests_to(agent: &MockAgent, method: &str, path: &str) -> Vec<support::Requ
         .collect()
 }
 
+/// `DEVBRIDGE_MDNS_TARGET` is process-wide: one test at a time.
+static DISCOVERY_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn pair_with_code_saves_this_pcs_own_token() {
     let (agent, _) = mac_agent(Some(2)).await;
@@ -1260,6 +1263,7 @@ async fn ensure_ready_without_a_pairing_or_a_mac() {
 
 #[tokio::test]
 async fn ensure_ready_finds_a_mac_that_moved() {
+    let _env = DISCOVERY_ENV.lock().await;
     let (agent, _) = mac_agent(Some(2)).await;
     let target = support::mdns::responder(support::mdns::Announce {
         agent_id: "mac-1".into(),
@@ -1290,6 +1294,78 @@ async fn ensure_ready_finds_a_mac_that_moved() {
     );
     assert_eq!(ready.port, agent.port);
     assert_eq!(store.load().unwrap().port, agent.port);
+}
+
+/// The saved address refuses connections (another device took it over via
+/// DHCP). Discovery finds the Mac at the real agent's port.
+#[tokio::test]
+async fn ensure_ready_finds_a_mac_whose_old_address_refuses() {
+    let _env = DISCOVERY_ENV.lock().await;
+    let (agent, _) = mac_agent(Some(2)).await;
+    let target = support::mdns::responder(support::mdns::Announce {
+        agent_id: "mac-1".into(),
+        name: "Studio".into(),
+        port: agent.port,
+        addr: std::net::Ipv4Addr::LOCALHOST,
+    });
+    std::env::set_var(devbridge_core::discovery::TARGET_ENV, &target);
+    let (_dir, store) = temp_store();
+    let refused_port = closed_port();
+    let mut cfg = support::config(refused_port);
+    cfg.token_kind = Some(TokenKind::Pc);
+    cfg.token_issued_at = Some(devbridge_core::time::iso_string(
+        std::time::SystemTime::now(),
+    ));
+    cfg.agent_id = Some("mac-1".into());
+    cfg.mac_name = Some("Studio".into());
+    cfg.wake = Some(wake_info());
+    store.save(&cfg).unwrap();
+    let mut notes = Vec::new();
+    let ready = ensure_ready(&store, |n| notes.push(n)).await.unwrap();
+    assert_eq!(
+        notes,
+        [Note::Moved {
+            from: format!("127.0.0.1:{}", refused_port),
+            to: format!("127.0.0.1:{}", agent.port)
+        }]
+    );
+    assert_eq!(ready.port, agent.port);
+    assert_eq!(store.load().unwrap().port, agent.port);
+}
+
+/// A refusing port with discovery finding nothing (wrong agent id): no WoL
+/// packet is sent, the config is returned unchanged.
+#[tokio::test]
+async fn ensure_ready_sends_no_wake_when_refused() {
+    let _env = DISCOVERY_ENV.lock().await;
+    // mDNS announces a different agent id so discovery won't match.
+    let target = support::mdns::responder(support::mdns::Announce {
+        agent_id: "mac-stranger".into(),
+        name: "Other".into(),
+        port: 9999,
+        addr: std::net::Ipv4Addr::LOCALHOST,
+    });
+    std::env::set_var(devbridge_core::discovery::TARGET_ENV, &target);
+    let (_dir, store) = temp_store();
+    let refused_port = closed_port();
+    let mut cfg = support::config(refused_port);
+    cfg.token_kind = Some(TokenKind::Pc);
+    cfg.token_issued_at = Some(devbridge_core::time::iso_string(
+        std::time::SystemTime::now(),
+    ));
+    cfg.agent_id = Some("mac-1".into());
+    cfg.mac_name = Some("Studio".into());
+    cfg.wake = Some(WakeInfo {
+        mac: "02:00:00:00:00:01".into(),
+        ..wake_info()
+    });
+    store.save(&cfg).unwrap();
+    let mut notes = Vec::new();
+    let ready = ensure_ready(&store, |n| notes.push(n)).await.unwrap();
+    // No Waking note: ECONNREFUSED must not trigger WoL.
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(ready.port, refused_port);
+    assert_eq!(store.load().unwrap().port, refused_port);
 }
 
 /// The Mac "sleeps" through the first `/health` (it outlasts the 1.5 s
