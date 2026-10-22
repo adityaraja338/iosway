@@ -22,10 +22,12 @@ import { agentHealth, isAgentHealth, writeStatus } from './runtime.js';
 import * as screen from './screen.js';
 import { retireLegacyJob } from './service.js';
 import * as sim from './sim.js';
+import { watchStalls } from './stalls.js';
 import * as tunnel from './tunnel.js';
 import { agentHome, loadAgentConfig, loadState, macName, macNameNow, pairCommand, projectPaths, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
+let runStep = null; // the run's current step, for the stall log
 
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -205,7 +207,8 @@ async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, d
     emit({ t: 'log', line, stream });
   };
   const step = (msg) => {
-    logStream.write(`\n=== ${msg}\n`);
+    runStep = msg;
+    logStream.write(`\n=== ${msg} (${new Date().toISOString()})\n`);
     emit({ t: 'step', msg });
   };
   const started = Date.now();
@@ -267,6 +270,7 @@ async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, d
     logStream.write(`\nFAILED: ${err.message}\n`);
     emit({ t: 'done', ok: false, error: err.message, tail: err.tail || [], ms: Date.now() - started, logFile });
   } finally {
+    runStep = null;
     logStream.end();
     res.end();
   }
@@ -575,5 +579,7 @@ export function startAgent({ port } = {}) {
     }
     macName().then((name) => bonjour.start({ port: boundPort, agentId: cfg.agentId, macName: name }));
   });
+  const stopWatching = watchStalls({ during: () => (runStep ? `run step "${runStep}"` : '') });
+  server.on('close', stopWatching);
   return server;
 }
