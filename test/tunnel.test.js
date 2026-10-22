@@ -323,9 +323,13 @@ describe('the control connection', () => {
       { port: own, pcPort: 4000, macPort: own, listening: false, error: `Port ${own} is the devbridge agent's own port.` },
     ]);
 
+    // A list with a bad entry still gets its ports answer (here empty); waited
+    // for, so it can't be taken for the answer below.
     err = pc.next((m) => m.t === 'error');
+    const cleared = pc.next((m) => m.t === 'ports');
     pc.send({ t: 'ports', ports: [{ port: 'x' }] });
     assert.match((await err).msg, /Not a port/);
+    assert.deepEqual((await cleared).ports, []);
 
     // At most 16 ports.
     const many = [];
