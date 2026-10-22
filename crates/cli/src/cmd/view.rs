@@ -1,7 +1,7 @@
 //! `devbridge view` (`viewCmd`, native window only). Owned by W5.
 
 use std::ffi::OsString;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -179,21 +179,10 @@ fn parse_answer(answer: &str) -> Option<Action> {
 /// Asks the 1/2 question on the terminal. None cancels (also on end of input).
 async fn ask_where(new_name: String, current: String) -> Result<Option<Action>> {
     println!("{}", question(&new_name, &current));
-    print!("{PROMPT}");
-    std::io::stdout().flush()?;
-    let line = tokio::task::spawn_blocking(|| {
-        let mut line = String::new();
-        std::io::stdin()
-            .lock()
-            .read_line(&mut line)
-            .map(|n| (n, line))
-    })
-    .await
-    .map_err(|e| Error::Other(e.to_string()))??;
-    Ok(match line {
-        (0, _) => None,
-        (_, l) => parse_answer(&l),
-    })
+    let answer = tokio::task::spawn_blocking(|| out::prompt(PROMPT))
+        .await
+        .map_err(|e| Error::Other(e.to_string()))?;
+    Ok(answer.and_then(|a| parse_answer(&a)))
 }
 
 /// The window's command line.
@@ -234,7 +223,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         return Err(Error::Other(WINDOWS_ONLY.into()));
     }
     let store = ConfigStore::from_env();
-    let cfg = store.require()?;
+    let cfg = super::ready(&store).await?;
     let exe = find_exe(&candidates(
         std::env::var_os("DEVBRIDGE_VIEW_EXE"),
         std::env::current_exe().ok(),
@@ -280,7 +269,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         }
     }
 
-    platform::spawn_detached(&exe, &viewer_args(&plan, p.value("quality")))
+    platform::spawn_detached(&exe, &viewer_args(&plan, p.value("quality")), None)
         .map_err(|e| Error::Other(format!("Couldn't start {}: {e}", exe.display())))?;
     match &plan.label {
         Some(l) => out::ok(format!("Opened the simulator window ({l}).")),

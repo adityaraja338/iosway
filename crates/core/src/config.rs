@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::{Error, Result};
-use crate::version::DEFAULT_PORT;
+use crate::types::WakeInfo;
+use crate::version::{DEFAULT_PORT, PROTOCOL, PROTOCOL_HEADER};
 
 /// Where the client keeps its files: config.json, the hash cache and windows.json.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +123,37 @@ pub struct Config {
     /// with. Empty until `require` or `pair` creates one.
     #[serde(rename = "clientId", default)]
     pub client_id: String,
+    /// The Mac's identity (`agentId` from `/health`), saved at pairing against a
+    /// protocol-2 agent. Discovery re-finds a Mac whose address changed by it.
+    #[serde(rename = "agentId", default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// The Mac's name (`macName`), for messages ("Unpaired from {mac_name}.").
+    #[serde(rename = "macName", default, skip_serializing_if = "Option::is_none")]
+    pub mac_name: Option<String>,
+    /// Which kind of token `token` is. None (a file from before 0.7, or one the
+    /// Node CLI wrote) means "maybe shared": `ensure_ready` swaps it for this PC's
+    /// own token on a protocol-2 agent. An unknown value reads as None.
+    #[serde(
+        rename = "tokenKind",
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub token_kind: Option<TokenKind>,
+    /// When the Mac issued this PC's own token (ISO time); rotated after 30 days.
+    #[serde(
+        rename = "tokenIssuedAt",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub token_issued_at: Option<String>,
+    /// The Mac's Wake-on-LAN details (`GET /info` `wake`). A malformed value reads as None.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wake: Option<WakeInfo>,
     /// Sent as `x-devbridge-client-name`; never saved. See [`client_name`].
     #[serde(skip)]
     pub client_name: String,
@@ -159,6 +191,28 @@ fn default_port() -> u16 {
     DEFAULT_PORT
 }
 
+/// Which token config.json holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TokenKind {
+    /// The Mac's shared token (`devbridge pair <ip> <token>`), legacy in 0.7 and
+    /// removed in 0.8.
+    Shared,
+    /// This PC's own token, issued by the Mac (code pairing or `POST /token/rotate`).
+    Pc,
+}
+
+/// A field that reads as None when its JSON doesn't fit, so a bad value of a
+/// new key never makes the whole pairing unreadable.
+fn lenient<'de, D, T>(d: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = Option::<Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
+}
+
 impl Config {
     /// A fresh config, as `devbridge pair` builds it before saving.
     pub fn new(
@@ -172,6 +226,11 @@ impl Config {
             port,
             token: token.into(),
             client_id: client_id.into(),
+            agent_id: None,
+            mac_name: None,
+            token_kind: None,
+            token_issued_at: None,
+            wake: None,
             client_name: client_name(),
             extra: Map::new(),
         }
@@ -187,12 +246,15 @@ impl Config {
         format!("ws://{}:{}{}", self.host, self.port, path)
     }
 
-    /// Sent with every request, as `agentHeaders` in http.js: the token, and which PC this is.
-    pub fn headers(&self) -> [(&'static str, String); 3] {
+    /// Sent with every request and upgrade: the token and which PC this is, as
+    /// `agentHeaders` in http.js, plus `x-devbridge-protocol: {PROTOCOL}`, which
+    /// the Node client doesn't send (so the agent treats it as protocol 1).
+    pub fn headers(&self) -> [(&'static str, String); 4] {
         [
             ("authorization", format!("Bearer {}", self.token)),
             ("x-devbridge-client", self.client_id.clone()),
             ("x-devbridge-client-name", self.client_name.clone()),
+            (PROTOCOL_HEADER, PROTOCOL.to_string()),
         ]
     }
 }
@@ -200,9 +262,16 @@ impl Config {
 /// A new client id in Node's format: 16 random bytes, base64url without padding
 /// (22 characters), like `crypto.randomBytes(16).toString('base64url')`.
 pub fn new_client_id() -> String {
-    let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).expect("no system random source");
-    base64url(&bytes)
+    // base64url can start with "-", which `devbridge-agent unpair <id>` would
+    // read as an option, so draw again until it doesn't (as Node's newClientId).
+    loop {
+        let mut bytes = [0u8; 16];
+        getrandom::getrandom(&mut bytes).expect("no system random source");
+        let id = base64url(&bytes);
+        if !id.starts_with('-') {
+            return id;
+        }
+    }
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -270,6 +339,55 @@ mod tests {
         assert!(!text.contains("client_name"));
         let saved: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(saved, original);
+    }
+
+    #[test]
+    fn the_m3_keys_round_trip_and_old_files_read_as_maybe_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::at(dir.path());
+
+        // A 0.6 file (or one the Node CLI wrote): none of the new keys.
+        std::fs::write(
+            store.file(),
+            r#"{"host":"mac","port":7878,"token":"t","clientId":"abc"}"#,
+        )
+        .unwrap();
+        let cfg = store.load().unwrap();
+        assert_eq!(cfg.token_kind, None);
+        assert_eq!((cfg.agent_id.as_deref(), cfg.wake.as_ref()), (None, None));
+        store.save(&cfg).unwrap();
+        let text = std::fs::read_to_string(store.file()).unwrap();
+        assert!(!text.contains("agentId") && !text.contains("tokenKind") && !text.contains("wake"));
+
+        let full = json!({
+            "host": "10.0.0.5", "port": 7878, "token": "own", "clientId": "abc",
+            "agentId": "AGENT", "macName": "Studio", "tokenKind": "pc",
+            "tokenIssuedAt": "2026-10-21T10:00:00.000Z",
+            "wake": { "mac": "aa:bb:cc:dd:ee:ff", "interface": "en0", "address": "10.0.0.5", "netmask": "255.255.255.0" },
+            "later": 1
+        });
+        std::fs::write(store.file(), full.to_string()).unwrap();
+        let cfg = store.load().unwrap();
+        assert_eq!(cfg.token_kind, Some(TokenKind::Pc));
+        assert_eq!(cfg.agent_id.as_deref(), Some("AGENT"));
+        assert_eq!(cfg.mac_name.as_deref(), Some("Studio"));
+        assert_eq!(cfg.wake.as_ref().unwrap().interface, "en0");
+        store.save(&cfg).unwrap();
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(store.file()).unwrap()).unwrap();
+        assert_eq!(saved, full);
+
+        // Bad values of the new keys don't make the pairing unreadable.
+        std::fs::write(
+            store.file(),
+            r#"{"host":"mac","token":"t","tokenKind":"future","wake":"x"}"#,
+        )
+        .unwrap();
+        let cfg = store.load().expect("still loads");
+        assert_eq!((cfg.token_kind, cfg.wake), (None, None));
+        let shared: Config =
+            serde_json::from_str(r#"{"host":"m","token":"t","tokenKind":"shared"}"#).unwrap();
+        assert_eq!(shared.token_kind, Some(TokenKind::Shared));
     }
 
     #[test]
@@ -361,6 +479,8 @@ mod tests {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
         assert_ne!(id, new_client_id());
+        // Never a leading "-", which a command line would read as an option.
+        assert!((0..2000).all(|_| !new_client_id().starts_with('-')));
         // Known vectors: Buffer.from(x).toString('base64url')
         assert_eq!(base64url(b""), "");
         assert_eq!(base64url(b"f"), "Zg");
@@ -382,6 +502,7 @@ mod tests {
                 ("authorization", "Bearer tok".to_string()),
                 ("x-devbridge-client", "cid".to_string()),
                 ("x-devbridge-client-name", "DESKTOP-1".to_string()),
+                ("x-devbridge-protocol", "2".to_string()),
             ]
         );
         let name = client_name();

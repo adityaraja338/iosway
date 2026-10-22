@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { PROTOCOL, VERSION } from '../src/common.js';
+import { MIN_CLIENT_PROTOCOL, PROTOCOL, VERSION } from '../src/common.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -31,6 +31,24 @@ test('PROTOCOL in crates/core/src/version.rs equals PROTOCOL in src/common.js', 
   const m = rs.match(/^pub const PROTOCOL: u32 = (\d+);/m);
   assert.ok(m, 'no `pub const PROTOCOL: u32 = N;` in version.rs');
   assert.equal(Number(m[1]), PROTOCOL);
+});
+
+test('MIN_CLIENT_PROTOCOL is the same in both copies, and the Rust client keeps the previous protocol', () => {
+  const rs = fs.readFileSync(path.join(root, 'crates', 'core', 'src', 'version.rs'), 'utf8');
+  const constant = (name) => {
+    const m = rs.match(new RegExp(`^pub const ${name}: u32 = (\\d+);`, 'm'));
+    assert.ok(m, `no \`pub const ${name}: u32 = N;\` in version.rs`);
+    return Number(m[1]);
+  };
+  assert.equal(constant('MIN_CLIENT_PROTOCOL'), MIN_CLIENT_PROTOCOL);
+  // Each release keeps the previous protocol (docs/protocol.md, "Versioning").
+  assert.ok(constant('MIN_AGENT_PROTOCOL') <= PROTOCOL - 1);
+  assert.ok(MIN_CLIENT_PROTOCOL <= PROTOCOL - 1);
+});
+
+test('the Node CLI says it goes in 0.8', () => {
+  const cli = fs.readFileSync(path.join(root, 'src', 'cli.js'), 'utf8');
+  assert.match(cli, /will be removed in 0\.8 \(M4\)/);
 });
 
 test('the package.json files whitelist leaves out the Rust and Windows packaging folders', () => {

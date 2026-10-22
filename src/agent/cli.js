@@ -1,12 +1,14 @@
 // devbridge-agent: the Mac side of devbridge, as a command (installed by Homebrew).
 // main(argv) returns the exit code; bin/devbridge-agent.js sets it.
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
+import readline from 'node:readline';
 import { parseArgs } from 'node:util';
-import { VERSION, color } from '../common.js';
+import { DEFAULT_PORT, VERSION, color } from '../common.js';
 import { LEGACY_LABEL, LOG_FILE, isBrewLabel, isMac } from './paths.js';
 import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, writeStatus } from './runtime.js';
-import { loadAgentConfig, pairCommand } from './state.js';
+import { loadAgentConfig, pairCommand, readAgentConfigSafe, removeSharedToken } from './state.js';
 
 // Exit codes (sysexits where one fits).
 const USAGE = 64;
@@ -19,8 +21,8 @@ Usage: devbridge-agent <command> [options]
 Getting started:
   setup [--check] [--yes]    Check this Mac and fix what's missing (Xcode, simulators, CocoaPods)
         [--download]         With --yes, also download the iOS Simulator runtime (about 8 GB)
-  pair                       Show the command to run on your Windows PC
-  status                     Is the agent running? Version, port, paired PC
+  pair [--seconds N]         Show a pairing code to type into devbridge pair on your Windows PC
+  status                     Is the agent running? Version, port, active PC
   doctor                     Check everything, change nothing
 
 Running the agent:
@@ -31,10 +33,14 @@ Running the agent:
 
 Housekeeping:
   clean [--yes] [--dry-run]  Free disk space: old builds, idle DerivedData, dead simulators
-  token                      Print the pairing token and addresses
+
+Paired PCs:
+  pcs                        List the paired PCs (the Mac works with one at a time)
+  unpair <name|id> | --all   Unpair a PC: it has to pair again to use this Mac
+  token [--revoke]           Print the shared token for devbridge 0.6 PCs, or delete it
 
 Options:
-  --json                     Machine-readable output (pair, status, token, setup, doctor, clean)
+  --json                     Machine-readable output (pair, pcs, unpair, status, token, setup, doctor, clean)
   --help                     Show this help
   --version                  Print the version
 
@@ -78,6 +84,8 @@ const COMMANDS = {
   serve: serveCmd,
   token: tokenCmd,
   pair: pairCmd,
+  pcs: pcsCmd,
+  unpair: unpairCmd,
   status: statusCmd,
   logs: logsCmd,
   setup: (args) => external('./setup.js', 'setupCmd', 'setup', args, ['./checks.js']),
@@ -203,13 +211,68 @@ async function serveCmd(args) {
   return new Promise((resolve) => server.once('close', () => resolve(0)));
 }
 
+// ---- talking to the running agent ---------------------------------------------
+
+// A call to the running agent's Mac-local admin API (agent.json adminToken):
+// { status, body }, or null when nothing answered.
+function adminCall(port, method, pathname, json) {
+  const { adminToken } = readAgentConfigSafe();
+  if (!adminToken) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const req = http.request({
+      host: '127.0.0.1', port, method, path: pathname, timeout: 5000,
+      headers: { authorization: `Bearer ${adminToken}`, ...(json !== undefined ? { 'content-type': 'application/json' } : {}) },
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let body = {};
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* not JSON */ }
+        resolve({ status: res.statusCode, body });
+      });
+      res.on('error', () => resolve(null));
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+    req.end(json !== undefined ? JSON.stringify(json) : undefined);
+  });
+}
+
+// Whether a /health body comes from an agent with code pairing (0.7 or later).
+const pairsWithCode = (health) => Boolean(health?.agentId) && (health.protocolMax ?? health.protocol ?? 0) >= 2;
+
+// The paired PCs: from the running agent (with `connected` and the tunnel), or
+// from clients.json when no 0.7 agent runs. { pcs, live }.
+async function pcsNow(port) {
+  const health = await runningAgent(port);
+  if (pairsWithCode(health)) {
+    const r = await adminCall(port, 'GET', '/admin/pcs');
+    if (r?.status === 200 && Array.isArray(r.body.pcs)) return { pcs: r.body.pcs, live: true, health };
+  }
+  const { readDb, publicRecord } = await import('./clients.js');
+  const { db } = readDb();
+  const pcs = db.pcs.map((pc) => publicRecord(pc, { active: pc.id === db.active, connected: false, tunnel: null }));
+  return { pcs, live: false, health };
+}
+
+// Removes PCs from clients.json directly (no agent running; it loads the file at start).
+async function unpairOffline(ids) {
+  const { readDb, writeDb } = await import('./clients.js');
+  const { db } = readDb();
+  db.pcs = db.pcs.filter((pc) => !ids.includes(pc.id));
+  if (ids.includes(db.active)) db.active = null;
+  writeDb(db);
+}
+
+const tokenKind = (pc) => (pc.ownToken ? 'own token' : 'shared token');
+
 // ---- token / pair ----------------------------------------------------------
 
 async function pairingInfo() {
-  const cfg = loadAgentConfig();
+  const cfg = readAgentConfigSafe(); // never creates a token
   const port = agentPort();
   const addrs = addresses();
-  return { token: cfg.token, port, addresses: addrs, pairedPC: await pairedPC() };
+  return { token: cfg.token || null, port, addresses: addrs, pairedPC: await pairedPC() };
 }
 
 function printPairCommands(info) {
@@ -218,32 +281,69 @@ function printPairCommands(info) {
   }
 }
 
-function printPairedPC(info) {
-  if (info.pairedPC) {
-    const since = info.pairedPC.pairedAt ? ` (since ${info.pairedPC.pairedAt})` : '';
-    console.log(`\nPaired PC: ${info.pairedPC.name}${since}. Pairing another PC replaces it.`);
-  } else {
-    console.log('\nNo PC is paired yet.');
-  }
-}
-
 async function tokenCmd(args) {
-  const { values } = parseArgs({ args, options: { json: { type: 'boolean' } } });
-  const info = await pairingInfo();
-  if (values.json) {
-    printJson(info);
+  const { values } = parseArgs({ args, options: { json: { type: 'boolean' }, revoke: { type: 'boolean' } } });
+  if (values.revoke) {
+    const port = agentPort();
+    let revoked;
+    let live = false;
+    if (pairsWithCode(await runningAgent(port))) {
+      const r = await adminCall(port, 'POST', '/admin/token/revoke');
+      if (r?.status === 200) { revoked = Boolean(r.body.revoked); live = true; }
+    }
+    if (!live) revoked = removeSharedToken();
+    if (values.json) printJson({ revoked, live });
+    else if (revoked) {
+      console.log(color.green('Revoked the shared token.'));
+      console.log('PCs that still use it must pair again with a code: devbridge-agent pair on this Mac, then devbridge pair on the PC.');
+    } else {
+      console.log('There is no shared token, so there was nothing to revoke.');
+    }
     return 0;
   }
-  console.log(`Token: ${info.token}`);
-  console.log('\nPair from your Windows PC with:');
+  const info = await pairingInfo();
+  if (values.json) {
+    printJson({ ...info, shared: Boolean(info.token) });
+    return 0;
+  }
+  if (!info.token) {
+    console.log(`No shared token: this Mac pairs with a code. Run ${color.cyan('devbridge-agent pair')}.`);
+    return 0;
+  }
+  console.log(`Shared token (for devbridge 0.6 PCs; removed in 0.8): ${info.token}`);
+  console.log('\nA devbridge 0.6 PC pairs with:');
   printPairCommands(info);
-  printPairedPC(info);
+  console.log(`\nPCs with devbridge 0.7 pair with a code instead: ${color.cyan('devbridge-agent pair')}.`);
+  console.log(`To stop accepting the shared token: ${color.cyan('devbridge-agent token --revoke')}`);
   return 0;
 }
 
-// M3 replaces the body with code pairing; the name, flags and JSON keys stay.
+const prettyCode = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function waitForEnter() {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin });
+    rl.once('line', () => { rl.close(); resolve(true); });
+    rl.once('close', () => resolve(false));
+  });
+}
+
+// Opens a pairing window on the running agent and shows its code. --json
+// prints it and leaves the window open (for scripts); otherwise this waits
+// until a PC pairs, the code expires (Enter for a new one on a terminal; without
+// one it just exits), three wrong codes close it, or Ctrl+C (which closes the
+// window).
 async function pairCmd(args) {
-  const { values } = parseArgs({ args, options: { json: { type: 'boolean' } } });
+  const { values } = parseArgs({ args, options: { json: { type: 'boolean' }, seconds: { type: 'string' } } });
+  let seconds;
+  if (values.seconds !== undefined) {
+    seconds = Number(values.seconds);
+    if (!/^\d+$/.test(values.seconds) || seconds < 10 || seconds > 600) {
+      console.error(`--seconds must be a whole number from 10 to 600, not "${values.seconds}".`);
+      return USAGE;
+    }
+  }
   const port = agentPort();
   const health = await runningAgent(port);
   if (!health) {
@@ -255,14 +355,149 @@ async function pairCmd(args) {
     }
     return 2;
   }
-  const info = await pairingInfo();
+  if (!pairsWithCode(health)) {
+    const msg = `The running agent is ${health.version}; restart it to pair with a code: brew services restart devbridge-agent`;
+    if (values.json) printJson({ running: true, port, version: health.version, error: msg });
+    else console.error(color.yellow(msg));
+    return 1;
+  }
+  const openWindow = async () => {
+    const r = await adminCall(port, 'POST', '/admin/pairing', seconds === undefined ? {} : { seconds });
+    if (r?.status !== 200) throw new Error(r?.body?.error || 'The agent didn\'t answer the admin API.');
+    return r.body;
+  };
+  let win;
+  try {
+    win = await openWindow();
+  } catch (err) {
+    if (values.json) printJson({ running: true, port, error: err.message });
+    else console.error(color.red(`Could not open pairing: ${err.message}`));
+    return 1;
+  }
+  const info = { running: true, code: win.code, expiresAt: win.expiresAt, attemptsLeft: win.attemptsLeft, port, addresses: addresses(), agentId: health.agentId, macName: health.macName };
   if (values.json) {
-    printJson({ running: true, ...info });
+    printJson(info);
     return 0;
   }
-  console.log('On your Windows PC, run:');
-  printPairCommands(info);
-  printPairedPC(info);
+
+  const show = (w) => {
+    const mins = Math.max(1, Math.round((Date.parse(w.expiresAt) - Date.now()) / 60000));
+    console.log(`\nPairing code: ${color.bold(prettyCode(w.code))}`);
+    console.log(`On your Windows PC, run ${color.cyan('devbridge pair')} and type this code.`);
+    console.log(color.dim(`  It works once, for ${mins} minute${mins === 1 ? '' : 's'}. Pick ${health.macName || 'this Mac'} if the PC lists several Macs.`));
+    console.log(color.dim(`  Or, if the PC doesn't find this Mac: devbridge pair ${info.addresses[0] || '<mac-ip>'}${port !== DEFAULT_PORT ? ` --port ${port}` : ''}`));
+  };
+  show(win);
+  console.log(color.dim(process.stdin.isTTY
+    ? '  Waiting for the PC. Ctrl+C to stop.'
+    : '  Waiting for the PC until the code expires.'));
+  const stop = () => {
+    adminCall(port, 'DELETE', '/admin/pairing').finally(() => {
+      console.log('\nPairing cancelled.');
+      process.exit(130);
+    });
+  };
+  process.once('SIGINT', stop);
+  try {
+    for (;;) {
+      await sleep(500);
+      const r = await adminCall(port, 'GET', '/admin/pairing');
+      if (r?.status !== 200) {
+        console.error(color.red('✗ The agent stopped answering.'));
+        return 1;
+      }
+      const st = r.body;
+      if (st.open) continue;
+      if (st.closedBecause === 'paired') {
+        console.log(color.green(`✓ Paired with ${st.pairedPC?.name || 'the PC'}.`));
+        return 0;
+      }
+      if (st.closedBecause === 'locked') {
+        console.error(color.red('✗ Three wrong codes, so pairing closed. Run devbridge-agent pair for a new code.'));
+        return 1;
+      }
+      if (st.closedBecause === 'expired' && process.stdin.isTTY) {
+        console.log(color.yellow('The code expired.') + ' Press Enter for a new code, or Ctrl+C to stop.');
+        if (!await waitForEnter()) return 1;
+        win = await openWindow();
+        show(win);
+        continue;
+      }
+      if (st.closedBecause === 'expired') {
+        console.error(color.yellow('The code expired. Run devbridge-agent pair for a new one.'));
+        return 1;
+      }
+      console.error('Pairing was cancelled.');
+      return 1;
+    }
+  } finally {
+    process.removeListener('SIGINT', stop);
+  }
+}
+
+// ---- pcs / unpair ----------------------------------------------------------
+
+async function pcsCmd(args) {
+  const { values } = parseArgs({ args, options: { json: { type: 'boolean' } } });
+  const { pcs, live } = await pcsNow(agentPort());
+  if (values.json) {
+    printJson({ pcs, live });
+    return 0;
+  }
+  if (!pcs.length) {
+    console.log(`No PC is paired yet. Run ${color.cyan('devbridge-agent pair')} on this Mac, then ${color.cyan('devbridge pair')} on the PC.`);
+    return 0;
+  }
+  console.log(`Paired PCs (${pcs.length}):`);
+  const width = Math.max(...pcs.map((pc) => pc.name.length));
+  for (const pc of pcs) {
+    const state = live ? (pc.connected ? 'connected' : 'idle') : 'agent not running';
+    const seen = pc.lastSeenAt ? `last seen ${pc.lastSeenAt.slice(0, 16).replace('T', ' ')}` : 'never seen';
+    console.log(`  ${pc.active ? '*' : ' '} ${pc.name.padEnd(width)}  ${tokenKind(pc).padEnd(12)}  ${state.padEnd(9)}  ${seen}  id ${pc.id.slice(0, 8)}`);
+  }
+  console.log(color.dim('  * the active PC: the Mac works with one PC at a time, and switches when the active one is idle.'));
+  return 0;
+}
+
+async function unpairCmd(args) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { all: { type: 'boolean' }, json: { type: 'boolean' } } });
+  const query = positionals.join(' ').trim();
+  if (!values.all === !query) {
+    console.error('Usage: devbridge-agent unpair <name|id-prefix>, or devbridge-agent unpair --all');
+    return USAGE;
+  }
+  const port = agentPort();
+  const { pcs, live } = await pcsNow(port);
+  let matches = pcs;
+  if (!values.all) {
+    matches = pcs.filter((pc) => pc.name.toLowerCase() === query.toLowerCase());
+    if (!matches.length) matches = pcs.filter((pc) => pc.id.startsWith(query));
+    if (!matches.length) {
+      console.error(`No paired PC matches "${query}". devbridge-agent pcs lists them.`);
+      return 1;
+    }
+    if (matches.length > 1) {
+      console.error(`"${query}" matches ${matches.length} PCs: ${matches.map((pc) => `${pc.name} (id ${pc.id.slice(0, 8)})`).join(', ')}. Use more of the id.`);
+      return 1;
+    }
+  }
+  if (live) {
+    for (const pc of matches) {
+      const r = await adminCall(port, 'DELETE', `/admin/pcs/${encodeURIComponent(pc.id)}`);
+      if (r?.status !== 200 && r?.status !== 404) {
+        console.error(color.red(`Could not unpair ${pc.name}: ${r?.body?.error || 'the agent didn\'t answer'}`));
+        return 1;
+      }
+    }
+  } else {
+    await unpairOffline(matches.map((pc) => pc.id));
+  }
+  if (values.json) {
+    printJson({ unpaired: matches.map((pc) => ({ id: pc.id, name: pc.name })), live });
+    return 0;
+  }
+  if (!matches.length) console.log('No PC is paired, so there was nothing to unpair.');
+  for (const pc of matches) console.log(`Unpaired ${pc.name}. It has to pair again (devbridge pair) to use this Mac.`);
   return 0;
 }
 
@@ -278,17 +513,30 @@ function formatUptime(seconds) {
   return m ? `${m}m` : `${seconds % 60}s`;
 }
 
+function describeTunnel(t) {
+  if (!t) return 'unknown';
+  if (!t.connected) return 'not connected';
+  const ports = (t.ports || []).map((p) => (p.listening ? String(p.port) : `${p.port} (${p.error || 'not listening'})`));
+  return ports.length ? `up, ports ${ports.join(', ')}` : 'up, no ports';
+}
+
+function describeBonjour(b) {
+  if (!b || typeof b !== 'object') return 'unknown';
+  return b.name ? `${b.state} as "${b.name}"` : String(b.state);
+}
+
 async function statusCmd(args) {
   const { values } = parseArgs({ args, options: { json: { type: 'boolean' } } });
   const raw = readStatus();
   const alive = raw && pidAlive(raw.pid) ? raw : null; // a crashed agent leaves its file behind
   const port = agentPort(raw);
-  const health = await runningAgent(port);
-  const running = Boolean(health);
+  const { pcs, live, health } = await pcsNow(port);
+  const running = isAgentHealth(health);
   const startedAt = alive?.startedAt || null;
   const uptimeSeconds = running && startedAt ? Math.max(0, Math.round((Date.now() - Date.parse(startedAt)) / 1000)) : null;
   // W7's live fields (connected, busy, awake) are passed through as written.
   const s = running ? alive || {} : {};
+  const active = pcs.find((pc) => pc.active) || null;
   const out = {
     running,
     version: { running: health?.version || null, installed: VERSION },
@@ -298,10 +546,13 @@ async function statusCmd(args) {
     uptimeSeconds,
     manager: running ? alive?.manager || 'unknown' : 'none',
     logFile: alive?.logFile || LOG_FILE,
-    pairedPC: await pairedPC(),
+    pairedPC: active,
+    pcs: pcs.length,
     connected: s.connected ?? null,
     busy: s.busy ?? null,
     awake: s.awake ?? null,
+    bonjour: s.bonjour ?? null,
+    tunnel: live && active ? active.tunnel ?? null : null,
     health: running,
   };
   if (values.json) {
@@ -321,10 +572,13 @@ async function statusCmd(args) {
     running && ['Uptime', formatUptime(uptimeSeconds) ?? 'unknown'],
     running && ['Started by', out.manager],
     ['Log', out.logFile],
-    ['Paired PC', out.pairedPC ? out.pairedPC.name : 'none (run devbridge-agent pair)'],
+    ['Active PC', active ? `${active.name}${live && active.connected ? ' (connected)' : ''}` : 'none (run devbridge-agent pair)'],
+    ['Paired PCs', `${pcs.length} (devbridge-agent pcs)`],
     running && out.connected != null && ['Connected now', describe(out.connected)],
     running && out.busy != null && ['Busy', describe(out.busy, 'no')],
     running && out.awake != null && ['Keep-awake', describeAwake(out.awake)],
+    running && ['Bonjour', describeBonjour(out.bonjour)],
+    running && live && active && ['Tunnel', describeTunnel(out.tunnel)],
   ].filter(Boolean);
   for (const [k, v] of rows) console.log(`  ${`${k}:`.padEnd(15)}${v}`);
   return running ? 0 : 3;

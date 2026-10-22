@@ -27,7 +27,7 @@ const SPEC: &[Opt] = &[value("device").short('d'), value("seconds")];
 /// 5. no frames: the two dim hints from cli.js (the log, a screenshot by hand), exit 1
 pub async fn run(args: Vec<String>) -> Result<i32> {
     let p = args::parse(&args, SPEC, false)?;
-    let cfg = ConfigStore::from_env().require()?;
+    let cfg = super::ready(&ConfigStore::from_env()).await?;
     let seconds = seconds_arg(p.value("seconds"))?;
     let device = p.value("device").map(str::to_string);
     let mut session = Session::hold(&cfg).await?;

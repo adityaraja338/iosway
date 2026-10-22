@@ -98,15 +98,28 @@ main() {
   fi
 
   step "Pairing"
+  # `status` only asks the agent; `pair` would open a pairing window and wait.
+  local up=0
   for _ in $(seq 1 20); do
-    if devbridge-agent pair >/dev/null 2>&1; then
-      devbridge-agent pair
-      return 0
+    if devbridge-agent status --json >/dev/null 2>&1; then
+      up=1
+      break
     fi
     sleep 1
   done
-  warn "The agent didn't answer yet. Check 'devbridge-agent status' and ~/Library/Logs/devbridge-agent.log, then run 'devbridge-agent pair'."
-  return 1
+  if [ "$up" != 1 ]; then
+    warn "The agent didn't answer yet. Check 'devbridge-agent status' and ~/Library/Logs/devbridge-agent.log, then run 'devbridge-agent pair'."
+    return 1
+  fi
+  ok "The agent is running"
+  # `pair` waits until a PC pairs, so it only runs where someone can type the
+  # code and stop it (not under CI, or `curl | bash` without a terminal).
+  if have_tty; then
+    echo "Type the code below into 'devbridge pair' on your Windows PC. Ctrl+C stops waiting; pair later with 'devbridge-agent pair'."
+    devbridge-agent pair </dev/tty || true
+  else
+    echo "No terminal here, so no pairing code now. To pair your PC, run 'devbridge-agent pair' on this Mac, then 'devbridge pair' on the PC."
+  fi
 }
 
 # Everything runs from main, called on the last line, so bash has read the whole

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { LOCKFILES } from '../../common.js';
+import * as tunnelModule from '../tunnel.js';
 import * as kit from './kit.js';
 
 export const id = 'expo';
@@ -70,17 +71,35 @@ export async function build({ src, derived, options: { cng, clean }, onLine, ste
 // measured: it should outlast the launcher's start-up on a normal Mac.
 export const LAUNCH_SETTLE_MS = 1500;
 
-export async function launch({ options: { devServerUrl }, sim, info, warn }, { udid, meta }) {
+// The warning when the agent's own Metro check fails, worded for how the PC
+// reaches the Mac (docs/protocol.md, "Tunnel mode"):
+//   tunnel up          a loopback URL whose port the PC's tunnel listens on
+//   no tunnel          http://localhost:<p> with no tunnel listening on p
+//   direct             anything else: the PC's own address (0.6 and --direct)
+export function metroWarning(devServerUrl, error, tunnel) {
+  const url = URL.canParse(devServerUrl) ? new URL(devServerUrl) : null;
+  const port = url ? url.port || (url.protocol === 'https:' ? '443' : '80') : '8081';
+  const host = url?.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const loopback = ['localhost', '127.0.0.1', '::1'].includes(host);
+  if (loopback && tunnel?.listening(Number(port))) {
+    return `Metro on the PC didn't answer through the tunnel (${error}). Is "npx expo start" running on the PC?`;
+  }
+  if (host === 'localhost') {
+    return `No tunnel from the PC for port ${port}. Run devbridge run ios again, or devbridge tunnel to check it.`;
+  }
+  // EHOSTUNREACH is macOS's Local Network privacy blocking this agent (the
+  // simulator's apps may still get through); Windows Firewall times out instead.
+  return String(error).includes('EHOSTUNREACH')
+    ? `The Mac can't reach Metro at ${devServerUrl} (${error}): macOS keeps the agent off your network. On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent`
+    : `The Mac can't reach Metro at ${devServerUrl} (${error}). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`;
+}
+
+// ctx.tunnel ({ listening(port) }) comes from the agent; tunnel.js itself when
+// the caller leaves it out.
+export async function launch({ options: { devServerUrl }, sim, info, warn, tunnel = tunnelModule }, { udid, meta }) {
   if (devServerUrl) {
     const metro = await kit.metroRunning(devServerUrl);
-    if (!metro.ok) {
-      const port = URL.canParse(devServerUrl) ? new URL(devServerUrl).port || '80' : '8081';
-      // EHOSTUNREACH is macOS's Local Network privacy blocking this agent (the
-      // simulator's apps may still get through); Windows Firewall times out instead.
-      warn(String(metro.error).includes('EHOSTUNREACH')
-        ? `The Mac can't reach Metro at ${devServerUrl} (${metro.error}): macOS keeps the agent off your network. On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent`
-        : `The Mac can't reach Metro at ${devServerUrl} (${metro.error}). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`);
-    }
+    if (!metro.ok) warn(metroWarning(devServerUrl, metro.error, tunnel));
   }
   // expo-dev-client registers an "exp+<slug>" scheme.
   const devClientScheme = meta.urlSchemes.find((s) => s.startsWith('exp+'));

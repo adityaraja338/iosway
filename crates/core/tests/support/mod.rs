@@ -4,6 +4,9 @@
 
 #![allow(dead_code)]
 
+pub mod mdns;
+pub mod tunnel;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,6 +38,15 @@ pub fn config(port: u16) -> Config {
 pub fn closed_port() -> u16 {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     l.local_addr().unwrap().port()
+}
+
+/// A port that takes connections and never answers, like an address the Mac
+/// left: requests time out instead of being refused (a refusal means the Mac is
+/// there and only the agent is stopped). Keep the listener while it's in use.
+pub fn silent_port() -> (std::net::TcpListener, u16) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    (l, port)
 }
 
 /// An HTTP request the mock received.

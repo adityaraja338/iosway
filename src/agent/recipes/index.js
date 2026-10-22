@@ -31,6 +31,8 @@
 //              clean         the user asked for a clean build.
 //              devServerUrl  where the PC's dev server (Metro etc.) is, or undefined.
 //   sim        The simulator helpers (src/agent/sim.js): openUrl, launch, ...
+//   tunnel     { listening(port) }: whether the PC's tunnel listens on that Mac
+//              port, so a localhost dev server URL reaches the PC.
 //   onLine     (line, stream) => void, pass to commands so their output reaches the user.
 //   step(msg)  Starts a new phase, e.g. step('Installing CocoaPods').
 //   info(msg)  Detail for the current phase.

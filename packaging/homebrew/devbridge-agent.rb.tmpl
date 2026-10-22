@@ -9,8 +9,8 @@ class DevbridgeAgent < Formula
   # Version {{version}}: brew parses it from the url's devbridge-X.Y.Z.tgz file name,
   # so there is no `version` line (brew audit calls one redundant).
 
-  depends_on :macos
   depends_on "cocoapods"
+  depends_on :macos
   depends_on "node"
   # idb_companion (facebook/fb/idb-companion) is deliberately not a dependency: a
   # broken third-party tap would break `brew install`. `devbridge-agent setup`
@@ -24,7 +24,7 @@ class DevbridgeAgent < Formula
     # symlink, so the command runs on brew's node even when nvm or volta put an
     # older node first on PATH (the bin's shebang is `env node`).
     system "npm", "install", *std_npm_args
-    (bin/"devbridge-agent").write_env_script libexec/"bin/devbridge-agent", PATH: "#{Formula["node"].opt_bin}:$PATH"
+    (bin/"devbridge-agent").write_env_script libexec/"bin/devbridge-agent", PATH: "#{formula_opt_bin("node")}:$PATH"
   end
 
   def caveats
@@ -44,7 +44,7 @@ class DevbridgeAgent < Formula
 
   service do
     # Node by its full path, so the service doesn't depend on the PATH launchd gives it.
-    run [Formula["node"].opt_bin/"node", opt_libexec/"lib/node_modules/devbridge/bin/devbridge-agent.js", "serve"]
+    run [formula_opt_bin("node")/"node", opt_libexec/"lib/node_modules/devbridge/bin/devbridge-agent.js", "serve"]
     # Restart on crashes; a clean exit (e.g. another agent already running) stays down.
     keep_alive successful_exit: false
     # Interactive: the agent drives Xcode and the Simulator, so launchd shouldn't throttle it.

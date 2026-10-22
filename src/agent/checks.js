@@ -15,7 +15,7 @@ import { run } from './exec.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
 import { BREW_LABELS, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, isBrewLabel, isMac, uid } from './paths.js';
-import { agentHealth as health, agentPort } from './runtime.js';
+import { agentHealth as health, agentPort, readStatus } from './runtime.js';
 import { listDevices } from './sim.js';
 
 const AGENT_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-agent.js');
@@ -397,6 +397,27 @@ export const CHECKS = [
       return { ok: false, detail: `The running agent is ${running}, but ${VERSION} is installed.`, data: { running } };
     },
     manual: () => (installedViaBrew() ? 'Restart it: brew services restart devbridge-agent' : 'Restart it: devbridge-agent install'),
+  },
+  {
+    // What the running agent wrote to its status file (bonjour.js). Whether
+    // dns-sd under launchd needs Local Network is not known yet, so a failure
+    // points there, and at pairing by address.
+    id: 'bonjour',
+    title: 'Bonjour',
+    in: DOCTOR,
+    needs: ['service'],
+    level: 'warn',
+    async check() {
+      const b = readStatus()?.bonjour;
+      // An agent older than 0.7 reports nothing; agent-version warns about that.
+      if (!b) return { ok: true, detail: 'Not reported by the running agent' };
+      if (b.state === 'registered') return { ok: true, detail: `Advertised as "${b.name}", so PCs on this network find the Mac by itself` };
+      if (b.state === 'off') return { ok: true, detail: 'Off (agent.json "bonjour": false or DEVBRIDGE_BONJOUR=0): PCs pair by address' };
+      if (b.state === 'starting') return { ok: false, detail: 'Not registered yet: PCs can\'t find this Mac by itself.', data: { state: b.state } };
+      return { ok: false, detail: `Registering "${b.name || 'this Mac'}" failed, so PCs can't find this Mac by itself.`, data: { state: b.state } };
+    },
+    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent. '
+      + 'Or pair by address from the PC: devbridge pair <mac-ip>',
   },
   {
     id: 'wake-for-network',

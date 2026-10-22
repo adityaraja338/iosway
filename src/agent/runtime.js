@@ -46,6 +46,12 @@ export function writeStatus(patch = {}, { now = false, replace = false } = {}) {
 }
 
 // Writes any pending patch now. Synchronous, so it is safe in an exit handler.
+// A failed write is retried (Windows refuses the rename while another process
+// has the file open for reading), so a status change is never lost; the error is
+// logged once a write has failed STATUS_RETRIES times in a row.
+const STATUS_RETRIES = 20;
+const STATUS_RETRY_MS = 50;
+let failures = 0;
 export function flushStatus() {
   if (!timer) return;
   clearTimeout(timer);
@@ -56,8 +62,14 @@ export function flushStatus() {
     const tmp = `${STATUS_FILE}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(current, null, 2));
     fs.renameSync(tmp, STATUS_FILE);
+    failures = 0;
   } catch (err) {
-    console.error(`Could not write ${STATUS_FILE}: ${err.message}`);
+    failures += 1;
+    if (failures === STATUS_RETRIES) console.error(`Could not write ${STATUS_FILE}: ${err.message}`);
+    if (failures < STATUS_RETRIES * 10) {
+      timer = setTimeout(flushStatus, STATUS_RETRY_MS);
+      timer.unref();
+    }
   }
 }
 

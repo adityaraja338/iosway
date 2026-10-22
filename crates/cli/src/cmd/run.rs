@@ -1,9 +1,17 @@
 //! `devbridge run [ios|android]` (`runCmd`).
 
 use std::path::Path;
+use std::time::Duration;
 
 use devbridge_core::config::ConfigStore;
+use devbridge_core::doctor::direct_from_env;
 use devbridge_core::metro;
+use devbridge_core::tunnel::{PortName, PortSpec};
+use devbridge_core::tunnel_files;
+use devbridge_core::types::Health;
+use devbridge_core::version::Features;
+
+use super::tunnel::PortWait;
 use devbridge_core::run::{Recent, RunDone, RunEvent, RunRequest, RECENT_SHOWN};
 use devbridge_core::session::Session;
 use devbridge_core::sync::{detect_cng, find_project_root, project_id};
@@ -21,13 +29,15 @@ const SPEC: &[Opt] = &[
     flag("verbose").short('v'),
     flag("skip-sync"),
     flag("show-mac"),
+    flag("direct"),
 ];
 
 const LOST_HINT: &str =
     "If a build was running, it keeps going on the Mac; run \"devbridge run ios\" again to pick it up.";
 
 /// Options as Node: `-d/--device <d>`, `--rebuild`, `--clean`, `--metro-port <p>`,
-/// `--metro-host <ip>`, `-v/--verbose`, `--skip-sync`, `--show-mac`; positionals allowed.
+/// `--metro-host <ip>`, `-v/--verbose`, `--skip-sync`, `--show-mac`, and M3's
+/// `--direct`; positionals allowed.
 /// The platform is the first positional, default "ios". The project root is found
 /// first (`Error::NoProject` even for android).
 ///
@@ -38,15 +48,27 @@ const LOST_HINT: &str =
 /// **other platforms:** `Unknown platform "{p}". Use ios or android.`
 ///
 /// **ios:**
-/// 1. config; metro port (default 8081); metro host = `--metro-host` or `metro::local_address_to`
+/// 1. `ensure_ready` (its notes dim); metro port (default 8081)
 /// 2. if `!metro::metro_running(port)`: yellow
 ///    "! Metro isn't running on port {p}. Start it in another terminal: npx expo start --dev-client"
-/// 3. `Session::hold`; on a later loss: red "\n✗ {msg}" then dim
+/// 3. the mode: direct with `--direct`, `--metro-host` or `DEVBRIDGE_NETWORK=direct`,
+///    or against a protocol-1 agent (dim "  The Mac runs devbridge {v}: direct
+///    connection (update it on the Mac for the tunnel)."); else the tunnel:
+///    `tunnel_files::add_port(metro)`, the helper started if needed, and up to
+///    5 s for the port to listen on the Mac. Then dim "  Metro tunnel:
+///    localhost:{macPort} on the Mac → port {p} on this PC" (and, when the
+///    helper was just started, "  (runs in the background; devbridge tunnel
+///    stop ends it)") and `metroUrl` `http://localhost:{macPort}`. A busy port
+///    on the Mac is an error; a tunnel that doesn't come up is yellow "! The
+///    tunnel didn't come up ({detail}); using the direct connection this time."
+/// 4. direct: `--metro-host`, else `metro::direct_host` (when Metro runs; its
+///    problem printed yellow), else `metro::local_address_to`
+/// 5. `Session::hold`; on a later loss: red "\n✗ {msg}" then dim
 ///    "  If a build was running, it keeps going on the Mac; run \"devbridge run ios\" again to pick it up.", exit 1
-/// 4. sync (as `devbridge sync`), unless `--skip-sync` (then `project_id`/`detect_cng` only)
-/// 5. `client.run(RunRequest{…})`, events printed as documented on `RunEvent`, inside
+/// 6. sync (as `devbridge sync`), unless `--skip-sync` (then `project_id`/`detect_cng` only)
+/// 7. `client.run(RunRequest{…})`, events printed as documented on `RunEvent`, inside
 ///    `select!` with `session.lost()`
-/// 6. close the session. Ok: green "✓ Running on the simulator ({secs:.1}s). Edit on this PC and Fast Refresh will update it."
+/// 8. close the session. Ok: green "✓ Running on the simulator ({secs:.1}s). Edit on this PC and Fast Refresh will update it."
 ///    Failed: red "✗ {error}", then (unless verbose) the tail or the last 25 recent lines dim
 ///    with 4 spaces, then dim "  Full log on the Mac: {logFile}", exit 1.
 pub async fn run(args: Vec<String>) -> Result<i32> {
@@ -78,6 +100,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         verbose: p.flag("verbose"),
         skip_sync: p.flag("skip-sync"),
         show_mac: p.flag("show-mac"),
+        direct: p.flag("direct"),
     };
     ios(&root, opts).await
 }
@@ -143,17 +166,21 @@ struct IosOptions {
     verbose: bool,
     skip_sync: bool,
     show_mac: bool,
+    /// `--direct` (also `--metro-host` and `DEVBRIDGE_NETWORK=direct`).
+    direct: bool,
 }
 
 async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
     let store = ConfigStore::from_env();
-    let cfg = store.require()?;
-    let host = match &opts.metro_host {
-        Some(h) => h.clone(),
-        None => metro::local_address_to(&cfg).await?,
-    };
-    let metro_url = metro::metro_url(&host, opts.metro_port);
-    if !metro::metro_running(opts.metro_port).await {
+    let cfg = super::ready(&store).await?;
+    // A Mac that doesn't answer fails here, before any Metro warning, as in
+    // Node (whose first request fails before it looks at Metro).
+    let health = Client::new(cfg.clone())
+        .with_json_timeout(Duration::from_secs(5))
+        .health()
+        .await?;
+    let metro_up = metro::metro_running(opts.metro_port).await;
+    if !metro_up {
         println!(
             "{}",
             out::yellow(format!(
@@ -162,6 +189,15 @@ async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
             ))
         );
     }
+    let tunneled = if wants_direct(&opts, direct_from_env()) {
+        None
+    } else {
+        tunnel_url(&store, &cfg, &health, opts.metro_port).await?
+    };
+    let metro_url = match tunneled {
+        Some(url) => url,
+        None => direct_url(&cfg, &opts, metro_up).await?,
+    };
 
     let mut session = Session::hold(&cfg).await?;
     let work = build(&cfg, &store, root, &opts, metro_url);
@@ -175,6 +211,134 @@ async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
         println!("{}", style.paint(line));
     }
     Ok(if done.ok { 0 } else { 1 })
+}
+
+/// Whether the command line or `DEVBRIDGE_NETWORK` (`env`, from
+/// `direct_from_env`) asks for the direct connection: `--direct`,
+/// `--metro-host` (which names the PC address, so it can only be direct) or
+/// `DEVBRIDGE_NETWORK=direct`. `DEVBRIDGE_NETWORK=tunnel` doesn't override
+/// the flags. Otherwise the tunnel, when the agent has it.
+fn wants_direct(opts: &IosOptions, env: Option<bool>) -> bool {
+    opts.direct || opts.metro_host.is_some() || env == Some(true)
+}
+
+/// Metro through the tunnel: its `metroUrl` (`http://localhost:{macPort}`),
+/// or None to connect directly (an old agent, or a tunnel that didn't come up,
+/// each said). A port the Mac can't listen on is an error.
+async fn tunnel_url(
+    store: &ConfigStore,
+    cfg: &Config,
+    health: &Health,
+    port: u16,
+) -> Result<Option<String>> {
+    let agent_id = cfg
+        .agent_id
+        .clone()
+        .or(health.agent_id.clone())
+        .filter(|id| !id.is_empty());
+    if !Features::of(health).tunnel {
+        println!(
+            "{}",
+            out::dim(format!(
+                "  The Mac runs devbridge {}: direct connection (update it on the Mac for the tunnel).",
+                health.version.as_deref().unwrap_or("undefined")
+            ))
+        );
+        return Ok(None);
+    }
+    let Some(agent_id) = agent_id else {
+        not_up("the Mac didn't say who it is");
+        return Ok(None);
+    };
+    let spec = PortSpec {
+        port,
+        pc_port: port,
+        name: PortName::Metro,
+    };
+    tunnel_files::add_port(store, &agent_id, spec)?;
+    let wait = match super::tunnel::ensure_helper(store) {
+        Ok(h) => (h, super::tunnel::wait_for_port(store, cfg, h, port).await),
+        Err(e) => {
+            not_up(&e.to_string());
+            return Ok(None);
+        }
+    };
+    match wait {
+        (h, PortWait::Listening(p)) => {
+            let mac_port = if p.mac_port != 0 { p.mac_port } else { port };
+            println!(
+                "{}",
+                out::dim(format!(
+                    "  Metro tunnel: localhost:{mac_port} on the Mac → port {port} on this PC"
+                ))
+            );
+            if h.started {
+                println!(
+                    "{}",
+                    out::dim("  (runs in the background; devbridge tunnel stop ends it)")
+                );
+            }
+            Ok(Some(metro::tunnel_url(mac_port)))
+        }
+        (_, PortWait::Failed(p)) => {
+            tunnel_files::remove_port(store, port)?;
+            let mac_port = if p.mac_port != 0 { p.mac_port } else { port };
+            Err(Error::Other(busy_port(
+                mac_port,
+                p.error.as_deref().unwrap_or_default(),
+            )))
+        }
+        (_, PortWait::TimedOut(why)) => {
+            not_up(&why);
+            Ok(None)
+        }
+    }
+}
+
+/// "! The tunnel didn't come up ({detail}); using the direct connection this time."
+fn not_up(why: &str) {
+    println!(
+        "{}",
+        out::yellow(format!(
+            "! The tunnel didn't come up ({why}); using the direct connection this time."
+        ))
+    );
+}
+
+/// The error when the Mac can't listen on the Metro port.
+fn busy_port(port: u16, error: &str) -> String {
+    if error.contains("in use") {
+        format!("Port {port} is in use on the Mac, so the tunnel can't use it. Stop what's using it on the Mac, or run with --direct.")
+    } else {
+        format!("{error} Run with --direct to connect directly.")
+    }
+}
+
+/// Metro directly: `--metro-host`, else the PC address the Mac reaches Metro on
+/// (`metro::direct_host`, which checks through the Mac when Metro runs; its
+/// problem is printed yellow), else the route to the Mac.
+async fn direct_url(cfg: &Config, opts: &IosOptions, metro_up: bool) -> Result<String> {
+    let port = opts.metro_port;
+    let host = match &opts.metro_host {
+        Some(h) => h.clone(),
+        None if metro_up => {
+            let client = Client::new(cfg.clone());
+            let picked = metro::direct_host(&client, cfg, port).await?;
+            if let Some(problem) = &picked.problem {
+                for (i, line) in problem.lines().enumerate() {
+                    let line = if i == 0 {
+                        format!("! {line}")
+                    } else {
+                        line.to_string()
+                    };
+                    println!("{}", out::yellow(line));
+                }
+            }
+            picked.ip
+        }
+        None => metro::local_address_to(cfg).await?,
+    };
+    Ok(metro::metro_url(&host, port))
 }
 
 /// Sync and `/run`, printing events as they come, up to the `done` event.
@@ -316,6 +480,58 @@ mod tests {
         assert_eq!(at(&["--metro-port", "1", "--", "android"]), Some(3));
         assert_eq!(at(&["-v", "--clean"]), None);
         assert_eq!(at(&["-", "x"]), Some(0));
+    }
+
+    #[test]
+    fn the_network_mode() {
+        let tunnel = IosOptions::default();
+        assert!(!wants_direct(&tunnel, None));
+        assert!(!wants_direct(&tunnel, Some(false)));
+        assert!(wants_direct(&tunnel, Some(true)));
+        let direct = IosOptions {
+            direct: true,
+            ..IosOptions::default()
+        };
+        assert!(wants_direct(&direct, None));
+        assert!(wants_direct(&direct, Some(false)));
+        let host = IosOptions {
+            metro_host: Some("192.168.1.10".into()),
+            ..IosOptions::default()
+        };
+        assert!(wants_direct(&host, None));
+        assert!(wants_direct(&host, Some(false)));
+    }
+
+    #[test]
+    fn a_busy_metro_port() {
+        assert_eq!(
+            busy_port(8081, "Port 8081 is in use on the Mac."),
+            "Port 8081 is in use on the Mac, so the tunnel can't use it. Stop what's using it on the Mac, or run with --direct."
+        );
+        assert_eq!(
+            busy_port(80, "Ports below 1024 can't be used on the Mac."),
+            "Ports below 1024 can't be used on the Mac. Run with --direct to connect directly."
+        );
+    }
+
+    #[test]
+    fn options() {
+        let p = args::parse(
+            &words(&[
+                "ios",
+                "--direct",
+                "--metro-host",
+                "10.0.0.2",
+                "--metro-port",
+                "9000",
+            ]),
+            SPEC,
+            true,
+        )
+        .unwrap();
+        assert!(p.flag("direct"));
+        assert_eq!(p.value("metro-host"), Some("10.0.0.2"));
+        assert_eq!(p.value("metro-port"), Some("9000"));
     }
 
     #[test]

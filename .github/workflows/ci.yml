@@ -280,8 +280,9 @@ jobs:
           exit 1
 
       # The one-liner against the local tap: the formula is installed already, so
-      # this covers the rest (service start, pairing). Setup is skipped because
-      # the runner has no terminal and `setup --check` ran above.
+      # this covers the rest (service start, waiting for the agent). Setup is
+      # skipped because `setup --check` ran above; with no terminal on the runner
+      # the script skips `pair`, which would wait for a PC.
       - name: install.sh against the local tap (advisory)
         continue-on-error: true
         env:

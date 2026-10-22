@@ -18,7 +18,7 @@ const SPEC: &[Opt] = &[value("device").short('d'), flag("all")];
 /// the body ends or Ctrl+C.
 pub async fn run(args: Vec<String>) -> Result<i32> {
     let p = args::parse(&args, SPEC, false)?;
-    let cfg = ConfigStore::from_env().require()?;
+    let cfg = super::ready(&ConfigStore::from_env()).await?;
     let query = LogsQuery {
         project: project_id(&find_project_root(&super::cwd()?)?),
         device: p.value("device").map(str::to_string),

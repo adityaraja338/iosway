@@ -21,7 +21,7 @@ use crate::out;
 /// `run ios` uses the same steps ([`do_sync`]).
 pub async fn run(_args: Vec<String>) -> Result<i32> {
     let store = ConfigStore::from_env();
-    let cfg = store.require()?;
+    let cfg = super::ready(&store).await?;
     let root = find_project_root(&super::cwd()?)?;
     do_sync(&Client::new(cfg), &store, &root).await?;
     Ok(0)

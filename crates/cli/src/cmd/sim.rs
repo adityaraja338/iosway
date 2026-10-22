@@ -32,7 +32,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     };
     let val = p.positionals.get(1).cloned();
     let device = p.value("device").map(str::to_string);
-    let client = Client::new(ConfigStore::from_env().require()?);
+    let client = Client::new(super::ready(&ConfigStore::from_env()).await?);
     let cwd = super::cwd()?;
     // Not in a project is fine for most actions.
     let project = find_project_root(&cwd).ok().map(|root| project_id(&root));

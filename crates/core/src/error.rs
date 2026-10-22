@@ -9,7 +9,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug)]
 pub enum Error {
     /// No config, or one without a host or token (`requireConfig`).
-    /// "Not paired with a Mac yet. Run: devbridge pair <mac-ip> <token>"
+    /// "Not paired with a Mac yet. Run: devbridge pair"
     NotPaired,
     /// The agent's port refused or didn't answer (`request` in http.js).
     /// "Can't reach the Mac agent at {host}:{port} ({code}). Is it running?"
@@ -25,12 +25,17 @@ pub enum Error {
     /// The agent answered with status >= 400 (`requestJson`). `message` is the
     /// body's `error`, or "HTTP {status}" when there is none (see [`Error::agent`]);
     /// `tail` is the body's `tail` (printed under the message); `code` is the
-    /// body's `code` (e.g. "other-client" on a 403). Display: `message`.
+    /// body's `code` (e.g. "other-client" on a 403, or the pairing codes
+    /// `wrong-code`, `pairing-locked`, `pairing-closed`, `in-use`); `details` is
+    /// the whole JSON body (`Value::Null` when it wasn't JSON), for the extra
+    /// fields some codes carry (`attemptsLeft` with `wrong-code`, `by` with
+    /// `in-use`). Display: `message`.
     Agent {
         status: u16,
         message: String,
         tail: Vec<String>,
         code: Option<String>,
+        details: serde_json::Value,
     },
     /// The agent speaks another protocol: `version::mac_too_old` or
     /// `version::pc_too_old`. Display: the message.
@@ -74,6 +79,25 @@ impl Error {
             message,
             tail,
             code,
+            details: serde_json::Value::Null,
+        }
+    }
+
+    /// The agent's `code` for [`Error::Agent`] (e.g. "wrong-code"), else None.
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Error::Agent { code, .. } => code.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The agent's whole error body for [`Error::Agent`], else `Value::Null`.
+    /// `err.details()["attemptsLeft"]` is the tries left after a wrong code.
+    pub fn details(&self) -> &serde_json::Value {
+        static NULL: serde_json::Value = serde_json::Value::Null;
+        match self {
+            Error::Agent { details, .. } => details,
+            _ => &NULL,
         }
     }
 
@@ -124,7 +148,7 @@ pub fn connect_code(kind: io::ErrorKind) -> Option<&'static str> {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NotPaired => f.write_str("Not paired with a Mac yet. Run: devbridge pair <mac-ip> <token>"),
+            Error::NotPaired => f.write_str("Not paired with a Mac yet. Run: devbridge pair"),
             Error::Unreachable { host, port, code } => write!(f, "Can't reach the Mac agent at {host}:{port} ({code}). Is it running?"),
             Error::Timeout { host, port } => write!(f, "Timed out talking to the Mac at {host}:{port}"),
             Error::Agent { message, .. } => f.write_str(message),
@@ -168,7 +192,7 @@ mod tests {
         let host = || "192.168.1.20".to_string();
         assert_eq!(
             Error::NotPaired.to_string(),
-            "Not paired with a Mac yet. Run: devbridge pair <mac-ip> <token>"
+            "Not paired with a Mac yet. Run: devbridge pair"
         );
         assert_eq!(
             Error::Unreachable {

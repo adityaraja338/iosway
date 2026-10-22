@@ -53,6 +53,10 @@ fn dispatch(argv: Vec<String>) -> Result<i32> {
     match cmd.as_str() {
         "agent" | "install-agent" | "uninstall-agent" | "token" => cmd::mac::run(&cmd, &rest),
         "pair" => block_on(cmd::pair::run(rest)),
+        "unpair" => block_on(cmd::unpair::run(rest)),
+        "reverse" => block_on(cmd::reverse::run(rest)),
+        "tunnel" => block_on(cmd::tunnel::run(rest)),
+        "wake" => block_on(cmd::wake::run(rest)),
         "doctor" => block_on(cmd::doctor::run(rest)),
         "devices" => block_on(cmd::devices::run(rest)),
         "sync" => block_on(cmd::sync::run(rest)),

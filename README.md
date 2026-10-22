@@ -11,8 +11,11 @@ backend                                        ├─ synced copy of your projec
 devbridge run ios ──── sync changed files ──▶  ├─ expo prebuild + pod install + xcodebuild
                  ◀──── live build output ────  │    (only when native code changes)
                                                ├─ install + launch in the simulator
-iOS app loads JS from Metro on the PC ◀──────  └─ dev client opens http://<pc-ip>:8081
+iOS app loads JS from Metro on the PC ◀──────  └─ dev client opens http://localhost:8081
+                 (through the tunnel)
 ```
+
+The app on the Mac reaches Metro at `localhost:8081`. The agent listens there, on the Mac's own loopback, and passes each connection through a tunnel that the PC opens. The Mac never connects to the PC, so Windows needs no firewall rule.
 
 ## How it decides when to build
 
@@ -68,13 +71,13 @@ brew services start devbridge-agent
 
 The agent runs as you, inside your logged-in session, not as a system daemon. That's deliberate: the simulator and code signing both need your session. Keep the Mac logged in (the screen can be locked or off), and never run `brew services` with `sudo`.
 
-Show the pairing command:
+Then pair your PC with a code (step 3):
 
 ```bash
 devbridge-agent pair
 ```
 
-It prints `devbridge pair <mac-ip> <token>` to run on your PC. The token is stored in `~/.devbridge/agent.json`.
+It shows a 6-digit code to type into `devbridge pair` on the PC.
 
 ### 2. Install devbridge on Windows
 
@@ -107,33 +110,35 @@ The exes aren't code-signed yet, so Windows SmartScreen may say "Windows protect
 npm uninstall -g devbridge
 ```
 
-**Uninstalling.** Delete `%LOCALAPPDATA%\Programs\devbridge`, and remove that folder from your user PATH (search the Start menu for "Edit environment variables for your account"). To also forget the pairing, delete `%APPDATA%\devbridge`.
+**Uninstalling.** Run `devbridge tunnel stop` to end the background tunnel helper, and `devbridge unpair` if the Mac should forget this PC too. Then delete `%LOCALAPPDATA%\Programs\devbridge`, and remove that folder from your user PATH (search the Start menu for "Edit environment variables for your account"). To also forget the pairing, delete `%APPDATA%\devbridge`.
 
-**The Node CLI (deprecated).** It still works, but it's removed in 0.7. It needs Node.js 20 or newer and a checkout of this repository. Inside it, run `npm install`, then `npm install -g .`. On Windows it prints a deprecation notice on `--help` and `doctor`. Its `devbridge view` uses the same window, `devbridge-view.exe`, so install that with install.ps1 or build it (see [The simulator window](#the-simulator-window)).
+**The Node CLI (deprecated).** It still works, but it's removed in 0.8. It doesn't pair with a code or use the tunnel. It needs Node.js 20 or newer and a checkout of this repository. Inside it, run `npm install`, then `npm install -g .`. On Windows it prints a deprecation notice on `--help` and `doctor`. Its `devbridge view` uses the same window, `devbridge-view.exe`, so install that with install.ps1 or build it (see [The simulator window](#the-simulator-window)).
 
-### 3. Pair from Windows
+### 3. Pair with a code
 
-Run the command `devbridge-agent pair` printed:
+On the Mac:
 
-```powershell
-devbridge pair 192.168.1.20 <token>
+```bash
+devbridge-agent pair
 ```
 
-The Mac works with one PC at a time: the one that paired last. Other PCs are refused even with the token. Pairing a different PC moves the Mac to it, unless the current PC is connected right now; then add `--force` to take over, and the old PC is disconnected with a message. `devbridge-agent pair` on the Mac shows which PC is paired.
+It shows a 6-digit code. The code works once, for 2 minutes. Then, on the PC:
+
+```powershell
+devbridge pair
+```
+
+It looks for Macs on your network with Bonjour, lets you pick one if it finds several, and asks for the code. If it doesn't find your Mac, give the Mac's address instead: `devbridge pair 192.168.1.20`. You can also pass the code on the command line with `--code 482913`. Three wrong codes close pairing; run `devbridge-agent pair` again for a new code.
+
+There's no token to copy. Each PC gets its own token, and the Mac stores only a hash of it. If the Mac's address changes later, devbridge finds it again by itself.
+
+The Mac works with one PC at a time, the active one. Another PC paired with a code becomes the active one by itself when the active PC isn't connected. If it is connected, `devbridge pair` asks whether to take the Mac over (`--force` answers yes), and the other PC is disconnected with a message. `devbridge-agent pcs` on the Mac lists the paired PCs, and `devbridge-agent unpair <name>` removes one. On the PC, `devbridge unpair` forgets the Mac.
+
+**PCs with devbridge 0.6.** A Mac upgraded from 0.6 keeps its old shared token until 0.8, so 0.6 PCs keep working. `devbridge-agent token` prints the command for them, and `devbridge-agent token --revoke` stops accepting the token. A 0.7 PC that still uses it gets its own token on its next command. Fresh installs have no shared token.
 
 While `devbridge view`, `run ios`, `logs` or `stream-test` runs, the PC and the Mac exchange a heartbeat every second. If either side stops answering (cable pulled, Wi-Fi dropped, the Mac asleep, the agent stopped), the other notices within about 3 seconds. The window dims and says so, then reconnects by itself when the Mac is back. Terminal commands stop with an error. The Mac ends anything it was running for the PC, such as live views and log streams, but a native build in progress finishes and is cached.
 
-### 4. Allow Metro through Windows Firewall
-
-The iOS app on the Mac loads its JavaScript from Metro on your PC, so Windows must accept connections on port 8081. In PowerShell as administrator:
-
-```powershell
-New-NetFirewallRule -DisplayName "Metro 8081" -Direction Inbound -Protocol TCP -LocalPort 8081 -Action Allow -Profile Private
-```
-
-Make sure your network is set to Private in Windows settings.
-
-### 5. Check everything
+### 4. Check everything
 
 ```powershell
 cd path\to\your-expo-app
@@ -141,6 +146,18 @@ npx expo start --dev-client
 # in a second terminal:
 devbridge doctor
 ```
+
+You don't need a Windows Firewall rule for Metro. `devbridge run ios` opens a tunnel from the PC to the Mac, and the app loads Metro through it.
+
+### Direct mode (optional)
+
+With `devbridge run ios --direct` (or `DEVBRIDGE_NETWORK=direct`), the Mac connects to Metro on your PC's address instead of using the tunnel. `--metro-host <ip>` picks that address and also means direct mode. devbridge uses direct mode by itself against a Mac agent older than 0.7. Direct mode needs Windows to accept connections on port 8081. In PowerShell as administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName "Metro 8081" -Direction Inbound -Protocol TCP -LocalPort 8081 -Action Allow -Profile Private
+```
+
+Make sure your network is set to Private in Windows settings.
 
 ## The Mac agent
 
@@ -152,15 +169,17 @@ devbridge doctor
 | `devbridge-agent setup --check` | Only show what setup would fix |
 | `devbridge-agent setup --yes` | Fix without asking; add `--download` to also download the iOS runtime |
 | `devbridge-agent doctor` | Run every check and change nothing, including disk space, what happens after a restart, and whether Simulator or Device Hub is open |
-| `devbridge-agent status` | Whether the agent is running, its version, port, uptime, what started it, the log path, the paired PC and keep-awake |
-| `devbridge-agent pair` | Show the command to run on your PC, and which PC is paired |
+| `devbridge-agent status` | Whether the agent is running, its version, port, uptime, what started it, the log path, the active PC, the number of paired PCs, keep-awake, Bonjour and the active PC's tunnel |
+| `devbridge-agent pair` | Show a 6-digit code to type into `devbridge pair` on your PC. It works once, for 2 minutes (`--seconds N` for another length, up to 600). Ctrl+C closes pairing |
+| `devbridge-agent pcs` | List the paired PCs: which one is active, whether each has its own token or the shared one, and whether it's connected |
+| `devbridge-agent unpair <name>` | Unpair a PC by name or the start of its id (`--all` for every PC). It's disconnected and has to pair again |
+| `devbridge-agent token` | Print the shared token and pairing command for devbridge 0.6 PCs, on a Mac upgraded from 0.6. `--revoke` deletes the token |
 | `devbridge-agent serve` | Run the agent in this terminal (`--port N` for another port) |
 | `devbridge-agent install` | Without Homebrew: run the agent at login as a LaunchAgent (`--port N` for another port) |
 | `devbridge-agent uninstall` | Remove that LaunchAgent |
 | `devbridge-agent logs` | Show the last 50 lines of the agent's log (`-n N` for more, `-f` to keep following) |
 | `devbridge-agent clean` | Free disk space (see below) |
-| `devbridge-agent token` | Print the pairing token and the Mac's addresses |
-| `--json` | Machine-readable output for `pair`, `status`, `token`, `setup --check`, `doctor` and `clean` |
+| `--json` | Machine-readable output for `pair`, `pcs`, `unpair`, `status`, `token`, `setup --check`, `doctor` and `clean` |
 
 `devbridge-agent clean` shows what it would delete and how much space that frees, then asks. It removes old builds (keeping the newest one per project), the build folders of projects not used in 14 days, and simulators whose runtime is gone. `--projects` also removes whole idle projects (the next run syncs and builds again), and `--xcode-derived-data` also empties `~/Library/Developer/Xcode/DerivedData`. `--keep-builds N` and `--idle-days N` change the limits, and `--dry-run` only shows the list. It won't run while a build or sync is going on, unless you add `--force`.
 
@@ -192,6 +211,8 @@ Since 0.6, `devbridge agent`, `devbridge install-agent`, `devbridge uninstall-ag
 - The agent keeps the Mac awake while a PC is connected and while a sync or build runs, and lets it sleep 2 minutes after the last one ends. `devbridge-agent status` shows it as Keep-awake.
 - This stops idle sleep only. A MacBook with its lid closed and no external display still sleeps.
 - Turn on Wake for network access (setup offers to), so the PC can reach the Mac while it sleeps.
+- When the Mac doesn't answer, devbridge sends it a Wake-on-LAN packet and waits up to 30 seconds. `devbridge wake` sends one by hand. This works only when the Mac is on Ethernet with Wake for network access on; a Mac on Wi-Fi usually doesn't wake this way. devbridge saves the Mac's Wake-on-LAN address when you pair, or with the next command while the Mac is awake.
+- The agent advertises the Mac on your network with Bonjour. If the Mac gets a new IP address, devbridge finds it again and saves the new address.
 - After a restart with FileVault on, the Mac waits at the unlock screen, and the agent starts only once you log in. Without FileVault, automatic login brings it back by itself. `devbridge-agent doctor` warns about both.
 
 ## Daily use
@@ -204,6 +225,8 @@ devbridge run android            # or press "a" in the Metro terminal
 
 The first `run ios` does a full native build and can take several minutes on a base Mac mini. Later runs skip the build unless native code changed.
 
+`run ios` starts a small helper in the background that keeps the tunnel to the Mac up, so the app keeps reloading from Metro after the command ends. `devbridge tunnel` shows it, and `devbridge tunnel stop` ends it.
+
 Useful options:
 
 | Command | What it does |
@@ -212,7 +235,12 @@ Useful options:
 | `devbridge run ios --rebuild` | Force a native build |
 | `devbridge run ios --clean` | Regenerate `ios/` and wipe the Xcode build folder |
 | `devbridge run ios --verbose` | Show the full build output |
-| `devbridge run ios --metro-host 192.168.1.30` | Override the PC address the Mac uses for Metro |
+| `devbridge run ios --direct` | Let the Mac connect to Metro on the PC's address instead of the tunnel (see [Direct mode](#direct-mode-optional)) |
+| `devbridge run ios --metro-host 192.168.1.30` | Direct mode, with this PC address for Metro |
+| `devbridge reverse 3000` | Make `localhost:3000` on the Mac reach port 3000 on the PC (`--list`, `--remove 3000`, `--remove-all`) |
+| `devbridge tunnel` | Show the tunnel to the Mac and its ports (`devbridge tunnel stop` ends it) |
+| `devbridge wake` | Wake the Mac with Wake-on-LAN |
+| `devbridge unpair` | Forget the Mac, on this PC and on the Mac |
 | `devbridge devices` | List simulators on the Mac |
 | `devbridge sim dark` / `light` | Switch appearance |
 | `devbridge sim url myapp://profile/42` | Open a deep link |
@@ -292,13 +320,15 @@ Current limits in live mode: pinch and other two-finger gestures aren't supporte
 
 ## Your backend
 
-`localhost` inside the iOS simulator means the Mac, not your PC. Point the app at the PC's address instead, for example with an environment variable in `.env`:
+`localhost` inside the iOS simulator means the Mac, not your PC. To reach a backend running on the PC, send its port through the tunnel:
 
-```
-EXPO_PUBLIC_API_URL=http://192.168.1.30:3000
+```powershell
+devbridge reverse 3000
 ```
 
-Allow that port through Windows Firewall the same way as Metro. On the Android emulator, use `http://10.0.2.2:3000` or `adb reverse tcp:3000 tcp:3000`.
+Now `http://localhost:3000` in the app on the Mac reaches port 3000 on your PC, with no firewall rule. The port stays in the tunnel until you remove it (`devbridge reverse --remove 3000`), and `devbridge reverse --list` shows the ports. The same port must be free on the Mac.
+
+On the Android emulator, use `http://10.0.2.2:3000` or `adb reverse tcp:3000 tcp:3000`.
 
 ## What gets synced
 
@@ -331,17 +361,28 @@ To skip more files, add a `.devbridgeignore` file at the project root with one p
 
 **The window stays on "Connecting".** Run `devbridge doctor`, and make sure you're logged in on the Mac (the agent runs in your user session). On the Mac, `devbridge-agent status` shows whether the agent is running.
 
-**"The Mac can't reach Metro."** Check the firewall rule, that Windows calls the network Private, and that Metro is running. `devbridge doctor` tests this from the Mac's side.
+**`devbridge pair` says "No Mac found on this network."** Check that the agent runs on the Mac (`devbridge-agent status`) and that both machines are on the same network. Some networks, such as guest or office Wi-Fi, block the multicast that Bonjour uses. Then pair by address: `devbridge pair <mac-ip>`. `devbridge-agent pair` prints the Mac's address too.
 
-**"The Mac can't reach Metro (EHOSTUNREACH)", but the app loads.** macOS's Local Network privacy is keeping the agent off your network (the simulator's apps have their own permission). On the Mac, turn on **node** in System Settings › Privacy & Security › Local Network, then run `brew services restart devbridge-agent`.
+**"Pairing isn't open on the Mac…"** The code lasts 2 minutes and works once. Run `devbridge-agent pair` on the Mac for a new one. If it says the running agent is older, restart it: `brew services restart devbridge-agent`.
+
+**"Metro on the PC didn't answer through the tunnel…"** Check that Metro is running on the PC (`npx expo start --dev-client`), then run `devbridge tunnel` to see the tunnel and its ports. `devbridge doctor` checks Metro through the tunnel from the Mac's side.
+
+**"No tunnel from the PC for port 8081."** The tunnel helper isn't running or lost the Mac. Run `devbridge run ios` again, which starts it, or `devbridge tunnel` to see why it stopped.
+
+**"Port 8081 is in use on the Mac…"** Something on the Mac already listens on that port, often a Metro started on the Mac itself. Stop it, or run with `--direct`. The same goes for ports you add with `devbridge reverse`.
+
+**The bundle loads, but assets or reloads fail.** If Expo's manifest points the app at your PC's LAN address instead of `localhost`, those requests skip the tunnel. Start Metro with `npx expo start --dev-client --localhost`.
+
+**"The Mac can't reach Metro."** This is direct mode (`--direct`, or a Mac agent older than 0.7). Check the firewall rule under [Direct mode](#direct-mode-optional), that Windows calls the network Private, and that Metro is running. `devbridge doctor` tests this from the Mac's side.
+
+**"The Mac can't reach Metro (EHOSTUNREACH)", but the app loads.** macOS's Local Network privacy is keeping the agent off your network (the simulator's apps have their own permission). This only matters in direct mode, where the Mac connects to the PC, and possibly for Bonjour; the tunnel doesn't need it. On the Mac, turn on **node** in System Settings › Privacy & Security › Local Network, then run `brew services restart devbridge-agent`. If `devbridge-agent doctor` says Bonjour failed, the same switch may fix it, and pairing by address works either way.
 
 **The app opens but shows the dev client launcher.** Metro probably wasn't reachable when it launched. Fix the connection, then run `devbridge run ios` again (it won't rebuild).
 
-**CocoaPods errors about encoding or Ruby.** The agent sets a UTF-8 locale. If you use rbenv or asdf for Ruby, put its shims first on the agent's PATH with an `extraPath` entry in `~/.devbridge/agent.json`, next to the token (use full paths; `~` isn't expanded):
+**CocoaPods errors about encoding or Ruby.** The agent sets a UTF-8 locale. If you use rbenv or asdf for Ruby, put its shims first on the agent's PATH with an `extraPath` entry in `~/.devbridge/agent.json`, next to the keys already there (use full paths; `~` isn't expanded):
 
 ```json
 {
-  "token": "…",
   "port": 7878,
   "extraPath": ["/Users/you/.rbenv/shims"]
 }
@@ -355,7 +396,7 @@ Then run `brew services restart devbridge-agent`. Without Homebrew, you can inst
 
 ## Security
 
-The agent can build and run code it receives, so treat the token like a password. The agent only allows one build or sync at a time, rejects requests without the token, and refuses file paths outside the project folder. Traffic isn't encrypted yet, so use it on your home network only. To reach the Mac from outside, put both machines on Tailscale or WireGuard rather than opening the port on your router.
+The agent can build and run code it receives, so treat a PC's pairing like a password. Each PC has its own token, which the Mac stores only as a hash, and you can unpair a PC on the Mac at any time (`devbridge-agent unpair`). A pairing code works once, for 2 minutes, and three wrong codes close pairing. The agent only allows one build or sync at a time, rejects requests without a valid token, and refuses file paths outside the project folder. The tunnel listens only on the Mac's own loopback, but other users logged in to the Mac can reach those ports while it runs. Traffic isn't encrypted yet, so use it on your home network only. To reach the Mac from outside, put both machines on Tailscale or WireGuard rather than opening the port on your router. See [SECURITY.md](SECURITY.md) for more.
 
 ## Credits
 
@@ -363,4 +404,4 @@ The live view is built on Meta's [idb](https://github.com/facebook/idb) (MIT Lic
 
 ## What's next
 
-Pinch and two-finger gestures, pairing with a short code instead of an IP address and token, and a signed Windows installer that updates itself.
+Pinch and two-finger gestures, and a signed Windows installer that updates itself.

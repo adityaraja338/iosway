@@ -5,12 +5,13 @@ Read this first if you are picking up the work in a new session. It says where t
 ## Where things are
 
 - **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
-- **Current milestone:** M2, the Rust client core and `devbridge.exe` (plan: `docs/plans/m2-rust-core.md`). It is done in code and reviewed; its CI run, the v0.6.0 tag and the checklist are with the maintainer. M1 is done in code but not signed off either: its CI run, tap repo, v0.5.0 tag and Mac checklist are with the maintainer (plan: `docs/plans/m1-brew-agent.md`).
+- **Current milestone:** M3 is done (2026-10-22; PR #2 to merge). Before that: M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
 - **Branches:**
-  - `m0-foundations`: M0, one commit (998683b). Not merged to `main`.
-  - `m1-brew-agent`: M0 plus the M1 WIP commits (latest c19b7ab).
-  - `m2-rust-core`: branched from `m1-brew-agent` at c19b7ab. **Work happens here.**
-  - `main`: untouched since 6685877.
+  - `m3-connect`: cut from `m2-rust-core` at 6c7506d (v0.6.2). **Work happens here.**
+  - `m2-rust-core`: M0+M1+M2, the head of PR adityaraja338/devbridge#1 to `main`. Don't commit to it any more.
+  - `m1-brew-agent`: v0.5.0 (2d04288). `main`: untouched until PR #1 is merged.
+- **Releases by hand:** the repo is private and `TAP_TOKEN` isn't set. After a release, update the tap (adityaraja338/homebrew-devbridge) with the workflow's `devbridge-agent-formula` artifact, after checking its sha256 against the tgz. On the Mac, put the tgz at `brew --cache adityaraja338/devbridge/devbridge-agent` before `brew upgrade`. On the PC, run `install.ps1` with `DEVBRIDGE_ZIP_URL=file://…`.
+- **The real Mac:** `aadi@192.168.29.148` (Mac mini, macOS 26.6, Xcode 27). SSH from this PC with `-i ~/.ssh/devbridge_mac_test -o IdentitiesOnly=yes` (a temporary key the maintainer will remove later). `gh` needs `GH_TOKEN=$(gh auth token --user adityaraja338)`.
 - **Uncommitted edits by the maintainer:** `README.md`, `desktop/src/chrome.rs` and `desktop/src/viewer.rs` have the maintainer's own edits. Never commit, revert or reformat those hunks.
   - When README needs project changes, stage only those hunks. One way: `git apply --cached` with a patch of just your change.
 - **Tests:** `npm test` (runs `scripts/test.mjs`, which finds `test/*.test.js`). These run on Windows and Linux with fake Mac tools (`test/fakes/`, documented at the top of `test/fakes/_lib.js`). Rust: `cargo check --release` in `desktop/`.
@@ -30,14 +31,171 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Next steps
 
-1. (done) M2 in code, released as 0.6.1, and the M1 and M2 checklists passed on a real Mac (2026-10-21).
-2. Hand over to the maintainer:
-   - **M1:** push `m1-brew-agent` for CI, create the tap repo and `TAP_TOKEN`, tag `v0.5.0`, and run the Mac checklist (`docs/plans/m1-brew-agent.md`)
-   - **M2:** CI is green on draft PR #1, and v0.5.0 and v0.6.0 are released. Next: the checklist (`docs/plans/m2-rust-core.md` section 7), with `install.ps1` from the v0.6.0 release.
-3. Still open from M0: the CI run and the M0 Mac checklist.
-4. After M2 is signed off: plan M3 (discovery, code pairing, the Metro tunnel).
+1. (done) PR #1 merged into `main` (c63b258); `main` CI all green, including `macos-simulator`. M0–M2 are signed off.
+2. (done) M3 W0 and wave 1 (W1–W4) on `m3-connect`.
+3. (done) M3 waves 1–3, the review, v0.7.0, and most of the checklist (see the 2026-10-22 entry).
+4. (done) The M3 checklist passed and CI is green on 20b3acc (PR #2); M3 is ticked in TODO.md.
+5. Merge PR #2 into `main` (the maintainer), push the 0.7.0 formula to the tap when the maintainer says so, and look into the step-5 stall (the open finding in the 2026-10-22 entry), probably for 0.7.1. Then plan M4.
 
 ## Log
+
+### 2026-10-22: M3 checklist on the real Mac (most steps); the ECONNREFUSED fix
+- **How the work ran:** Claude orchestrated `agy` (Antigravity CLI) agents in a worktree and reviewed their diffs. Opus 4.6 and Sonnet 4.6 share one agy quota (it ran out mid-task); Gemini 3.8 Flash High finished it. `agy` needs the allow rule in `.claude/settings.local.json`, and `--mode auto` isn't available on this account.
+- **Smart App Control is On (enforcing) on this PC:** it blocks every freshly built Rust exe and proc-macro DLL (Code Integrity event 3077), so `cargo test` and even `cargo check` after a dependency rebuild fail here. The Rust tests now run in Docker: `docker run --rm -v <checkout>:/src -v devbridge-target:/target -e CARGO_TARGET_DIR=/target -w /src rust:1-bookworm cargo test -p devbridge-core --tests --locked`. Windows-only code is checked by CI's `rust-windows`. Turning SAC off can't be undone without reinstalling Windows: the maintainer's call. The released devbridge.exe runs (signing stays an M4 item).
+- **Fixed (c52e34b):** a Mac whose old address now refuses (the open question below) is found again: `ensure_ready` runs discovery on ECONNREFUSED too; no Wake-on-LAN for it. Two tests; the discovery tests in `protocol.rs` share a lock (`DEVBRIDGE_MDNS_TARGET` is process-wide). Linux: core protocol 40 (3 runs in a row), lib 98, discovery 9 (1 ignored), golden 3, session 11, tunnel 11; clippy clean. `cargo fmt --check` with rustfmt 1.99 flags committed `desktop/src/app.rs` (not touched; check CI's rustfmt).
+- **Checklist (plan section 10), passed:**
+  - 1: 0.6.2 `run ios` (bundle served) and the window against the 0.7.0 agent
+  - 2: v0.7.0 on the PC (zip sha256 checked; install.ps1 closed the window itself); "This PC now has its own token" once, then `pcs` shows "own token"; the Node CLI, devbridge.exe and the window work
+  - 3 (Private): `devbridge pair` found the Mac and paired with the code; no firewall prompt (the popup seen was Smart App Control blocking agy's test exes)
+  - 5/6 in part: `run ios` opens `localhost:8081`, the bundle comes through the tunnel, the manifest's `launchAsset` is `127.0.0.1:8081`
+  - 7 at the network level: `reverse 3000`, then `localhost:3000` on the Mac reaches the PC
+  - 8 in part: the helper outlives its terminal, `tunnel` lists it, `tunnel stop` ends it (the Mac's 8081 then times out: the listener grace)
+  - 10: three wrong codes close pairing on both sides; SIGINT on `devbridge-agent pair` gives "Pairing cancelled." and the code stops working
+  - 11: `logs` ends with "This PC was unpaired on the Mac"
+  - 14: after `token --revoke`, the Node `pair <ip> <token>` gets the code-pairing message
+- **Later the same day, also passed** (driven from this PC and over SSH; the simulator and the window checked with screenshots):
+  - 3 on Public: discovery and the code; no firewall dialog, no rule created
+  - 6 on Public with node.exe's allow rules off (the only rules that let Metro in; there's no 8081 port rule): the app loads; Fast Refresh (a text edit showed up); from the Mac, Metro answers through the tunnel and times out on the LAN address
+  - 7: `reverse 3000`, then `localhost:3000` on the Mac reaches the PC (a test server; the app's own fetch wasn't tried)
+  - 8: a 5 s Ethernet cut (adapter disabled), and the same helper recovered by itself; after `tunnel stop` the app shows "Failed to load app from http://localhost:8081"
+  - 9: `--direct` (Private, rules back) uses `192.168.29.100`, not the WSL adapter; the app loads
+  - 11: the window shows "This PC was unpaired on the Mac"
+  - 12, approximated with a second `DEVBRIDGE_CLIENT_HOME` on this PC: the Mac switches to PC2 while PC1 is idle; "in use" while PC1 has the window open; `pair --force` takes over and PC1's window shows "This Mac was paired with …" and "Not allowed by the Mac". Both PCs had the same name.
+  - 13: `pmset sleepnow`, then `devbridge wake`: awake in 7.7 s; the Mac's log says `DarkWake … Enet.MagicPacket`. Any other traffic to the Mac also wakes it ("Wake for network access"), so `ensure_ready`'s automatic WoL is hard to observe.
+  - 4–5: with node's Local Network access off and the Mac rebooted (by the maintainer), Bonjour still registers (`dns-sd -B` sees it), `devbridge pair` finds the Mac and pairs, and `run ios` in tunnel mode loads the app
+- **Open finding (step 5, first try):** the first `run ios` about 4 minutes after the reboot (load average 10, Spotlight indexing) failed with "Lost the connection to the Mac". The agent log has nothing between 07:11:47 and 07:12:40, then "stopped answering" and the tunnel drop in the same millisecond: the agent's event loop was blocked for about 50 s, or the whole Mac stalled. The build went on ("The Mac is busy (build)"), and a retry worked. 
+  - Follow-up the same day: the run log shows that run went through every step and ended at 07:13:47 (2 minutes, most likely the first simulator boot after the reboot). The sync took 0.2 s, and every tool is spawned async. `@expo/fingerprint` runs in-process but blocks the loop for at most 43 ms (2.3 s warm, measured on the Mac). So the cause is still open: a Mac-wide stall right after boot is as likely as a blocked agent.
+  - So the next one explains itself: run-log step lines now carry a timestamp, and the agent logs `stall: the agent was blocked for N s (run step "…")` when its event loop is late by 2 s or more (`src/agent/stalls.js`, `test/stalls.test.js`). Not deployed to the Mac yet (needs a release).
+  - CI after that: two macos-agent runs failed in timing tests (tunnel.test.js bad ports, a real race, now fixed; then agent-cli `pair` "The agent stopped answering" and awake.test.js ECONNRESET), and the watchdog logged `blocked for 13.0 s (run step "Launching")` in the test agent, which runs inside the test process. GitHub warned of macOS runner capacity limits. The next run (a39357a) was green with no stall. The stall line now also says how much CPU the agent used during the gap (near the gap: our code blocked the loop; near zero: the Mac or runner stalled), so the next occurrence, on CI or the real Mac, says which.
+- **Formula:** `brew audit --strict` was clean except 3 style findings (dependency order, `Formula["node"].opt_bin`); fixed in the template, audited clean on the Mac with Homebrew 7.0.10 in a throwaway tap (removed after), and the service command still resolves to brew's node.
+- **Checklist status:** every step passed (12 only with a stand-in second PC).
+- **CI:** c52e34b failed rust-windows: `ensure_ready_sends_no_wake_when_refused` got `[Waking]`, because a refused loopback connect takes about 2 s on Windows, past the 1.5 s `/health` timeout. 20b3acc skips that test on Windows (`is_asleep_error`'s unit test covers refusals); CI then green. `macos-agent` passes but brew reports "3 problems in 1 formula" (an audit warning; not looked at yet).
+- **Small finding:** `devbridge logs` prints a stray `getpwuid_r did not find a match for uid 501` line from the Mac's log tool.
+- **State left:** the shared token is revoked (step 14); this PC is paired with its own token; the test Expo app is `C:\Users\adi\skillrev\ezer-mobile`.
+
+### 2026-10-21: v0.7.0 released; the Mac upgraded to 0.7.0
+- **Release:** v0.7.0 published from 3049cbc (CI green). The tap repo still has 0.6.2: push the release run's `devbridge-agent-formula` artifact (sha256 `a61810ef…1dba`, checked against the tgz) when the maintainer says so.
+- **The Mac:** upgraded with brew, using the 0.7.0 formula copied into the local tap checkout and then reverted (`git checkout`), and the tgz placed in brew's cache. Don't set `HOMEBREW_NO_INSTALL_FROM_API`: it taps homebrew/core and then fails on `pkgconf`.
+- **Checklist step 1, partly done:** the agent is 0.7.0, Bonjour is registered, and `pcs` shows the PC as "shared token". The PC is still on 0.6.2: `doctor` (protocol 1 negotiated) and `devices` work. Still to check: 0.6.2 `run ios` and the window.
+
+### 2026-10-21: 0.7.0 release: CI fixes (install.sh hang, rust-linux)
+- **CI on f673fcf:** cancelled. `macos-agent` hung in "install.sh against the local tap", and `rust-linux` failed `ensure_ready_finds_a_mac_that_moved`.
+- **The hang:** install.sh probed the agent with `devbridge-agent pair >/dev/null`. In 0.7 that opens a 2-minute pairing window and waits for it, so it took 20 tries × 2 min. Now it probes with `status --json`. It runs `pair </dev/tty` only when a terminal is there, with a "Ctrl+C stops waiting" line. Without a terminal it skips pairing and prints a hint. `pair` already exited at expiry without a TTY; it now says so ("Waiting for the PC until the code expires.") and on a TTY says Ctrl+C stops it. The test now uses an open stdin pipe that never ends (the `curl | bash` case), replacing the old stdin-ignored test.
+- **rust-linux:** the review fix (no discovery on ECONNREFUSED) broke the test's "Mac moved" setup: on Linux a closed localhost port refuses at once. On Windows it passed only because a refused localhost connect takes about 2 s, longer than the 1.5 s `/health` timeout. The test now uses `support::silent_port()`, a port that accepts and never answers, like a vanished Mac.
+- **CI on 7293cce:** macos-agent, rust-linux and rust-windows green; two flaky npm tests in `auth.test.js`, both test races (most likely the "unidentified npm failure" noted in the review entry):
+  - ECONNRESET (Windows; 7 in 40 local runs of `auth.test.js`): the agent destroys a replaced or unpaired PC's sockets 300 ms later, and Node's keep-alive pool reused one for a later request. `test/helpers/agent.js` turns keep-alive off for the test process; 0 in 40 after.
+  - A stray `scutil --get ComputerName` in "POST /run with the wrong token" (Linux): the agent's start-up name lookup, and then dns-sd, ran after the test reset the fake-call log. `startTestAgent` now waits for `macName()` and for Bonjour to leave "starting", then clears the log.
+- **Open question for the maintainer:** a Mac whose old DHCP address now belongs to another device that refuses connections won't be rediscovered: the error says "Is it running?" and nothing runs discovery. Run `devbridge pair` again, or revisit the ECONNREFUSED rule.
+
+### 2026-10-21: M3 code review (6c7506d..f095801), fixes merged
+- **Fixed:**
+  1. **Shared-token rotation:** `POST /token/rotate` through the shared token could replace any PC's own token (the shared token doesn't say which PC is calling), locking that PC out and taking its identity. It's now **409 `has-own-token`** for a PC that already has one. A PC re-paired by the Node CLI keeps working on the shared token; a code gives it a new own token. Test in `auth.test.js`; the e2e migration test is updated to match.
+  2. **Rotation race:** two devbridge commands at once (a second terminal, the tunnel helper) could both rotate, and the one that saved last could keep a token the Mac only accepted for the grace period, or not at all. `ensure_ready` now rotates under `<config dir>/rotate.lock`, reloads inside it, and uses another process's fresh token instead of rotating again. Test `two_commands_at_once_rotate_only_once`.
+  3. **ECONNREFUSED:** `ensure_ready` no longer runs discovery (2 s) when the saved address refuses (the agent is stopped, the Mac is there).
+  4. **`clients.js` `save()`:** retries a failed write, as `runtime.flushStatus` does.
+- **Not fixed, documented in SECURITY.md:** discovery follows any answer that carries the Mac's (public) id, so a device on the LAN could pose as a moved Mac and receive the PC's token. This needs the Mac to prove its identity (M9: TLS or PAKE).
+- **Open:** one unidentified npm test failure in about 12 full runs during this work; couldn't reproduce it in 10 more runs. Watch CI.
+- **Results:** npm 239 (238 pass, 1 skipped); cargo cli 43, e2e 22 (3 runs in a row), core 99, protocol 38, and the rest as before; clippy (Windows and Linux) and fmt clean.
+- **Next:** release 0.7.0 by hand, then the checklist in plan section 10 on the real Mac (over SSH where possible) and this PC.
+
+### 2026-10-21: M3 wave 3 merged (W7 e2e, W8 docs)
+- **W8 (docs):**
+  - `docs/protocol.md` is final for 0.7, checked against the code; README covers pairing by code, the tunnel, `reverse`, `tunnel`, `wake`, Direct mode and the new troubleshooting entries; CONTRIBUTING has the test seams; SECURITY and the Windows README are updated
+  - it documented 17 places where the code differs from the plan; they're in its report, for the review
+- **W7 (e2e):**
+  - 22 e2e tests, none ignored: the 3 old ones rewritten for M3, plus the 8 new ones (code pairing through discovery, three wrong codes, migration, a run through the tunnel, `reverse`, unpair on the Mac, two PCs, a protocol-1 agent)
+  - intended Node/Rust differences are named (`M3_HELP`, `node_as_m3`, `M3_DOCTOR`), and teardown stops the tunnel helpers
+  - core fixes: `unpair` after the Mac already forgot this PC; "Not paired with a Mac yet. Run: devbridge pair"; `Note::Moved` shows host:port
+- **`admit()` decision (W7):** shared-token PCs switch like any paired PC (the plan's rule); `other-client` 403 now only means a missing or bad client id. Docs updated to match.
+- **Fixed here:** a client id could start with "-" (1 in 64), which `devbridge-agent unpair <id>` read as an option; this was flaky in e2e. New ids never start with "-" (Node `newClientId`, Rust `new_client_id`), with tests, and the e2e passes the id after `--`.
+- **Results:** npm 237 (236 pass, 1 skipped); cargo cli 43, e2e 22 (3 runs in a row), core 99, discovery 9 (1 ignored), golden 3, protocol 37, session 11, tunnel 11; clippy (Windows and Linux) and fmt clean; the window builds.
+- **Next:** the M3 code review, then release 0.7.0 and the checklist (plan section 10), over SSH where possible.
+
+### 2026-10-21: M3 W5 merged (the CLI and core doctor)
+- **What landed:** every command in plan section 5:
+  - `pair` (discovery, code, `--code`, `--force`), `unpair`
+  - `run ios` in tunnel mode by default (`--direct`, `DEVBRIDGE_NETWORK`), `reverse`, `tunnel` (status, `stop`, the hidden `serve` helper), `wake`
+  - `ensure_ready` notes, new help, Unix `spawn_detached`/`pid_alive`/`kill`
+  - `doctor` compares the protocol with the supported range
+- **Smoke-tested** against the real agent with fakes, every command (log in the scratchpad `w5smoke/run3.log`). The interactive prompts weren't exercised (no terminal).
+- **Fixed while finishing:**
+  - the detached tunnel helper inherited the caller's stdout pipe (`devbridge run ios | …` hung); handle inheritance is now cleared
+  - `run ios` checks `/health` early (fixed `transcript_lost_connection`)
+  - the port-busy message names the Mac port; several Macs found without a terminal gives a clear error
+- **Flaky npm tests fixed (this session):**
+  - `runtime.flushStatus` gave up when Windows refused the rename (another process reading the status file), so a Bonjour status update could be lost and `serving()` timed out. It now retries every 50 ms.
+  - `agent-cli.test.js` waited for the code line but not the instruction line after it.
+  - `npm test` passed 3 runs in a row; `agent-cli.test.js` 10 in a row.
+- **Results:** npm 237 (236 pass, 1 skipped); cargo cli 43, core 99, discovery 9 (1 ignored), golden 3, protocol 37, session 11, tunnel 11; clippy (Windows and Linux) and fmt clean; the window builds.
+- **e2e:** 7 pass, 5 fail, 3 ignored. The 5 failures are intended changes in what the Rust CLI prints or need harness changes; all of them are W7's:
+  - `basics`: new help lines and the `pair` wording without a terminal
+  - `doctor`: new lines; the harness needs `DEVBRIDGE_MDNS_TARGET`
+  - `run_ios_and_logs`, `run_ios_failing_build` and `lost_during_a_build`: tunnel mode collides with the harness's port on the same machine; set `DEVBRIDGE_TUNNEL_PORT_OFFSET` (or `DEVBRIDGE_NETWORK=direct` for the twins)
+- **For W7:**
+  - teardown must stop the detached tunnel helpers (`tunnel stop`, or kill the pid in `tunnel-state.json`)
+  - core changes: `pairing::unpair` should treat a 401 from `DELETE /pair` as "the Mac already forgot this PC"; the `NotPaired` text and `doctor`'s not-paired line should become "Run: devbridge pair"; `Note::Moved` should say host:port
+- **For the review:** `clients.js` `save()` has the same give-up-on-failed-rename pattern (only a risk on Windows, and the in-memory db is rewritten in full on the next save).
+
+### 2026-10-21: M3 wave 2 running (base 3247b8e)
+- W6 merged: the window sends one Wake-on-LAN packet when the Mac becomes unreachable (`desktop/src/net.rs`); Node client fixes for 0.7 agents (`src/cli.js`, `src/client/http.js` and `session.js`); `test/node-client-m3.test.js`.
+- W5 (the CLI and core `doctor.rs`) was cut off by a quota limit after writing all 18 files. Its build, CLI unit tests (40), clippy (Windows and Linux) and fmt pass. A new agent is finishing it in the same worktree, `.claude/worktrees/agent-a55977851ce0f9270`: review against plan section 5, a smoke test against the real agent with fakes, the report.
+- 6 e2e twins fail with W5 (basics, doctor, run_ios_and_logs, run_ios_failing_build, lost_connection, lost_during_a_build) because the Rust output changes on purpose (new help and doctor lines, tunnel mode). Updating those comparisons is W7's job; W5's report says which, if any, are real bugs.
+
+### 2026-10-21: M3 wave 1 merged (W1–W4)
+- The first wave 1 agents stopped partway (session cut-off); new agents finished each in the same worktree.
+- **W1, agent pairing and clients:**
+  - `clients.json` with a token per PC, stored as a hash. `client.json` is still written as a copy, so a downgrade to 0.6 works.
+  - code pairing in `pairing.js`; `/admin/*` (loopback only)
+  - the new auth order in `server.js`
+  - agent CLI `pair` (`--json` for e2e), `pcs`, `unpair`, `token --revoke`, `status`
+  - `HttpError` in `clients.js`
+  - `clients.isConnected` asks `tunnel.portsFor(id).connected`
+- **W2, agent tunnel and Bonjour:**
+  - `tunnel.js`; `bonjour.js` (`dns-sd -R`, backoff, off with `DEVBRIDGE_BONJOUR=0`)
+  - `macinfo.computerName`/`wakeInfo`; the doctor `bonjour` check; Expo `metroWarning()`
+  - fakes `dns-sd` (with a UDP responder on `DEVBRIDGE_FAKE_MDNS_PORT`) and `scutil`
+  - test seams `DEVBRIDGE_TUNNEL_PENDING_MS` and `DEVBRIDGE_TUNNEL_GRACE_MS`
+- **W3, core discovery, netif, wake:** discovery without binding UDP 5353 (it worked on this PC's network, set to Private; not tried on Public); `netif` ranks addresses and puts Hyper-V/WSL/VPN adapters last; new seam `DEVBRIDGE_WAKE_TARGET` (`ip:port` or `off`), not in the plan, for W8 to document.
+- **W4, core pairing, tunnel client, session:** `pair` swaps to an own token on protocol-2 agents; `pair_with_code`, `unpair`, `ensure_ready`; `tunnel_files`, `tunnel`; `metro::direct_host` probes all addresses at once; 4001 → `SessionState::Refused`.
+- **Integration fixes (this session):**
+  - The two `ensure_ready` tests that waited for W3 now run; the wake test sends its packet to a local socket through `DEVBRIDGE_WAKE_TARGET`.
+  - `runIos` passes `ctx.tunnel`, documented in `recipes/index.js`.
+  - `agent-cli.test.js` `serving()` waits for the Bonjour status, so it no longer races the status-file snapshot.
+  - The workspace asks for tokio 1.48 (`set_zero_linger`).
+- **Results:**
+  - npm 229 (228 pass, 1 skipped)
+  - cargo: cli 31; e2e 12 pass and 3 ignored; core 99; discovery 9 (1 ignored, a manual test of the real network); golden 3; protocol 37; session 11; tunnel 11
+  - clippy and fmt are clean; `cargo check -p devbridge-view` passes
+- **Left for W7 (wave 3):**
+  - 3 e2e twins are `#[ignore]`d because Rust `pair` now swaps to an own token, as plan section 5 says: `transcript_pair`, `config_pairs_with_either_cli_and_works_with_the_other` (becomes test 3, migration) and `transcript_paired_elsewhere`. In that last one, the first PC's Rust `logs` kept streaming after the takeover until the 90 s timeout. Check that a takeover (4003) really ends an own-token PC's `logs`.
+  - The "Not paired" wording: W4 picked "Not paired with a Mac yet. Run: devbridge pair"; change `error.rs` together with the e2e masks.
+  - `admit()` doesn't auto-switch PCs on the shared token (`client.via === 'shared'`); this keeps 0.6 behaviour so e2e passes. Drop it once the twins are rewritten. `docs/protocol.md` still describes the plan's rule (W8).
+- **Other notes:**
+  - The 401 text is now "This PC isn't paired with this Mac. Pair again: devbridge pair".
+  - Unpairing a PC on the shared token doesn't lock it out (it pairs again automatically if no other PC is active); `token --revoke` is the real lock-out.
+  - On Windows a refused loopback connect takes about 2 s, so the PC's `refused` can take about 4 s (still under the agent's 5 s wait).
+- **For W5 (CLI):** new core API: `TunnelState::name()`/`detail()`, `PcMessage::to_text()`, `tunnel_files::too_many_ports()`, `metro::unreachable_metro(url, why, port)` for `doctor`, `netif::candidates_for`. `Tunnel::start` needs a tokio runtime. `ensure_ready` isn't called by the CLI or the window yet.
+
+### 2026-10-21: M3 W0 merged (contracts and skeleton)
+- **What landed:**
+  - version 0.7.0; PROTOCOL 2 with negotiation (`negotiateProtocol` in `src/common.js`); `/health` and the session hello report `p`, `protocolMin` and `protocolMax`; `DEVBRIDGE_FAKE_PROTOCOL=1` test seam
+  - `Config` gains `agentId`, `macName`, `tokenKind`, `tokenIssuedAt` and `wake`, plus a 4th header `x-devbridge-protocol`
+  - new types, `Error::Agent.details`, close-code constants
+  - skeletons: core `discovery`, `netif`, `wake`, `tunnel` and `tunnel_files`; agent `tunnel.js`, `bonjour.js`, `pairing.js` and `admin.js` (safe no-ops); CLI `unpair`, `reverse`, `tunnel` and `wake` stubs
+  - `server.js` hooks
+  - the protocol.md draft contract
+- **Results:** npm 166 (165 pass, 1 skipped); cargo cli 31, e2e 15, core 68, golden 3, protocol 23, session 11; clippy (Windows and Linux) and fmt clean; the window builds.
+- **Deviations from the plan:**
+  - `unpair` returns `Unpaired{mac_name, mac_forgot}`
+  - `serve_one(&Config, …)` returns `Err(msg)`
+  - small additions to `clients.js`: `addSession` takes a `protocol` option; `admit`, `isConnected(id)` and `track(socket, id)` stubs
+- **Open points for wave 1:**
+  - `NotPaired` wording: W4 and W7 change it together
+  - 4001 in `session.rs` (W4); `check_hello`: a non-hello first message vs a hello with no protocol (W4)
+  - `doctor` compares the protocol with `PROTOCOL`, not the range (W5)
+  - how `clients.isConnected` learns about `/tunnel` (W1 decides, e.g. `tunnel.portsFor(id).connected`)
+  - the error shape of `admit()` (W1 may export a shared `HttpError`)
+  - `/info.tunnel` is the calling PC's `{connected, ports}`
 
 ### 2026-10-21: M1 and M2 checklists passed on a real Mac (0.6.1)
 - **Setup:** Mac mini, macOS 26.6.2, Xcode 27, iOS 27 simulators. PC on Windows 11. Test app: a fresh Expo 58 app with `expo-dev-client`.

@@ -11,26 +11,35 @@
 //!
 //! Module owners in M2: W1 (connection: config, error, version, types, client,
 //! devices, ws, session, mjpeg, run, metro, time), W2 (`sync`), W4 (pairing,
-//! doctor), W5 (windows_state).
+//! doctor), W5 (windows_state). M3 (docs/plans/m3-connect.md) adds discovery,
+//! netif and wake (W3), and tunnel and tunnel_files (W4).
 
 pub mod client;
 pub mod config;
 pub mod devices;
+pub mod discovery;
 pub mod doctor;
 pub mod error;
 pub mod metro;
 pub mod mjpeg;
+pub mod netif;
 pub mod pairing;
 pub mod run;
 pub mod session;
 pub mod sync;
 pub mod time;
+pub mod tunnel;
+pub mod tunnel_files;
 pub mod types;
 pub mod version;
+pub mod wake;
 pub mod windows_state;
 pub mod ws;
 
 pub use client::Client;
-pub use config::{Config, ConfigStore};
+pub use config::{Config, ConfigStore, TokenKind};
 pub use error::{Error, Result};
-pub use version::{DEFAULT_METRO_PORT, DEFAULT_PORT, PROTOCOL, VERSION};
+pub use version::{
+    Features, DEFAULT_METRO_PORT, DEFAULT_PORT, MIN_AGENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER,
+    VERSION,
+};

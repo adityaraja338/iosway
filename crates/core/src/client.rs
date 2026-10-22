@@ -21,9 +21,11 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::run::{RunRequest, RunStream};
 use crate::types::{
-    Device, DevicesResponse, Health, Info, LogsQuery, ManifestRequest, ManifestResponse,
-    PairResponse, Pasteboard, Probe, Screen, SimRequest, SimResponse, UploadResponse,
+    CodePairResponse, Device, DevicesResponse, Health, Info, LogsQuery, ManifestRequest,
+    ManifestResponse, PairResponse, Pasteboard, Probe, RotateResponse, Screen, SimRequest,
+    SimResponse, TunnelPorts, UploadResponse,
 };
+use crate::version::{PROTOCOL, PROTOCOL_HEADER};
 
 /// The CLI's timeout for JSON calls (Node's `requestJson` default, 120 s).
 pub const CLI_JSON_TIMEOUT: Duration = Duration::from_secs(120);
@@ -211,6 +213,66 @@ impl Client {
     pub async fn pair(&self, force: bool) -> Result<PairResponse> {
         self.json(Method::POST, "/pair", Some(json!({ "force": force })))
             .await
+    }
+
+    /// `GET /health` of a Mac that isn't paired yet (a discovery candidate, or
+    /// `devbridge pair <ip>`): no token or client headers, but with
+    /// `x-devbridge-protocol`, so the answer has the protocol this PC and that
+    /// agent agree on. Connect failures and `timeout` as for any JSON call.
+    pub async fn probe_health(host: &str, port: u16, timeout: Duration) -> Result<Health> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(timeout.min(CONNECT_TIMEOUT))
+            .tcp_nodelay(true)
+            .no_proxy()
+            .build()
+            .expect("http client");
+        let resp = http
+            .get(format!("http://{host}:{port}/health"))
+            .header(PROTOCOL_HEADER, PROTOCOL.to_string())
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| map_reqwest_error(host, port, e))?;
+        let status = resp.status().as_u16();
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| map_reqwest_error(host, port, e))?;
+        if status >= 400 {
+            return Err(error_from_body(status, &bytes));
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// `POST /pair/code {code, force}` (64 KiB limit; the agent strips spaces and
+    /// dashes, so "482 913" works). Needs no token: the config only has to carry
+    /// the host, port and client id. Errors are [`Error::Agent`] with
+    /// [`Error::code`] `wrong-code` (403, `details()["attemptsLeft"]`),
+    /// `pairing-locked` (403), `pairing-closed` (403), `in-use` (409,
+    /// `details()["by"]`; resend with `force`), or a 404 from an agent before 0.7.
+    pub async fn pair_code(&self, code: &str, force: bool) -> Result<CodePairResponse> {
+        let body = json!({ "code": code, "force": force });
+        self.json(Method::POST, "/pair/code", Some(body)).await
+    }
+
+    /// `POST /token/rotate`: this PC's own token. Called with the shared token, it
+    /// is the PC's first own token; with its own token, a new one (the old one
+    /// stays valid for 7 days). The caller saves it with `tokenKind: pc`.
+    pub async fn rotate_token(&self) -> Result<RotateResponse> {
+        self.json(Method::POST, "/token/rotate", None).await
+    }
+
+    /// `DELETE /pair`: the Mac forgets this PC (its record and token) and closes
+    /// its connections with 4001.
+    pub async fn unpair_self(&self) -> Result<()> {
+        self.checked(Method::DELETE, "/pair", None, self.json_timeout)
+            .await
+            .map(drop)
+    }
+
+    /// `GET /tunnel/ports`: whether this PC's `/tunnel` is connected, and its ports.
+    pub async fn tunnel_ports(&self) -> Result<TunnelPorts> {
+        self.json(Method::GET, "/tunnel/ports", None).await
     }
 
     /// `GET /info`
@@ -483,7 +545,22 @@ fn error_from_body(status: u16, body: &[u8]) -> Error {
         })
         .unwrap_or_default();
     let code = v["code"].as_str().map(str::to_string);
-    Error::agent(status, message, tail, code)
+    match Error::agent(status, message, tail, code) {
+        Error::Agent {
+            status,
+            message,
+            tail,
+            code,
+            ..
+        } => Error::Agent {
+            status,
+            message,
+            tail,
+            code,
+            details: v,
+        },
+        e => e,
+    }
 }
 
 /// Percent-encodes like JS `encodeURIComponent` (keeps `A-Za-z0-9-_.!~*'()`).
@@ -562,8 +639,10 @@ mod tests {
                 message,
                 tail,
                 code,
+                details,
             } => {
                 assert_eq!((status, message.as_str()), (500, "Build failed"));
+                assert_eq!(details["code"], "x");
                 assert_eq!(tail, vec!["a".to_string(), "2".to_string()]);
                 assert_eq!(code.as_deref(), Some("x"));
             }

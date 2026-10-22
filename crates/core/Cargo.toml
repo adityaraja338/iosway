@@ -15,11 +15,13 @@ path = "src/lib.rs"
 flate2 = { workspace = true }
 futures-util = { workspace = true }
 gethostname = { workspace = true }
+if-addrs = { workspace = true }
 getrandom = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha1 = { workspace = true }
+simple-dns = { workspace = true }
 tar = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "macros", "fs", "io-util"] }
 tokio-tungstenite = { workspace = true }

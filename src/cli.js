@@ -4,9 +4,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DEFAULT_METRO_PORT, DEFAULT_PORT, PROTOCOL, VERSION, color } from './common.js';
+import { DEFAULT_METRO_PORT, DEFAULT_PORT, VERSION, color } from './common.js';
 import { configDir, loadConfig, newClientId, requireConfig, saveConfig } from './client/config.js';
-import { agentProtocol, localAddressTo, macTooOld, protocolProblem, readBody, request, requestJson } from './client/http.js';
+import { CLIENT_PROTOCOL, agentError, agentProtocol, localAddressTo, macTooOld, protocolProblem, readBody, request, requestJson } from './client/http.js';
 import { holdSession } from './client/session.js';
 import { detectCng, findProjectRoot, projectId, syncProject } from './client/sync.js';
 
@@ -19,6 +19,18 @@ async function stayConnected(cfg, whenLost) {
     process.exit(1);
   });
 }
+
+// The Error for an agent's error answer (its JSON `error`, or the status).
+function failedWith(res, buf) {
+  let data;
+  try {
+    data = JSON.parse(buf.toString() || '{}');
+  } catch {
+    data = { error: buf.toString() || undefined };
+  }
+  return agentError(res.statusCode, data);
+}
+const failed = async (res) => failedWith(res, await readBody(res));
 
 // How long a command whose connection just broke waits for the session to report
 // the Mac lost (as LOSS_GRACE in crates/cli/src/cmd/mod.rs).
@@ -59,7 +71,7 @@ On Windows (inside your Expo project):
 `;
 
 // devbridge.exe (crates/cli) replaces this CLI on Windows. Shown on --help and doctor only.
-export const DEPRECATION = '! The Node CLI is deprecated and will be removed in 0.7 (M4). Install devbridge.exe: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
+export const DEPRECATION = '! The Node CLI is deprecated and will be removed in 0.8 (M4). Install devbridge.exe: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
 
 function deprecationNotice() {
   if (process.platform === 'win32') console.error(color.yellow(DEPRECATION));
@@ -145,7 +157,7 @@ async function doctorCmd(args) {
     const theirs = agentProtocol(health);
     const problem = protocolProblem(health);
     if (problem) bad(problem);
-    else if (theirs !== PROTOCOL) warn(`Agent protocol ${theirs} (from before protocol versioning), this PC protocol ${PROTOCOL}. Most things work; update the Mac to ${VERSION} when you can.`);
+    else if (theirs !== CLIENT_PROTOCOL) warn(`Agent protocol ${theirs} (from before protocol versioning), this PC protocol ${CLIENT_PROTOCOL}. Most things work; update the Mac to ${VERSION} when you can.`);
     else ok(`Protocol ${theirs} on the Mac and on this PC`);
   }
   if (info.xcode) ok(`${info.xcode}${info.deviceHub ? ', Device Hub present' : ''}`);
@@ -263,10 +275,7 @@ async function runCmd(args) {
   const res = await request(cfg, 'POST', '/run', {
     json: { project: id, device: values.device, metroUrl, rebuild: !!values.rebuild, clean: !!values.clean, cng, showUI: !!values['show-mac'] },
   });
-  if (res.statusCode >= 400) {
-    const body = JSON.parse((await readBody(res)).toString() || '{}');
-    throw new Error(body.error || `HTTP ${res.statusCode}`);
-  }
+  if (res.statusCode >= 400) throw await failed(res);
 
   const recent = [];
   let result = null;
@@ -326,7 +335,7 @@ async function simCmd(args) {
     const q = values.device ? `?device=${encodeURIComponent(values.device)}` : '';
     const res = await request(cfg, 'GET', `/screenshot${q}`);
     const buf = await readBody(res);
-    if (res.statusCode >= 400) throw new Error(JSON.parse(buf.toString()).error);
+    if (res.statusCode >= 400) throw failedWith(res, buf);
     const file = path.resolve(value || `screenshot-${new Date().toISOString().replace(/[:.]/g, '-')}.png`);
     fs.writeFileSync(file, buf);
     return console.log(`${color.green('✓')} Saved ${file}`);
@@ -346,7 +355,7 @@ async function logsCmd(args) {
   if (values.all) q.set('all', '1');
   await stayConnected(cfg);
   const res = await request(cfg, 'GET', `/logs?${q}`);
-  if (res.statusCode >= 400) throw new Error(JSON.parse((await readBody(res)).toString()).error);
+  if (res.statusCode >= 400) throw await failed(res);
   res.pipe(process.stdout);
   await new Promise((resolve) => res.on('end', resolve));
 }
@@ -479,7 +488,7 @@ async function streamTestCmd(args) {
   let size = null;
   let bytes = 0;
   const res = await request(cfg, 'GET', `/stream?${q}${q ? '&' : ''}fps=30`);
-  if (res.statusCode >= 400) throw new Error(JSON.parse((await readBody(res)).toString() || '{}').error || `HTTP ${res.statusCode}`);
+  if (res.statusCode >= 400) throw await failed(res);
   ok(`The Mac answered the stream request in ${Date.now() - started} ms`);
   console.log(color.dim(`  Watching for ${seconds}s…`));
   const splitter = new JpegSplitter((frame) => {
