@@ -468,8 +468,10 @@ jobs:
       - name: idb_companion
         continue-on-error: true
         run: |
-          command -v idb_companion || { brew tap facebook/fb && brew install idb-companion; }
-          idb_companion --version || true
+          # Through setup's own fix (tap, trust the formula, install), so this job
+          # also checks that it works on the runner's current Homebrew.
+          command -v idb_companion || node bin/devbridge-agent.js setup --only idb-companion --yes
+          idb_companion --version
 
       - name: Create an Expo app with expo-dev-client
         working-directory: ${{ runner.temp }}
@@ -488,7 +490,14 @@ jobs:
 
       - name: Start the agent
         run: |
-          mkdir -p "$RUNNER_TEMP/logs"
+          mkdir -p "$RUNNER_TEMP/logs" "$DEVBRIDGE_HOME"
+          # Since 0.7 a fresh agent has no shared token (PCs pair with a code), and
+          # the Node CLI below pairs with one, so give the agent a token the way an
+          # upgraded Mac has it. It starts with a letter: a leading "-" would read
+          # as an option.
+          node -e "const fs = require('fs'), crypto = require('crypto');
+            fs.writeFileSync(process.env.DEVBRIDGE_HOME + '/agent.json', JSON.stringify({
+              token: 't' + crypto.randomBytes(24).toString('base64url'), port: Number(process.env.DEVBRIDGE_PORT) }));"
           nohup node bin/devbridge-agent.js serve --port "$DEVBRIDGE_PORT" > "$RUNNER_TEMP/logs/agent.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/agent.pid"
           for i in $(seq 1 60); do

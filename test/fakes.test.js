@@ -247,6 +247,9 @@ test('brew: install, services, prefix, and no root', withBox({ podInstalled: fal
   assert.equal(box.run('brew', ['list', 'cocoapods']).code, 1);
 
   assert.equal(box.run('brew', ['install', 'cocoapods']).code, 0);
+  // Like Homebrew since 2026-05: a tap formula needs trusting first.
+  assert.match(box.run('brew', ['install', 'facebook/fb/idb-companion']).err, /untrusted tap facebook\/fb/);
+  assert.equal(box.run('brew', ['trust', '--formula', 'facebook/fb/idb-companion']).code, 0);
   assert.equal(box.run('brew', ['install', 'facebook/fb/idb-companion']).code, 0);
   assert.deepEqual([box.state().podInstalled, box.state().idbInstalled], [true, true]);
   assert.equal(box.run('pod', ['--version']).out.trim(), '1.16.2');

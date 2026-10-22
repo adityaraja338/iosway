@@ -35,9 +35,15 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 2. (done) M3 W0 and wave 1 (W1–W4) on `m3-connect`.
 3. (done) M3 waves 1–3, the review, v0.7.0, and most of the checklist (see the 2026-10-22 entry).
 4. (done) The M3 checklist passed and CI is green on 20b3acc (PR #2); M3 is ticked in TODO.md.
-5. Merge PR #2 into `main` (the maintainer), push the 0.7.0 formula to the tap when the maintainer says so, and look into the step-5 stall (the open finding in the 2026-10-22 entry), probably for 0.7.1. Then plan M4.
+5. (done) PR #2 merged into `main` (3127a36).
+6. Release 0.7.1 (the stall log, the formula audit fixes, the idb_companion trust fix; see the entries below), then push its formula to the tap, when the maintainer says so. Then plan M4.
 
 ## Log
+
+### 2026-10-22: main CI after the M3 merge; setup trusts the idb-companion formula
+- **macos-simulator failed on main** (it runs only on main or by dispatch, so M3 never ran it): its Pair step pairs the Node CLI with the shared token from `agent.json`, and since 0.7 a fresh agent has none. The job now writes a token into `agent.json` before starting the agent, as an upgraded Mac has.
+- **Found in the same log:** current Homebrew (`brew trust`, added 2026-05-30) refuses formulae from an untrusted tap, so `brew install facebook/fb/idb-companion` fails, and so would setup's idb_companion fix on a new Mac. Setup now runs `brew tap facebook/fb`, `brew trust --formula facebook/fb/idb-companion` (when `brew trust --help` works; only that formula), then the install. The fake brew refuses untrusted tap formulae (state `brewTrust: false` is an older Homebrew); a setup test covers both. The install hints in doctor (Node and Rust, identical) and the agent's live-view error now say `devbridge-agent setup --only idb-companion`. CI's simulator job installs idb_companion through setup.
+- **Checked:** branch `ci-simulator-pairing`, CI dispatched twice: all jobs green; macos-simulator paired, built, launched and reused the build; setup's log on the runner shows tap, "Trusted formula: facebook/fb/idb-companion", idb-companion 1.7.6 installed, "All set". npm 242 (241 pass, 1 skipped).
 
 ### 2026-10-22: M3 checklist on the real Mac (most steps); the ECONNREFUSED fix
 - **How the work ran:** Claude orchestrated `agy` (Antigravity CLI) agents in a worktree and reviewed their diffs. Opus 4.6 and Sonnet 4.6 share one agy quota (it ran out mid-task); Gemini 3.8 Flash High finished it. `agy` needs the allow rule in `.claude/settings.local.json`, and `--mode auto` isn't available on this account.

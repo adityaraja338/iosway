@@ -1,5 +1,8 @@
 // Fake `brew`. Refuses to run as root, like the real one.
-//   install <formula...>    cocoapods -> podInstalled, [facebook/fb/]idb-companion -> idbInstalled
+//   install <formula...>    cocoapods -> podInstalled, [facebook/fb/]idb-companion -> idbInstalled;
+//                           a tap formula (user/tap/name) must be trusted first, like Homebrew
+//                           since 2026-05, unless state.brewTrust is false (an older Homebrew)
+//   trust --formula <name>  adds it to state.brewTrusted; trust --help fails without brewTrust
 //   list <formula>          exit 1 when that formula isn't installed
 //   tap <tap>               logged
 //   --prefix [formula], --version
@@ -23,9 +26,15 @@ const installed = (name) => {
 };
 const positional = args.slice(1).filter((a) => !a.startsWith('-'));
 
+const hasTrust = () => readState().brewTrust !== false;
+
 switch (args[0]) {
   case 'install':
     for (const name of positional) {
+      if (name.split('/').length === 3 && hasTrust() && !(readState().brewTrusted || []).includes(name)) {
+        const tap = name.split('/').slice(0, 2).join('/');
+        fail(`Error: Refusing to load formula ${name} from untrusted tap ${tap}.\n\`brew trust --formula ${name}\` or \`brew trust ${tap}\` to trust it.`);
+      }
       const f = formula(name);
       const short = name.split('/').pop();
       if (f && readState()[f.key]) {
@@ -44,6 +53,10 @@ switch (args[0]) {
     }
     break;
   case 'tap':
+    break;
+  case 'trust':
+    if (!hasTrust()) fail('Error: Unknown command: trust');
+    if (args.includes('--formula')) writeState({ brewTrusted: [...(readState().brewTrusted || []), ...positional] });
     break;
   case '--prefix':
     console.log(positional[0] ? `/opt/homebrew/opt/${positional[0].split('/').pop()}` : '/opt/homebrew');

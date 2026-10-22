@@ -36,6 +36,7 @@ async function tryRun(cmd, args) {
 }
 
 const brewPresent = async () => (await tryRun('brew', ['--version'])).code === 0;
+const IDB_FORMULA = 'facebook/fb/idb-companion';
 
 async function simctlJson(kind) {
   const r = await tryRun('xcrun', ['simctl', 'list', kind, '-j']);
@@ -269,14 +270,23 @@ export const CHECKS = [
     async check() {
       const r = await tryRun('idb_companion', ['--version']);
       if (r.code === 0) return { ok: true, detail: `idb_companion ${r.out.split('\n')[0]}` };
-      return { ok: false, detail: 'idb_companion is not installed, so devbridge view has no live screen.', data: { brew: await brewPresent() } };
+      const brew = await brewPresent();
+      // Homebrew since 2026-05 refuses formulae from a tap nobody trusted.
+      const trust = brew && (await tryRun('brew', ['trust', '--help'])).code === 0;
+      return { ok: false, detail: 'idb_companion is not installed, so devbridge view has no live screen.', data: { brew, trust } };
     },
     fix: {
       sudo: false,
-      what: 'Install idb_companion',
-      commands: (ctx, result) => (result.data?.brew === false ? null : [['brew', 'install', 'facebook/fb/idb-companion']]),
+      what: 'Install idb_companion (trusting only that formula from the facebook/fb tap)',
+      commands: (ctx, result) => (result.data?.brew === false ? null : [
+        ['brew', 'tap', 'facebook/fb'],
+        ...(result.data?.trust ? [['brew', 'trust', '--formula', IDB_FORMULA]] : []),
+        ['brew', 'install', IDB_FORMULA],
+      ]),
     },
-    manual: (ctx, result) => (result.data?.brew === false ? 'Install Homebrew (brew.sh), then run: brew install facebook/fb/idb-companion' : null),
+    manual: (ctx, result) => (result.data?.brew === false
+      ? `Install Homebrew (brew.sh), then run: brew tap facebook/fb && brew trust --formula ${IDB_FORMULA} && brew install ${IDB_FORMULA}`
+      : null),
   },
   {
     id: 'default-simulator',
