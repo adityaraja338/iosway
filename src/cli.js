@@ -165,7 +165,7 @@ async function doctorCmd(args) {
   if (info.cocoapods) ok(`CocoaPods ${info.cocoapods}`);
   else bad('CocoaPods not found on the Mac. Install it with: brew install cocoapods');
   if (info.idbCompanion) ok(`idb_companion found (real-time video and live touch)`);
-  else warn('idb_companion is not installed on the Mac, so the window is slow and view-only. Install it with: brew install facebook/fb/idb-companion');
+  else warn('idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-agent setup --only idb-companion');
   if (info.hostApp) warn(`${info.hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`);
   ok(`Node ${info.node} on the Mac`);
   const mem = `${info.memoryGB} GB RAM, ${info.freeMemoryGB} GB free right now`;

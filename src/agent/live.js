@@ -9,7 +9,7 @@ import { discardAllRecordings, discardRecording } from './record.js';
 import * as sim from './sim.js';
 
 // Real-time simulator streaming through Meta's idb_companion
-// (brew install facebook/fb/idb-companion):
+// (devbridge-agent setup installs it from the facebook/fb tap):
 //   video: hardware H.264 from the simulator's own framebuffer, sent only when the screen changes
 //   input: touches streamed live over the companion's HID service, which uses Indigo on
 //          Xcode 26 and dtuhidd on Xcode 27, so devbridge needs no per-version code.
@@ -97,7 +97,7 @@ export async function companionFor(udid) {
   companions.set(udid, entry);
   entry.ready = (async () => {
     if (!(await findCompanion())) {
-      throw new Error('idb_companion is not installed on the Mac. Install it with: brew install facebook/fb/idb-companion');
+      throw new Error('idb_companion is not installed on the Mac. Install it with: devbridge-agent setup --only idb-companion');
     }
     const dev = (await sim.listDevices()).find((d) => d.udid === udid);
     if (!dev) throw new Error(`Simulator ${udid} not found`);

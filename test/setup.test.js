@@ -109,7 +109,7 @@ const show = (res) => `exit ${res.code}\n${res.stdout}\n${res.stderr}`;
 // inner fake logs its own call too, so each fix appears once here.
 const MUTATING = [
   /^xcode-select -s/, /^xcodebuild -license accept/, /^xcodebuild -runFirstLaunch/, /^xcodebuild -downloadPlatform/,
-  /^brew install/, /^brew services (start|restart)/, /^xcrun simctl create/, /^pmset -[abcu] /, /^launchctl (bootstrap|bootout)/,
+  /^brew (install|tap|trust --formula)/, /^brew services (start|restart)/, /^xcrun simctl create/, /^pmset -[abcu] /, /^launchctl (bootstrap|bootout)/,
 ];
 const fixCalls = (calls) => calls.map((c) => [c.cmd, ...c.args].join(' ')).filter((l) => MUTATING.some((re) => re.test(l)));
 const sudoCalls = (calls) => calls.filter((c) => c.cmd === 'sudo').map((c) => c.args.join(' '));
@@ -163,12 +163,22 @@ test('setup --check on a fresh Mac: exit 2, lists the fixes with sudo flags', as
   assert.equal(c['default-simulator'].fix.sudo, false);
   assert.deepEqual(c.cocoapods.fix, { commands: [['brew', 'install', 'cocoapods']], sudo: false, slow: false });
   assert.equal(c['idb-companion'].status, 'warn');
-  assert.deepEqual(c['idb-companion'].fix, { commands: [['brew', 'install', 'facebook/fb/idb-companion']], sudo: false, slow: false });
+  assert.deepEqual(c['idb-companion'].fix, {
+    commands: [['brew', 'tap', 'facebook/fb'], ['brew', 'trust', '--formula', 'facebook/fb/idb-companion'], ['brew', 'install', 'facebook/fb/idb-companion']],
+    sudo: false,
+    slow: false,
+  });
   assert.deepEqual(c['wake-for-network'].fix, { commands: [['pmset', '-a', 'womp', '1']], sudo: true, slow: false });
   assert.equal(c.service.status, 'ok');
   assert.equal(c['agent-version'], undefined, 'doctor-only checks are not in setup');
   assert.deepEqual(fixCalls(m.calls()), []);
   assert.deepEqual(sudoCalls(m.calls()), []);
+});
+
+test('a Homebrew from before `brew trust` installs idb_companion without the trust step', async () => {
+  const res = await mac({ ...FRESH, brewTrust: false }).run('setup', ['--check', '--json']);
+  assert.equal(res.code, 2, show(res));
+  assert.deepEqual(byId(json(res))['idb-companion'].fix.commands, [['brew', 'tap', 'facebook/fb'], ['brew', 'install', 'facebook/fb/idb-companion']]);
 });
 
 test('setup --check prints the fixes, marking sudo and slow ones', async () => {
@@ -186,17 +196,19 @@ test('setup --yes --download fixes a fresh Mac in order, then a second run does 
   assert.equal(res.code, 0, show(res));
   const calls = m.calls();
   const fixes = fixCalls(calls);
-  assert.deepEqual(fixes.slice(0, 6), [
+  assert.deepEqual(fixes.slice(0, 8), [
     'xcode-select -s /Applications/Xcode.app',
     'xcodebuild -license accept',
     'xcodebuild -runFirstLaunch',
     'xcodebuild -downloadPlatform iOS',
     'brew install cocoapods',
+    'brew tap facebook/fb',
+    'brew trust --formula facebook/fb/idb-companion',
     'brew install facebook/fb/idb-companion',
   ]);
-  assert.match(fixes[6], /^xcrun simctl create iPhone 17 com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-17 com\.apple\.CoreSimulator\.SimRuntime\.iOS-26-0$/);
-  assert.equal(fixes[7], 'pmset -a womp 1');
-  assert.equal(fixes.length, 8, fixes.join('\n'));
+  assert.match(fixes[8], /^xcrun simctl create iPhone 17 com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-17 com\.apple\.CoreSimulator\.SimRuntime\.iOS-26-0$/);
+  assert.equal(fixes[9], 'pmset -a womp 1');
+  assert.equal(fixes.length, 10, fixes.join('\n'));
   // One sudo -v up front, sudo only for the root fixes, never for brew.
   assert.deepEqual(sudoCalls(calls), [
     '-v',

@@ -468,8 +468,10 @@ jobs:
       - name: idb_companion
         continue-on-error: true
         run: |
-          command -v idb_companion || { brew tap facebook/fb && brew install idb-companion; }
-          idb_companion --version || true
+          # Through setup's own fix (tap, trust the formula, install), so this job
+          # also checks that it works on the runner's current Homebrew.
+          command -v idb_companion || node bin/devbridge-agent.js setup --only idb-companion --yes
+          idb_companion --version
 
       - name: Create an Expo app with expo-dev-client
         working-directory: ${{ runner.temp }}
