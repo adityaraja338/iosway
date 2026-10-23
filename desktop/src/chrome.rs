@@ -108,6 +108,27 @@ impl Chrome {
         Ok(())
     }
 
+    // How wide `s` is drawn at `scale`, outside of painting (for layout).
+    pub unsafe fn measure(&mut self, s: &str, font: Font, scale: f32) -> f32 {
+        if s.is_empty() || self.ensure_fonts(scale).is_err() {
+            return 0.0;
+        }
+        let f = self.fonts.as_ref().unwrap();
+        let format = match font {
+            Font::Body => &f.body,
+            Font::Strong => &f.strong,
+            Font::Small => &f.small,
+            Font::Badge => &f.badge,
+            Font::Icon => &f.icon,
+            Font::IconSmall => &f.icon_small,
+        };
+        let text: Vec<u16> = s.encode_utf16().collect();
+        let Ok(layout) = self.dwrite.CreateTextLayout(&text, format, 10_000.0, 1_000.0) else { return 0.0 };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let _ = layout.GetMetrics(&mut m);
+        m.widthIncludingTrailingWhitespace.ceil()
+    }
+
     // Draws into `rc` of `hdc`; inside `f`, (0, 0) is the top-left of `rc`.
     pub unsafe fn paint(&mut self, hdc: HDC, rc: &RECT, scale: f32, f: impl FnOnce(&Canvas)) {
         if self.ensure_fonts(scale).is_err() {
@@ -170,6 +191,16 @@ impl Canvas<'_> {
         unsafe {
             self.brush.SetColor(&color(c, a));
             self.rt.FillRoundedRectangle(&rounded(r, radius), self.brush);
+        }
+    }
+
+    // The outline of a rounded rectangle, `w` wide, inside `r`.
+    pub fn ring(&self, r: RectF, radius: f32, w: f32, c: Rgb, a: f32) {
+        let h = w / 2.0;
+        let r = RectF::new(r.left + h, r.top + h, r.width() - w, r.height() - w);
+        unsafe {
+            self.brush.SetColor(&color(c, a));
+            self.rt.DrawRoundedRectangle(&rounded(r, (radius - h).max(0.0)), self.brush, w, None);
         }
     }
 

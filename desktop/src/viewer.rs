@@ -39,10 +39,7 @@ const ID_DEVICE: i32 = 100;
 const ID_HOME: i32 = 101;
 const ID_DARK: i32 = 102;
 const ID_SHOT: i32 = 103;
-const ID_ROTATE: i32 = 104;
-const ID_RECORD: i32 = 105;
-// WM_COMMAND notification for a right-click on a toolbar button (Rotate: the other way).
-const BN_RIGHT_CLICK: u32 = 0x8001;
+const ID_RECORD: i32 = 104;
 const T_STATS: usize = 1;
 const T_MOVE: usize = 2;
 const T_WHEEL: usize = 3;
@@ -105,13 +102,17 @@ pub struct Viewer {
     video: HWND,
     // The device picker: a button that opens a menu of devices.
     picker: HWND,
-    buttons: [HWND; 5],
+    buttons: [HWND; 4],
     video_tx: Sender<VideoCmd>,
     overlay: Arc<Mutex<Overlay>>,
     stats: Arc<Stats>,
     scale: f32,
     theme: Theme,
     chrome: Chrome,
+    // How wide the picker must be to show the device's name and iOS version in
+    // full. When the toolbar can't fit that beside the buttons, the picker gets
+    // a row of its own with the buttons below it.
+    picker_need: f32,
     // The one device this window shows.
     pub udid: Option<String>,
     // What it was opened for, until the device list arrives and it's resolved.
@@ -175,11 +176,6 @@ unsafe extern "system" fn hover_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_MOUSELEAVE => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             let _ = InvalidateRect(hwnd, None, false);
-        }
-        WM_RBUTTONUP => {
-            let id = GetDlgCtrlID(hwnd) as usize;
-            let _ = PostMessageW(GetParent(hwnd).unwrap_or_default(), WM_COMMAND, WPARAM(id | (BN_RIGHT_CLICK as usize) << 16), LPARAM(hwnd.0 as isize));
-            return LRESULT(0);
         }
         _ => {}
     }
@@ -284,7 +280,7 @@ impl Viewer {
         };
         let button = |cid| child(w!("BUTTON"), WINDOW_STYLE(BS_OWNERDRAW as u32), cid);
         let picker = button(ID_DEVICE)?;
-        let buttons = [button(ID_HOME)?, button(ID_ROTATE)?, button(ID_DARK)?, button(ID_SHOT)?, button(ID_RECORD)?];
+        let buttons = [button(ID_HOME)?, button(ID_DARK)?, button(ID_SHOT)?, button(ID_RECORD)?];
         let video = child(VIDEO_CLASS, WS_CLIPSIBLINGS, 0)?;
         for b in std::iter::once(picker).chain(buttons) {
             let _ = SetWindowSubclass(b, Some(hover_proc), 1, 0);
@@ -295,7 +291,6 @@ impl Viewer {
         for (b, text) in std::iter::once(picker).chain(buttons).zip([
             "Choose a simulator",
             "Home (Ctrl+Shift+H, or swipe up from the bottom of the frame). App Switcher: Ctrl+Shift+A, or swipe up and hold",
-            "Rotate left (right-click to rotate right)",
             "Toggle dark mode",
             "Screenshot (Ctrl+S)",
             "Record the screen (saved to Downloads)",
@@ -339,6 +334,7 @@ impl Viewer {
             scale,
             theme,
             chrome: Chrome::new()?,
+            picker_need: 0.0,
             udid: None,
             want,
             devices: Vec::new(),
@@ -372,6 +368,7 @@ impl Viewer {
             last_active: std::cell::Cell::new(std::time::SystemTime::now()),
         };
         v.apply_theme();
+        v.measure_picker();
         v.layout();
         SetTimer(hwnd, T_STATS, 1000, None);
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -392,8 +389,60 @@ impl Viewer {
 
     // ---- window ---------------------------------------------------------------
 
+    // Toolbar metrics: side padding, button size (the picker is as tall), the
+    // gap between buttons and between the two rows, and the top margin.
+    fn bar_metrics(&self) -> (i32, i32, i32, i32) {
+        let s = self.scale;
+        let bh = (34.0 * s) as i32;
+        ((12.0 * s) as i32, bh, (8.0 * s) as i32, ((54.0 * s).round() as i32 - bh) / 2)
+    }
+
+    // Whether a client area `cw` wide puts the buttons on a row below the picker.
+    fn stacked_at(&self, cw: i32) -> bool {
+        let (pad, bh, gap, _) = self.bar_metrics();
+        let room = cw - 2 * pad - self.buttons.len() as i32 * (bh + gap);
+        (room as f32) < self.picker_need
+    }
+
+    fn toolbar_h_at(&self, cw: i32) -> i32 {
+        let (_, bh, gap, top) = self.bar_metrics();
+        if self.stacked_at(cw) {
+            top + bh + gap + bh + top
+        } else {
+            top + bh + top
+        }
+    }
+
     fn toolbar_h(&self) -> i32 {
-        (54.0 * self.scale).round() as i32
+        self.toolbar_h_at(self.client().0)
+    }
+
+    // The picker's width with nothing cut off: as draw_button lays it out.
+    unsafe fn measure_picker(&mut self) {
+        let (name, runtime) = self.picker_labels();
+        let s = self.scale;
+        let mut text = self.chrome.measure(&name, Font::Strong, s);
+        if !runtime.is_empty() {
+            text += 6.0 * s + self.chrome.measure(&runtime, Font::Body, s);
+        }
+        // Padding, phone icon and its gap, text, gap, chevron, padding.
+        self.picker_need = 12.0 * s + 18.0 * s + 8.0 * s + text + 8.0 * s + 12.0 * s + 12.0 * s;
+    }
+
+    // The picker shows another device (or the list arrived). If that moves the
+    // buttons onto their own row or back, the window grows or shrinks by the
+    // difference so the device screen keeps its size.
+    unsafe fn picker_changed(&mut self) {
+        let before = self.toolbar_h();
+        self.measure_picker();
+        let delta = self.toolbar_h() - before;
+        if delta != 0 && !IsIconic(self.hwnd).as_bool() && !IsZoomed(self.hwnd).as_bool() {
+            let mut r = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut r);
+            let _ = SetWindowPos(self.hwnd, None, 0, 0, r.right - r.left, r.bottom - r.top + delta, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+        }
+        self.layout();
+        self.sync_picker();
     }
 
     fn footer_h(&self) -> i32 {
@@ -411,27 +460,41 @@ impl Viewer {
     // ---- window shape ----------------------------------------------------------
     // Like Simulator.app, the window takes the device's shape: it resizes when the
     // picture's shape changes (another device, rotation) and keeps that ratio while
-    // it's dragged, so there are no empty bands around the device.
+    // a corner is dragged. Dragging a side changes only that side, and the device
+    // fits inside with bands around it.
 
     fn aspect(&self) -> Option<f32> {
         (self.frame.0 > 0 && self.frame.1 > 0).then(|| self.frame.0 as f32 / self.frame.1 as f32)
     }
 
-    // Window size minus the device screen's size: borders, toolbar, footer, bezel.
-    fn extra(&self) -> (f32, f32) {
+    // The window's borders and title bar: its size minus the client area's.
+    fn nonclient(&self) -> (i32, i32) {
         let (mut wr, mut cr) = (RECT::default(), RECT::default());
         unsafe {
             let _ = GetWindowRect(self.hwnd, &mut wr);
             let _ = GetClientRect(self.hwnd, &mut cr);
         }
-        let (nx, ny) = ((wr.right - wr.left - cr.right) as f32, (wr.bottom - wr.top - cr.bottom) as f32);
+        (wr.right - wr.left - cr.right, wr.bottom - wr.top - cr.bottom)
+    }
+
+    // Window size minus the device screen's size: borders, toolbar, footer, bezel,
+    // with the client area `cw` wide (the toolbar is taller when it's narrow).
+    fn extra_at(&self, cw: i32) -> (f32, f32) {
+        let (nx, ny) = self.nonclient();
         let (cx, cy) = Layout::chrome(self.overlay.lock().unwrap().is_pad, self.scale);
-        (nx + cx, ny + cy + (self.toolbar_h() + self.footer_h()) as f32)
+        (nx as f32 + cx, ny as f32 + cy + (self.toolbar_h_at(cw) + self.footer_h()) as f32)
+    }
+
+    fn extra(&self) -> (f32, f32) {
+        self.extra_at(self.client().0)
     }
 
     fn window_for(&self, sw: f32, sh: f32) -> (i32, i32) {
-        let (ex, ey) = self.extra();
-        ((sw + ex).ceil() as i32, (sh + ey).ceil() as i32)
+        let (nx, _) = self.nonclient();
+        let (ex, _) = self.extra();
+        let w = (sw + ex).ceil() as i32;
+        let (_, ey) = self.extra_at(w - nx);
+        (w, (sh + ey).ceil() as i32)
     }
 
     // The smallest screen that still leaves room for the toolbar.
@@ -496,28 +559,51 @@ impl Viewer {
         self.redraw();
     }
 
-    // WM_SIZING: follow the dragged edge and size the other side to match.
+    // WM_SIZING on a corner: follow the drag and size the other side to match.
+    // The toolbar's height depends on the width, so size for the width the drag
+    // proposes, and again if the result lands on the other side of the switch.
     fn keep_aspect(&self, edge: u32, r: &mut RECT, a: f32) {
-        let [left, top, right, bottom] = sizing::keep_aspect(edge, [r.left, r.top, r.right, r.bottom], a, self.extra(), self.min_screen(a));
+        let nx = self.nonclient().0;
+        let rect = [r.left, r.top, r.right, r.bottom];
+        let mut cw = r.right - r.left - nx;
+        let mut out = rect;
+        for _ in 0..2 {
+            out = sizing::keep_aspect(edge, rect, a, self.extra_at(cw), self.min_screen(a));
+            let next = out[2] - out[0] - nx;
+            if self.stacked_at(next) == self.stacked_at(cw) {
+                break;
+            }
+            cw = next;
+        }
+        let [left, top, right, bottom] = out;
         *r = RECT { left, top, right, bottom };
     }
 
     unsafe fn layout(&mut self) {
         let (cw, ch) = self.client();
-        let s = self.scale;
         let (tb, ft) = (self.toolbar_h(), self.footer_h());
-        let pad = (12.0 * s) as i32;
         // Round buttons, and the picker as a pill of the same height.
-        let bh = (34.0 * s) as i32;
-        let gap = (8.0 * s) as i32;
-        let y = (tb - bh) / 2;
-        let mut x = cw - pad;
-        for b in self.buttons.iter().rev() {
-            x -= bh;
-            let _ = MoveWindow(*b, x, y, bh, bh, true);
-            x -= gap;
+        let (pad, bh, gap, y) = self.bar_metrics();
+        if self.stacked_at(cw) {
+            // Too narrow for the device's name beside the buttons: the picker
+            // takes the whole first row, the buttons share the second evenly.
+            let _ = MoveWindow(self.picker, pad, y, (cw - 2 * pad).max(60), bh, true);
+            let y2 = y + bh + gap;
+            let n = self.buttons.len() as i32;
+            let slot = (cw - 2 * pad) as f32 / n as f32;
+            for (i, b) in self.buttons.iter().enumerate() {
+                let x = pad + (slot * (i as f32 + 0.5)) as i32 - bh / 2;
+                let _ = MoveWindow(*b, x, y2, bh, bh, true);
+            }
+        } else {
+            let mut x = cw - pad;
+            for b in self.buttons.iter().rev() {
+                x -= bh;
+                let _ = MoveWindow(*b, x, y, bh, bh, true);
+                x -= gap;
+            }
+            let _ = MoveWindow(self.picker, pad, y, (x - pad).max(60), bh, true);
         }
-        let _ = MoveWindow(self.picker, pad, y, (x - pad).max(60), bh, true);
         let vh = (ch - tb - ft).max(1);
         let _ = MoveWindow(self.video, 0, tb, cw, vh, true);
         if (cw, vh) != self.video_size {
@@ -592,13 +678,13 @@ impl Viewer {
         Layout::compute(self.video_size.0 as f32, self.video_size.1 as f32, self.frame, ov.is_pad, self.scale)
     }
 
-    unsafe fn update_title(&self, sh: &Shared) {
+    unsafe fn update_title(&mut self, sh: &Shared) {
         let title = match &self.udid {
             Some(_) => format!("{} — devbridge", self.device_name(sh)),
             None => "devbridge".to_string(),
         };
         let _ = SetWindowTextW(self.hwnd, &HSTRING::from(title));
-        self.sync_picker();
+        self.picker_changed();
     }
 
     // The toolbar and footer backgrounds, and the footer's status line.
@@ -704,21 +790,22 @@ impl Viewer {
                     c.text(runtime, Font::Body, RectF::new(x, 0.0, (right - x).max(0.0), r.height()), t.muted, 1.0, Align::Left);
                 }
                 None if id == ID_RECORD => {
-                    // A red dot to start; a white stop square while recording.
+                    // A red ring around a dot to start, drawn at the other icons'
+                    // weight; a white stop square while recording.
                     let (cx, cy) = (r.width() / 2.0, r.height() / 2.0);
                     if recording {
                         let k = 11.0 * s;
                         c.round(RectF::new(cx - k / 2.0, cy - k / 2.0, k, k), 2.5 * s, Rgb(255, 255, 255), 1.0);
                     } else {
-                        let k = 14.0 * s;
-                        c.round(RectF::new(cx - k / 2.0, cy - k / 2.0, k, k), k / 2.0, t.danger, 1.0);
+                        let (k, dot) = (17.0 * s, 8.0 * s);
+                        c.ring(RectF::new(cx - k / 2.0, cy - k / 2.0, k, k), k / 2.0, 1.5 * s, t.danger, 1.0);
+                        c.round(RectF::new(cx - dot / 2.0, cy - dot / 2.0, dot, dot), dot / 2.0, t.danger, 1.0);
                     }
                 }
                 None => {
-                    // Segoe Fluent Icons: Home, Rotate, QuietHours (moon), Camera.
+                    // Segoe Fluent Icons: Home, QuietHours (moon), Camera.
                     let glyph = match id {
                         ID_HOME => "\u{E80F}",
-                        ID_ROTATE => "\u{E7AD}",
                         ID_DARK => "\u{E708}",
                         _ => "\u{E722}",
                     };
@@ -757,14 +844,6 @@ impl Viewer {
             WM_COMMAND => {
                 let id = (wp.0 & 0xffff) as i32;
                 let code = ((wp.0 >> 16) & 0xffff) as u32;
-                if code == BN_RIGHT_CLICK {
-                    if id != ID_ROTATE {
-                        return None;
-                    }
-                    self.rotate(sh, "right");
-                    let _ = SetFocus(self.video);
-                    return Some(LRESULT(0));
-                }
                 // A quick second click arrives as a double click; it's still a press
                 // (but not a second menu, or a recording stopped as soon as it started).
                 if code != BN_CLICKED && !(code == BN_DOUBLECLICKED && id != ID_DEVICE && id != ID_RECORD) {
@@ -774,7 +853,6 @@ impl Viewer {
                     // The menu runs its own message loop, so the app shows it once this returns.
                     ID_DEVICE => sh.out(Out::ShowDevices { win: self.id }),
                     ID_HOME => self.press_button(sh, "HOME"),
-                    ID_ROTATE => self.rotate(sh, "left"),
                     ID_DARK => self.toggle_appearance(sh),
                     ID_SHOT => self.screenshot(sh),
                     ID_RECORD => self.toggle_recording(sh),
@@ -803,6 +881,7 @@ impl Viewer {
                 let r = &*(lp.0 as *const RECT);
                 let _ = SetWindowPos(self.hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 self.overlay.lock().unwrap().scale = self.scale;
+                self.measure_picker();
                 self.layout();
                 self.redraw();
                 Some(LRESULT(0))
@@ -820,6 +899,12 @@ impl Viewer {
                 Some(LRESULT(0))
             }
             WM_SIZING => {
+                // A corner resizes the device with the window, keeping its shape.
+                // A side resizes only the window; the device fits the new width
+                // or height and leaves gaps on the other axis.
+                if matches!(wp.0 as u32, sizing::LEFT | sizing::RIGHT | sizing::TOP | sizing::BOTTOM) {
+                    return None;
+                }
                 let a = self.aspect()?;
                 self.keep_aspect(wp.0 as u32, &mut *(lp.0 as *mut RECT), a);
                 Some(LRESULT(1))
@@ -942,7 +1027,7 @@ impl Viewer {
                 taken: taken.contains(&d.udid),
             })
             .collect();
-        self.sync_picker();
+        self.picker_changed();
     }
 
     // What the device menu needs: where to open it (screen coordinates, under the
@@ -1559,13 +1644,20 @@ impl Viewer {
         });
     }
 
-    // Ctrl+V: puts the Windows clipboard on the simulator's pasteboard and presses
-    // ⌘V, so any text pastes as it is. Against an agent without the pasteboard, or
-    // in the fallback view, the text is typed instead (US keyboard characters only).
+    // Ctrl+V. Text a US keyboard can type is typed, which iOS takes like any
+    // typing. Anything else (emoji, other scripts) goes on the simulator's
+    // pasteboard and gets ⌘V; iOS then asks "Allow Paste?" for content from
+    // outside the app, unless that app's Paste from Other Apps is set to Allow.
+    // Against an agent without the pasteboard, or in the fallback view, it's typed.
     fn paste(&mut self, sh: &Shared) {
         let Some(text) = clipboard_text(self.hwnd).filter(|t| !t.is_empty()) else {
             return self.toast("The Windows clipboard has no text", false);
         };
+        // What the agent can type (its US_KEYS), within its 2000-character limit.
+        let typeable = text.chars().count() <= 2000 && text.chars().all(|c| matches!(c, ' '..='~' | '\n' | '\r' | '\t'));
+        if typeable && self.mode == Mode::Live {
+            return self.send_live(json!({ "t": "text", "text": text }));
+        }
         let live = self.live.as_ref().filter(|_| self.mode == Mode::Live).map(|l| l.tx.clone());
         let (Some(udid), Some(tx)) = (self.udid.clone(), live) else {
             let text: String = text.chars().take(2000).collect();
@@ -1620,17 +1712,6 @@ impl Viewer {
         }
     }
 
-    // Rotate left (the button) or right (right-click).
-    fn rotate(&mut self, sh: &Shared, dir: &'static str) {
-        let Some(udid) = self.udid.clone() else { return };
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
-        sh.rt.spawn(async move {
-            if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": format!("rotate-{dir}"), "device": udid })).await {
-                let e = if e.starts_with("Unknown action") { net::OLD_AGENT.to_string() } else { e };
-                ui.toast(Some(win), e, true);
-            }
-        });
-    }
 
     fn toggle_recording(&mut self, sh: &Shared) {
         if self.recording.is_some() {
@@ -1673,7 +1754,7 @@ impl Viewer {
     fn recording_changed(&self) {
         let r = self.footer_rect();
         unsafe {
-            let _ = InvalidateRect(self.buttons[4], None, false);
+            let _ = InvalidateRect(GetDlgItem(self.hwnd, ID_RECORD).unwrap_or_default(), None, false);
             let _ = InvalidateRect(self.hwnd, Some(&r), false);
         }
     }
