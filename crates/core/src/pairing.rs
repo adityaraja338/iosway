@@ -16,8 +16,10 @@ use crate::error::{Error, Result};
 use crate::types::{Health, Info, RotateResponse};
 use crate::version::{mac_too_old, protocol_problem, Features};
 
-/// The `/health` checks of [`pair_with_code`] and [`ensure_ready`].
-pub const HEALTH_TIMEOUT: Duration = Duration::from_millis(1500);
+/// The `/health` checks of [`pair_with_code`] and [`ensure_ready`]. Windows
+/// takes about 2 s to report a refused connection (it retries the SYN), so less
+/// than that turns "the agent isn't running" into "the Mac is asleep".
+pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long [`ensure_ready`] looks for a moved Mac with discovery.
 pub const FIND_TIMEOUT: Duration = Duration::from_secs(2);
 /// An own token older than this is rotated by [`ensure_ready`] (Q12).
@@ -174,7 +176,7 @@ pub fn pairs_with_a_token(version: &str) -> String {
 }
 
 /// Pairs with a code:
-/// 1. `Client::probe_health` (1.5 s), then `protocol_problem` → `Error::Protocol`;
+/// 1. `Client::probe_health` (3 s), then `protocol_problem` → `Error::Protocol`;
 ///    a protocol-1 agent → `Error::Protocol(pairs_with_a_token(version))`
 /// 2. `POST /pair/code {code, force}` with the saved `clientId` (or a new one).
 ///    Errors come back as `Error::Agent` with their `code` for the CLI to word:
@@ -315,7 +317,7 @@ impl Note {
 
 /// What every command calls instead of `store.require()`:
 /// 1. `store.require()`
-/// 2. `/health` (1.5 s)
+/// 2. `/health` (3 s)
 /// 3. if it failed (including ECONNREFUSED, or answered with another
 ///    `agentId`) and `agent_id` is set: `discovery::find` (2 s); a Mac at a
 ///    new address is saved (`Note::Moved`) and step 2 is retried

@@ -95,7 +95,9 @@ struct Vtbl {
     uninitialize: unsafe extern "C" fn(Dec) -> c_long,
     decode_frame: *const c_void,
     decode_frame_no_delay: unsafe extern "C" fn(Dec, *const c_uchar, i32, *mut *mut c_uchar, *mut BufferInfo) -> i32,
-    // DecodeFrame2, FlushFrame, DecodeParser, DecodeFrameEx, SetOption, GetOption follow.
+    decode_frame2: *const c_void,
+    flush_frame: unsafe extern "C" fn(Dec, *mut *mut c_uchar, *mut BufferInfo) -> i32,
+    // DecodeParser, DecodeFrameEx, SetOption, GetOption follow.
 }
 
 #[repr(C)]
@@ -165,7 +167,12 @@ impl Decoder for OpenH264 {
         unsafe {
             let mut dst = [std::ptr::null_mut(); 3];
             let mut info: BufferInfo = std::mem::zeroed();
-            let state = ((**self.dec).decode_frame_no_delay)(self.dec, au.as_ptr(), au.len() as i32, dst.as_mut_ptr(), &mut info);
+            let mut state = ((**self.dec).decode_frame_no_delay)(self.dec, au.as_ptr(), au.len() as i32, dst.as_mut_ptr(), &mut info);
+            if info.status != 1 && state == 0 {
+                // 2.x keeps a picture back for reordering (seen with the first IDR of
+                // a simulator stream); a live view wants it now.
+                state = ((**self.dec).flush_frame)(self.dec, dst.as_mut_ptr(), &mut info);
+            }
             if info.status != 1 {
                 return if state != 0 { Err(format!("openh264 error {state:#x}")) } else { Ok(None) };
             }
