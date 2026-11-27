@@ -10,6 +10,8 @@
 #![windows_subsystem = "windows"]
 
 mod core;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod decode;
 mod keys;
 #[cfg(windows)]
 mod win;

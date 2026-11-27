@@ -1,0 +1,101 @@
+// H.264 decoding for the winit + wgpu window, one decoder per OS: VideoToolbox
+// on macOS, Media Foundation on Windows, and on Linux the system's libavcodec
+// or else Cisco's openh264, both loaded at runtime (nothing H.264 is compiled in).
+
+#[cfg(target_os = "macos")]
+pub mod videotoolbox;
+
+// One image plane: rows of `stride` bytes.
+pub struct Plane {
+    pub data: Vec<u8>,
+    pub stride: usize,
+}
+
+pub enum FrameData {
+    // Luma, then interleaved Cb/Cr at half resolution (BT.709, video range).
+    Nv12 { y: Plane, uv: Plane },
+    // Luma, Cb and Cr planes, chroma at half resolution (BT.709, video range).
+    I420 { y: Plane, u: Plane, v: Plane },
+    // 8-bit BGRA (fallback-mode JPEGs).
+    Bgra(Plane),
+}
+
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub data: FrameData,
+}
+
+pub trait Decoder: Send {
+    // Feeds one Annex B access unit; returns the picture it completes, if any.
+    fn decode(&mut self, au: &[u8], keyframe: bool) -> Result<Option<Frame>, String>;
+}
+
+// The NAL units of an Annex B buffer (without their start codes).
+pub fn nal_units(data: &[u8]) -> Vec<&[u8]> {
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i + 3 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
+            starts.push(i + 3);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for (k, &s) in starts.iter().enumerate() {
+        let mut end = starts.get(k + 1).map(|&n| n - 3).unwrap_or(data.len());
+        // A 4-byte start code leaves a zero at the end of the previous unit.
+        while end > s && data[end - 1] == 0 && k + 1 < starts.len() {
+            end -= 1;
+        }
+        if end > s {
+            out.push(&data[s..end]);
+        }
+    }
+    out
+}
+
+// Splits a recorded Annex B stream into access units: a new one starts at the
+// first unit that follows a picture's slices (AUD, SPS, PPS, SEI or the next
+// picture's first slice).
+#[cfg(test)]
+pub fn access_units(data: &[u8]) -> Vec<(Vec<u8>, bool)> {
+    let mut out: Vec<(Vec<u8>, bool)> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    let (mut has_slice, mut key) = (false, false);
+    for nal in nal_units(data) {
+        let t = nal[0] & 0x1f;
+        let is_slice = t == 1 || t == 5;
+        // first_mb_in_slice == 0 (the first bit of the slice header is 1) starts a picture.
+        let first_slice = is_slice && nal.len() > 1 && nal[1] & 0x80 != 0;
+        if has_slice && (!is_slice || first_slice) {
+            out.push((std::mem::take(&mut cur), key));
+            (has_slice, key) = (false, false);
+        }
+        cur.extend_from_slice(&[0, 0, 0, 1]);
+        cur.extend_from_slice(nal);
+        has_slice |= is_slice;
+        key |= t == 5;
+    }
+    if has_slice {
+        out.push((cur, key));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_annex_b() {
+        let data = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 0x88, 9, 0, 0, 1, 0x41, 0x9a, 7];
+        let nals = nal_units(&data);
+        assert_eq!(nals, [&[0x67, 1, 2][..], &[0x68, 3], &[0x65, 0x88, 9], &[0x41, 0x9a, 7]]);
+        let aus = access_units(&data);
+        assert_eq!(aus.len(), 2);
+        assert!(aus[0].1 && !aus[1].1);
+    }
+}
