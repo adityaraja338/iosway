@@ -430,3 +430,46 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
   - `viewer.rs:1657`: plain-text paste is typed key by key, so iOS autocorrect rewrites it
   - `viewer.rs:322`: `keep_aspect` near the toolbar-stacking threshold
   - `chrome.rs:112`: duplicated measure code
+
+### 2026-11-27: 0.8 Stream D — pairing trail, self-explaining errors, docs (branch `claude/hopeful-mayer-c06fe1`)
+- D1 (3f634a6): `devbridge pair` with no Mac found prints the one-line host install (`install-host.sh`) and the `devbridge pair <mac-ip>` fallback (`pair::no_host_found_lines`, unit test). `e2e.rs:2564` still matches the first line.
+- D2 (480002a): `Error::tail()` now returns `Vec<String>` and carries a fix line for the errors raised in `error.rs`: `Unreachable`, `Timeout`, `NoProject`, `RunLost` (constants `*_FIX`, test `errors_print_their_fix`). Agent errors keep the agent's tail unchanged. `discovery.rs` has no user-facing messages, so it isn't touched.
+- D3 (ac012d9): `docs/guide/` (install-host, install-client, pairing, daily-use, simulator-window, backend-ports, sync, troubleshooting, security, architecture) and a short README: what it is, the diagram, a 4-step quick start, links, credits, license. 31 relative links and anchors resolve (checked with a local script; `npx markdown-link-check` wasn't run because downloading it was blocked here). `devbridge-agent`/`brew services` appear only in install-host.md's "Upgrading from 0.7" section.
+- Tests: `npm test` 243 pass, 1 skipped. `cargo test --workspace --exclude devbridge-view`: all pass except
+  - the three known e2e failures (`node_and_rust_syncs_share_the_cache_and_the_mirror`, `transcript_run_ios_failing_build`, `transcript_run_ios_and_logs`);
+  - three more e2e transcript tests that compare Node and Rust output line by line (`transcript_basics`, `transcript_lost_connection`, `transcript_pair`): the Rust side now prints D2's fix line under `Can't reach the Mac agent…` and `No package.json found…`, and the Node client doesn't. See Handoffs;
+  - `protocol.rs::ensure_ready_swaps_a_shared_token_once`, which fails the same way on `main` (7fae1a0), so not from this stream. It's the 0.6 shared-token path that Task 2.0 removes.
+
+TROUBLESHOOTING TABLE (README lines 344–395 on `main` → where raised → what happens now)
+
+| Entry | Raised in | Now |
+|---|---|---|
+| "No Mac found on this network." | `crates/cli/src/cmd/pair.rs` | D1: prints install line and `pair <mac-ip>` |
+| "Can't reach the Mac agent … Is it running?" (window stays on Connecting) | `crates/core/src/error.rs` | D2: `UNREACHABLE_FIX` |
+| Timed out talking to the Mac | `error.rs` | D2: `TIMEOUT_FIX` |
+| No package.json found | `error.rs` | D2: `NO_PROJECT_FIX` |
+| Connection closed before the run finished | `error.rs` | D2: `RUN_LOST_FIX` |
+| "Pairing isn't open on the Mac…" | `pair.rs` (`CLOSED`) | already says the fix |
+| "Metro on the PC didn't answer through the tunnel…" / "No tunnel from the PC…" | `src/agent/recipes/expo.js` | already say the fix (wording: Handoff 4) |
+| "Port 8081 is in use on the Mac…" | `src/agent/tunnel.js` | Handoff 3 |
+| "Another devbridge agent is already running." | `src/agent/cli.js`, `server.js` | Handoff 2 |
+| "The Mac can't reach Metro" / EHOSTUNREACH (direct mode) | `crates/core/src/metro.rs` | prints the Local Network fix already (wording: Handoff 1) |
+| Waiting for the screen, touches, no picture, launcher, assets, CocoaPods, disk, service in the wrong session | not errors | kept in `docs/guide/troubleshooting.md` |
+
+Handoffs (files Stream D doesn't own)
+1. **Homebrew update hints → npm.** These still say `brew upgrade devbridge-host && brew services restart devbridge-host`; in 0.8 they should say `npm i -g devbridge-host@latest` (the host restarts itself, Task A3): `crates/core/src/version.rs:61-64,150,159` (B), `crates/core/src/client.rs:43` `OLD_AGENT`, `crates/core/src/ws.rs:28-30` `OLDER_AGENT`, `crates/core/src/pairing.rs:171` (and drop its 0.6 token half with Task 2.0), `crates/core/src/metro.rs:99,108` (B: `then run: devbridge-host install` restarts the host). Tests asserting those strings change with them.
+2. **`src/agent/cli.js:165` / `server.js:559` (A/B):** "Another devbridge agent is already running…" should print its fix on the next line, e.g. `  Use the running one, or stop it first: devbridge-host uninstall. If another program uses the port, give the host another with --port.` and say "devbridge-host" instead of "devbridge agent".
+3. **`src/agent/tunnel.js:251,261` (Phase 2):** "Port {p} is in use on the Mac." → add `Stop what listens on it there (often a Metro started on the Mac), or run with --direct.`
+4. **`src/agent/recipes/expo.js:85,88`:** fine as is; optionally "the PC" → "your computer" since clients can be Macs or Linux now.
+5. **`crates/cli/tests/e2e.rs` (Phase 2):** the Node/Rust transcripts (`transcript_basics`, `transcript_lost_connection`, `transcript_pair`) now differ by D2's fix lines. Task 2.0 drops the Node half; the Rust transcripts then expect the extra `err|   …` line under `Can't reach the Mac agent…` and `No package.json found…`.
+6. **`crates/cli/src/out.rs` (unowned):** `print_error` prints `tail()` plain. The Global Constraints want the fix line dim. Suggest dimming tail lines that come from the core fixes (e.g. `Error::fix()` split from the agent tail), or all tail lines.
+7. **`crates/cli/src/help.rs:13` (B):** first lines still say "from Windows", "install the agent with: brew install …" and "On Windows (inside your Expo project)". Suggest: `On the Mac, install the host with: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash` and "On this computer (inside your project)".
+8. **`src/agent/service.js:17` (A):** add `DEVBRIDGE_TUNNEL_PORT_OFFSET` to `CARRIED_ENV`, so `DEVBRIDGE_TUNNEL_PORT_OFFSET=10000 devbridge-host install` puts it in the LaunchAgent (docs/guide/backend-ports.md "One Mac as host and client" says it does; Task 2.3 needs the same).
+9. **`SECURITY.md`, `CONTRIBUTING.md`, `docs/protocol.md` (Phase 2):** still mention the 0.6 shared token, `devbridge-host token`, `%APPDATA%` only, "PC", the Node client and "native Windows window". `docs/guide/security.md` links to SECURITY.md.
+10. **`packaging/windows/README.txt`, `install.ps1` (Phase 2):** `docs/guide/install-client.md` says the zip has `db.exe`.
+
+Doc statements that depend on other streams (check at merge)
+- A: `install-host.sh` URL and steps (Node via Homebrew or the nodejs.org pkg with one admin prompt, then `npm i -g`, setup, pair); setup installs idb_companion into `~/.devbridge/bin` with checksum, arm64 only, Intel asks for Homebrew; CocoaPods via `gem --user-install`; setup installs the LaunchAgent; `install` still exists and restarts the host; setup moves a `brew services` agent; self-restart when idle after `npm i -g devbridge-host@latest` and after `brew upgrade`; `dbh setup`; `devbridge-agent` shim (already true on main); `devbridge-host token` removed and `pcs` no longer shows shared tokens (Task 2.0); the `--json` list without `token`.
+- B: keys `i a r v d l c ? q` and the hint line (the plan's B2 hint line has no `c`; daily-use.md lists `c` from the spec), `Busy: iOS run in progress`, `q` during a run stops waiting, the session reconnects; `devbridge` with no args outside a project/TTY prints help; `devbridge doctor` shows this computer then the Mac, and the one-line note for older hosts; `r` uses Metro's `/message` reload.
+- C: the window on all three OSes; ⌘ as the modifier on macOS for every shortcut in the table (including ⌘⇧H, ⌘S); Linux decode order libavcodec → openh264 download into `~/.local/share/devbridge/` with checksum → fallback with reason; `devbridge view` launching on macOS/Linux; `DEVBRIDGE_VIEW_EXE`; building with `cargo build --release -p devbridge-view` (Linux may need system dev packages — add them to simulator-window.md if so).
+- Phase 2: `install-client.sh` to `~/.local/bin` with sha256 and PATH warning; tarball names `devbridge-{macos-arm64,macos-x64,linux-x64}.tar.gz`; `db` / `db.exe` in every client package; the Node client gone (install-client.md "Coming from the Node CLI").
