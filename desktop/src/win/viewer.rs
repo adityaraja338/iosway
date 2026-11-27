@@ -24,15 +24,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, SHGetKnownFolderPath, SetWindowSubclass, FOLDERID_Downloads, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::app::{Mac, Out, Shared};
-use crate::chrome::{Align, Chrome, Font};
+use super::app::{Mac, Out, Shared};
+use super::chrome::{Align, Chrome, Font};
 use crate::keys;
-use crate::layout::sizing;
-use crate::layout::{HwButton, Layout, RectF, Rgb, Theme};
-use crate::net::{self, Device, LiveEvent, LiveHandle, TaskHandle};
-use crate::ui::UiEvent;
-use crate::video::{self, Overlay, Stats, Toast, VideoCmd, VideoEvent};
-use crate::MAIN_CLASS;
+use crate::core::layout::sizing;
+use crate::core::layout::{HwButton, Layout, RectF, Rgb, Theme};
+use crate::core::net::{self, Device, LiveEvent, LiveHandle, TaskHandle};
+use crate::core::ui::UiEvent;
+use super::video;
+use crate::core::video::{Overlay, Stats, Toast, VideoCmd, VideoEvent};
+use super::MAIN_CLASS;
 
 pub const VIDEO_CLASS: PCWSTR = w!("DevbridgeVideo");
 const ID_DEVICE: i32 = 100;

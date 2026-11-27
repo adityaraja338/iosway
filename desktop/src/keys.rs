@@ -67,7 +67,8 @@ pub fn hid_from_scancode(scan: u32, extended: bool) -> Option<u32> {
     Some(code)
 }
 
-// Keys the fallback (POST /input) mode sends as key presses rather than typed text.
+// Keys the fallback (POST /input) mode (Windows virtual-key codes) sends as key presses rather than typed text.
+#[cfg(windows)]
 pub fn fallback_key(vk: u16) -> Option<u32> {
     match vk {
         0x0D => Some(40), // Enter
@@ -81,6 +82,11 @@ pub fn fallback_key(vk: u16) -> Option<u32> {
         0x26 => Some(82), // Up
         _ => None,
     }
+}
+
+// The same keys by HID code, for windows that read physical keys directly.
+pub fn fallback_hid(hid: u32) -> Option<u32> {
+    matches!(hid, 40..=43 | 76 | 79..=82).then_some(hid)
 }
 
 #[cfg(test)]

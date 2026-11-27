@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,55 +23,10 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 
-use crate::chrome::{color, families, rect, rounded};
-use crate::layout::{Layout, RectF, Rgb, Theme};
-use crate::ui::{UiEvent, UiSink};
-
-pub enum VideoCmd {
-    // A new connection: forget the picture and decoder state; ignore older frames.
-    Reset { gen: u64 },
-    // [1 = keyframe | 0 = delta] followed by one H.264 Annex B access unit.
-    Frame { gen: u64, data: Vec<u8> },
-    Jpeg { gen: u64, data: Vec<u8> },
-    Resize(u32, u32),
-    Redraw,
-    Quit,
-}
-
-#[derive(Debug)]
-pub enum VideoEvent {
-    FrameSize { gen: u64, width: u32, height: u32 },
-    FirstFrame { gen: u64 },
-    DecodeFailed { gen: u64, msg: String },
-    InitFailed(String),
-}
-
-#[derive(Clone, Debug)]
-pub struct Toast {
-    pub text: String,
-    pub err: bool,
-    pub until: Instant,
-}
-
-// What the window wants drawn around (and over) the picture.
-#[derive(Clone, Debug)]
-pub struct Overlay {
-    pub theme: Theme,
-    pub scale: f32,
-    pub is_pad: bool,
-    pub show_phone: bool,
-    pub placeholder: Option<String>,
-    pub banner: Option<String>,
-    pub toast: Option<Toast>,
-    pub touch: Option<(f32, f32)>,
-    pub offline: bool,
-}
-
-#[derive(Default)]
-pub struct Stats {
-    pub presented: AtomicU32,
-    pub decode_us: AtomicU32,
-}
+use super::chrome::{color, families, rect, rounded};
+use crate::core::layout::{Layout, RectF, Rgb};
+use crate::core::ui::{UiEvent, UiSink};
+use crate::core::video::{Overlay, Stats, VideoCmd, VideoEvent};
 
 pub fn spawn(hwnd: HWND, win: u32, overlay: Arc<Mutex<Overlay>>, stats: Arc<Stats>, ui: UiSink) -> Sender<VideoCmd> {
     let (tx, rx) = channel();

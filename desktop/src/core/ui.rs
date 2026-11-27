@@ -1,16 +1,8 @@
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-
-use crate::net::{Device, LiveEvent, MacState};
-use crate::video::VideoEvent;
-
-// Posted to the host window whenever a UiEvent is queued.
-pub const WM_APP_EVENT: u32 = WM_APP + 1;
-// Posted to the host window to run work that must happen outside message
-// handling, such as showing a modal popup.
-pub const WM_APP_DEFERRED: u32 = WM_APP + 2;
+use super::net::{Device, LiveEvent, MacState};
+use super::video::VideoEvent;
 
 #[derive(Debug)]
 pub enum UiEvent {
@@ -24,28 +16,30 @@ pub enum UiEvent {
     Video { win: u32, ev: VideoEvent },
     // A window's screen recording didn't start, or ended on the Mac's side.
     RecordingEnded { win: u32 },
-    // The simulator's pasteboard, read for a window, to go on the Windows clipboard.
+    // The simulator's pasteboard, read for a window, to go on this computer's clipboard.
     // `copied`: read because the user just copied in the window.
     Pasteboard { win: u32, text: String, copied: bool },
+    // A later launch (`devbridge view`) handed its request to this process.
+    Request(super::Request),
 }
 
 // Sends events to the window thread from network tasks and video threads.
+// `wake` nudges the window thread's event loop (a posted message on Windows,
+// an event-loop proxy with winit).
 #[derive(Clone)]
 pub struct UiSink {
     tx: Sender<UiEvent>,
-    hwnd: isize,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl UiSink {
-    pub fn new(tx: Sender<UiEvent>, hwnd: HWND) -> Self {
-        UiSink { tx, hwnd: hwnd.0 as isize }
+    pub fn new(tx: Sender<UiEvent>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        UiSink { tx, wake }
     }
 
     pub fn send(&self, ev: UiEvent) {
         if self.tx.send(ev).is_ok() {
-            unsafe {
-                let _ = PostMessageW(HWND(self.hwnd as *mut _), WM_APP_EVENT, WPARAM(0), LPARAM(0));
-            }
+            (self.wake)();
         }
     }
 

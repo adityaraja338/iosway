@@ -2,7 +2,7 @@
 name = "devbridge-view"
 version.workspace = true
 edition.workspace = true
-description = "Native Windows window for a Mac's iOS Simulator (devbridge)"
+description = "Native window for a Mac's iOS Simulator (devbridge), on Windows, macOS and Linux"
 license.workspace = true
 repository.workspace = true
 
@@ -17,7 +17,7 @@ reqwest = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.58.0"
 features = [
   "Foundation_Numerics",
