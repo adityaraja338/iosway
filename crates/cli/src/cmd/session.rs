@@ -17,7 +17,8 @@ use std::time::Duration;
 use devbridge_core::config::ConfigStore;
 use devbridge_core::session::{Offline, Reconnect, Session, SessionState};
 use devbridge_core::sync::find_project_root;
-use devbridge_core::{Result, VERSION};
+use devbridge_core::{Result, DEFAULT_METRO_PORT, VERSION};
+use futures_util::future::LocalBoxFuture;
 use tokio::sync::mpsc;
 
 use crate::out;
@@ -213,6 +214,40 @@ fn install_panic_hook() {
     }));
 }
 
+/// What the keys run. The real ones call the commands; tests use fakes.
+pub trait Actions {
+    fn run_ios(&mut self) -> LocalBoxFuture<'static, Result<i32>>;
+    fn run_android(&mut self) -> LocalBoxFuture<'static, Result<i32>>;
+    fn view(&mut self) -> LocalBoxFuture<'static, Result<i32>>;
+    fn doctor(&mut self) -> LocalBoxFuture<'static, Result<i32>>;
+    fn logs(&mut self) -> LocalBoxFuture<'static, Result<i32>>;
+    fn reload(&mut self) -> LocalBoxFuture<'static, Result<()>>;
+}
+
+/// The commands, as if typed with no options.
+struct Commands;
+
+impl Actions for Commands {
+    fn run_ios(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+        Box::pin(super::run::run(vec!["ios".into()]))
+    }
+    fn run_android(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+        Box::pin(super::run::run(vec!["android".into()]))
+    }
+    fn view(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+        Box::pin(super::view::run(vec![]))
+    }
+    fn doctor(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+        Box::pin(super::doctor::run(vec![]))
+    }
+    fn logs(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+        Box::pin(super::logs::run(vec![]))
+    }
+    fn reload(&mut self) -> LocalBoxFuture<'static, Result<()>> {
+        Box::pin(devbridge_core::metro::reload(DEFAULT_METRO_PORT))
+    }
+}
+
 /// `devbridge` with no command (main checks for a terminal and a project).
 /// Needs the pairing; keeps a control connection that reconnects by itself.
 pub async fn run() -> Result<i32> {
@@ -237,15 +272,24 @@ pub async fn run() -> Result<i32> {
         while tokio::signal::ctrl_c().await.is_ok() {}
     });
 
-    let mac = cfg.mac_name.clone().filter(|n| !n.is_empty()).unwrap_or(cfg.host.clone());
-    let project = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let mac = cfg
+        .mac_name
+        .clone()
+        .filter(|n| !n.is_empty())
+        .unwrap_or(cfg.host.clone());
+    let project = root.file_name().map_or_else(
+        || root.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
     println!("{}", out::bold(format!("devbridge {VERSION} · {project} · {mac}")));
 
     let reader = Arc::new(Reader::default());
     install_panic_hook();
-    let raw = RawGuard::new(Crossterm { reader: reader.clone() });
+    let mut raw = RawGuard::new(Crossterm {
+        reader: reader.clone(),
+    });
     spawn_reader(reader, tx);
-    let code = session_loop(&mut rx, &mut std::io::stdout()).await;
+    let code = session_loop(&mut rx, &mut Commands, &mut raw, &mut std::io::stdout()).await;
     drop(raw);
     drop(session);
     code
@@ -260,26 +304,122 @@ enum Conn {
     Refused,
 }
 
-/// The loop: one input at a time, until `q` or Ctrl+C. Exit code 0.
-pub async fn session_loop(rx: &mut mpsc::UnboundedReceiver<Input>, out: &mut dyn Write) -> Result<i32> {
+/// A future that may not be there: pending when it isn't.
+async fn maybe<T>(f: &mut Option<LocalBoxFuture<'static, T>>) -> T {
+    match f {
+        Some(f) => f.await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The loop: one input at a time, until `q` or Ctrl+C; exit code 0.
+///
+/// `i` runs in the background so the connection and `q` stay live; other keys
+/// wait for it ("Busy"). `a` and `v` get the terminal to themselves (raw mode
+/// off) and the loop waits for them. `l` starts or stops the app's logs, which
+/// stream alongside everything else. Quitting during a run stops waiting; the
+/// Mac keeps building.
+pub async fn session_loop<T: Term>(
+    rx: &mut mpsc::UnboundedReceiver<Input>,
+    actions: &mut dyn Actions,
+    raw: &mut RawGuard<T>,
+    out: &mut dyn Write,
+) -> Result<i32> {
     let mut conn = Conn::Unknown;
+    let mut ios: Option<LocalBoxFuture<'static, Result<i32>>> = None;
+    let mut logs: Option<LocalBoxFuture<'static, Result<i32>>> = None;
     hint(out);
-    while let Some(input) = rx.recv().await {
-        match input {
-            Input::Interrupt | Input::Key(Key::Quit) => break,
-            Input::Key(Key::Help) => {
+    loop {
+        // Biased: a run that has ended is reported before the next key.
+        let input = tokio::select! {
+            biased;
+            r = maybe(&mut ios) => {
+                ios = None;
+                report(out, r);
+                hint(out);
+                continue;
+            }
+            r = maybe(&mut logs) => {
+                logs = None;
+                report(out, r);
+                say(out, out::dim("The app's logs stopped. Press l to follow them again."));
+                continue;
+            }
+            input = rx.recv() => input,
+        };
+        let Some(input) = input else { break };
+        let key = match input {
+            Input::Conn(state) => {
+                conn_changed(&mut conn, &state, out);
+                continue;
+            }
+            Input::Interrupt => Key::Quit,
+            Input::Key(k) => k,
+        };
+        if key == Key::Quit {
+            if ios.is_some() {
+                say(out, out::dim("Stopped waiting. The build keeps going on the Mac; press i again later to pick it up."));
+            }
+            break;
+        }
+        if ios.is_some() {
+            say(out, out::yellow("Busy: iOS run in progress"));
+            continue;
+        }
+        match key {
+            Key::RunIos => ios = Some(actions.run_ios()),
+            Key::RunAndroid | Key::View => {
+                let r = {
+                    let _child = raw.suspend();
+                    if key == Key::View {
+                        actions.view().await
+                    } else {
+                        actions.run_android().await
+                    }
+                };
+                report(out, r);
+                hint(out);
+            }
+            Key::Doctor => {
+                let r = actions.doctor().await;
+                report(out, r);
+                hint(out);
+            }
+            Key::Reload => match actions.reload().await {
+                Ok(()) => say(out, out::green("✓ Reloaded the app")),
+                Err(e) => report(out, Err(e)),
+            },
+            Key::Logs if logs.is_some() => {
+                logs = None;
+                say(out, out::dim("Stopped following the app's logs."));
+            }
+            Key::Logs => {
+                say(out, out::dim("Following the app's native logs. Press l to stop."));
+                logs = Some(actions.logs());
+            }
+            Key::Help => {
                 say(out, KEYS);
                 hint(out);
             }
-            Input::Key(Key::Clear) => {
+            Key::Clear => {
                 let _ = write!(out, "\x1b[2J\x1b[3J\x1b[H");
                 hint(out);
             }
-            Input::Key(_) => {}
-            Input::Conn(state) => conn_changed(&mut conn, &state, out),
+            Key::Quit => unreachable!(),
         }
     }
     Ok(0)
+}
+
+/// A command's error, as main prints it (it printed its own failures).
+fn report(out: &mut dyn Write, r: Result<i32>) {
+    if let Err(e) = r {
+        say(out, out::red(format!("✗ {e}")));
+        let tail = e.tail();
+        if !tail.is_empty() {
+            say(out, tail.join("\n"));
+        }
+    }
 }
 
 /// Prints a line when the connection goes from one bucket to another.
@@ -312,7 +452,10 @@ fn hint(out: &mut dyn Write) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::sync::{Arc, Mutex};
+    use tokio::sync::oneshot;
 
     #[test]
     fn keys() {
@@ -367,5 +510,135 @@ mod tests {
             assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable"]);
         }
         assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable", "disable"]);
+    }
+
+    /// Output shared by the loop and the fake actions.
+    #[derive(Clone, Default)]
+    struct Buf(Rc<RefCell<Vec<u8>>>);
+    impl Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Buf {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.borrow()).into_owned()
+        }
+        fn say(&self, s: &str) {
+            self.0.borrow_mut().extend_from_slice(format!("{s}\n").as_bytes());
+        }
+    }
+
+    /// Actions that print what they did. `ios` ends when `ios_done` fires
+    /// (never, without it), printing what `run ios` prints for a lost Mac.
+    struct Fake {
+        out: Buf,
+        ios_done: Option<oneshot::Receiver<()>>,
+        android_code: i32,
+    }
+    impl Actions for Fake {
+        fn run_ios(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+            let out = self.out.clone();
+            let done = self.ios_done.take();
+            Box::pin(async move {
+                match done {
+                    Some(rx) => {
+                        let _ = rx.await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+                out.say("✗ Lost the connection to the Mac.");
+                Ok(1)
+            })
+        }
+        fn run_android(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+            let (out, code) = (self.out.clone(), self.android_code);
+            Box::pin(async move {
+                out.say("npx expo run:android");
+                Ok(code)
+            })
+        }
+        fn view(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+            Box::pin(async { Ok(0) })
+        }
+        fn doctor(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+            let out = self.out.clone();
+            Box::pin(async move {
+                out.say("This PC\n✓ Paired\nThe Mac (Studio)\n✓ Xcode");
+                Ok(0)
+            })
+        }
+        fn logs(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
+            Box::pin(std::future::pending())
+        }
+        fn reload(&mut self) -> LocalBoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn fake(out: &Buf) -> Fake {
+        Fake { out: out.clone(), ios_done: None, android_code: 0 }
+    }
+
+    #[tokio::test]
+    async fn lost_host_keeps_session() {
+        let out = Buf::default();
+        let (done_tx, done_rx) = oneshot::channel();
+        let mut actions = Fake { ios_done: Some(done_rx), ..fake(&out) };
+        let mut raw = RawGuard::new(FakeTerm::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let online = SessionState::Online { version: Some("0.8.0".into()), protocol: 2 };
+        tx.send(Input::Conn(online)).unwrap();
+        tx.send(Input::Key(Key::RunIos)).unwrap();
+        // The Mac drops mid-build: the session says so, and the run ends.
+        tx.send(Input::Conn(SessionState::Offline(Offline::Lost))).unwrap();
+        done_tx.send(()).unwrap();
+        tx.send(Input::Key(Key::Doctor)).unwrap();
+        tx.send(Input::Key(Key::Quit)).unwrap();
+        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone()).await.unwrap();
+        assert_eq!(code, 0);
+        let text = out.text();
+        let lost = text.find("The Mac stopped answering").expect(&text);
+        let checks = text.find("The Mac (Studio)").expect(&text);
+        assert!(lost < checks, "{text}");
+        assert!(!text.contains("Busy"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn keys_wait_while_ios_runs_but_q_quits() {
+        let out = Buf::default();
+        let mut actions = fake(&out);
+        let mut raw = RawGuard::new(FakeTerm::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        for k in [Key::RunIos, Key::Doctor, Key::Quit] {
+            tx.send(Input::Key(k)).unwrap();
+        }
+        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone()).await.unwrap();
+        assert_eq!(code, 0);
+        let text = out.text();
+        assert!(text.contains("Busy: iOS run in progress"), "{text}");
+        assert!(!text.contains("The Mac (Studio)"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn android_gets_the_terminal_and_gives_it_back_after_a_failure() {
+        let out = Buf::default();
+        let mut actions = Fake { android_code: 3, ..fake(&out) };
+        let term = FakeTerm::default();
+        let calls = term.0.clone();
+        let mut raw = RawGuard::new(term);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send(Input::Key(Key::RunAndroid)).unwrap();
+        tx.send(Input::Interrupt).unwrap();
+        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone()).await.unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable"]);
+        drop(raw);
+        assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable", "disable"]);
+        assert!(out.text().contains("npx expo run:android"));
     }
 }

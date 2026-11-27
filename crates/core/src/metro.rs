@@ -201,9 +201,73 @@ pub async fn direct_host(
     })
 }
 
+/// Reloads the app the way Metro's own `r` does: `{"version":2,"method":"reload"}`
+/// on `ws://127.0.0.1:{port}/message`.
+/// Any failure to reach it is "Metro isn't running on port {port}. Start it in
+/// your project's terminal."
+pub async fn reload(port: u16) -> Result<()> {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let not_running = || {
+        Error::Other(format!(
+            "Metro isn't running on port {port}. Start it in your project's terminal."
+        ))
+    };
+    let url = format!("ws://127.0.0.1:{port}/message");
+    let (mut ws, _) = tokio::time::timeout(METRO_STATUS_TIMEOUT, tokio_tungstenite::connect_async(url))
+        .await
+        .map_err(|_| not_running())?
+        .map_err(|_| not_running())?;
+    ws.send(Message::text(r#"{"version":2,"method":"reload"}"#))
+        .await
+        .map_err(|_| not_running())?;
+    let _ = ws.close(None).await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reload_sends_metros_reload_message() {
+        use futures_util::StreamExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut path = String::new();
+            let cb = |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                      res| {
+                path = req.uri().path().to_string();
+                Ok(res)
+            };
+            let mut ws = tokio_tungstenite::accept_hdr_async(sock, cb).await.unwrap();
+            let mut texts = vec![];
+            while let Some(Ok(m)) = ws.next().await {
+                if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
+                    texts.push(t.to_string());
+                }
+            }
+            (path, texts)
+        });
+        reload(port).await.unwrap();
+        let (path, texts) = server.await.unwrap();
+        assert_eq!(path, "/message");
+        assert_eq!(texts, [r#"{"version":2,"method":"reload"}"#]);
+    }
+
+    #[tokio::test]
+    async fn reload_without_metro_says_so() {
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        assert_eq!(
+            reload(port).await.unwrap_err().to_string(),
+            format!("Metro isn't running on port {port}. Start it in your project's terminal.")
+        );
+    }
 
     #[test]
     fn tunnel_urls() {
