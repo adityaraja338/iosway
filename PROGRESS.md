@@ -477,6 +477,12 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
   - `node_and_rust_syncs_share_the_cache_and_the_mirror`
   - `transcript_run_ios_and_logs`
   - `transcript_run_ios_failing_build`
+- Final review (Opus subagent) fixes:
+  - A failed decoder pick is remembered for the process, and picking holds a lock. A stalled openh264 download (60 s timeout) is no longer retried per keyframe or per window, and windows no longer race on one temp file.
+  - The `DEVBRIDGE_VIEW_SNAPSHOT` frame dump is debug-only (release neither reads it nor asks for a copyable surface).
+  - Off Windows, `devbridge view` watches the window for 1.5 s. If it exits with an error (no display, no GPU, bad config), the CLI prints its last stderr line and points to `view.log` in the config folder, instead of saying "Opened".
+  - Deferred minors: the fallback reason drops out of the status line after the first frame; the ffmpeg load error is hidden; no size cap on the openh264 download; the Linux socket is in a shared /tmp (should be `$XDG_RUNTIME_DIR`); the socket accept has no read timeout; full-range YUV is drawn as video range.
+- Pending: the orchestrating session asked for zune-jpeg as the JPEG fallback decoder on macOS and Linux, so the Linux fallback needs no libturbojpeg. That adds a dependency, and the user hasn't approved it yet, so the fallback still uses ImageIO and libturbojpeg.
 - Rulings (full list in the Stream C report):
   - No Rust JPEG crate, no sha2, no bzip2 and no bytemuck. The OS decoders are used, SHA-256 is hand-written, and the system's bunzip2 unpacks the download.
   - The menu and the question are drawn inside the window.
