@@ -12,6 +12,10 @@ pub fn help() -> String {
 
 On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-host (see README)
 
+In your project, run devbridge with no command for a session driven by keys:
+ i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit
+Metro keeps running in its own terminal.
+
 On Windows (inside your Expo project):
   devbridge pair                    Find the Mac on this network and pair with the code that
                                     \"devbridge-host pair\" shows on the Mac
@@ -64,6 +68,11 @@ mod tests {
         assert!(h.starts_with(&format!("devbridge {VERSION} — ")));
         assert!(!h.contains("--browser") && !h.contains("--no-open"));
         assert!(h.ends_with("light\n"));
+    }
+
+    #[test]
+    fn the_session_keys() {
+        assert!(help().contains(crate::cmd::session::HINT));
     }
 
     #[test]

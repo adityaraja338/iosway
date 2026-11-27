@@ -1,0 +1,371 @@
+//! `devbridge` with no command, in a terminal inside a project: a session
+//! driven by single keys, like Expo's CLI. It prints devbridge's own output
+//! (runs, checks, the app's native logs when `l` is on, the connection to the
+//! Mac); Metro keeps running in its own terminal.
+//!
+//! The terminal is in raw mode for input only (keys arrive without Enter, and
+//! Ctrl+C arrives as a key); output stays cooked, so the commands it calls
+//! print as they always do. [`RawGuard`] always restores the terminal: on
+//! return, on a panic (unwinding, and a panic hook for other threads), and
+//! around `a`/`v`, which get the terminal to themselves.
+
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use devbridge_core::config::ConfigStore;
+use devbridge_core::session::{Offline, Reconnect, Session, SessionState};
+use devbridge_core::sync::find_project_root;
+use devbridge_core::{Result, VERSION};
+use tokio::sync::mpsc;
+
+use crate::out;
+
+/// What a key asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    RunIos,
+    RunAndroid,
+    Reload,
+    View,
+    Doctor,
+    Logs,
+    Clear,
+    Help,
+    Quit,
+}
+
+/// `i a r v d l c ? q`, either case.
+pub fn key_for(c: char) -> Option<Key> {
+    Some(match c.to_ascii_lowercase() {
+        'i' => Key::RunIos,
+        'a' => Key::RunAndroid,
+        'r' => Key::Reload,
+        'v' => Key::View,
+        'd' => Key::Doctor,
+        'l' => Key::Logs,
+        'c' => Key::Clear,
+        '?' => Key::Help,
+        'q' => Key::Quit,
+        _ => return None,
+    })
+}
+
+/// The line under the session's output.
+pub const HINT: &str = " i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit";
+
+/// What `?` prints.
+pub const KEYS: &str = "  i  Run the app on the iOS Simulator (devbridge run ios)
+  a  Run the app on Android on this PC (devbridge run android)
+  r  Reload the app (Metro must be running)
+  v  Open the simulator window
+  d  Check this PC and the Mac (devbridge doctor)
+  l  Show or hide the app's native logs (devbridge logs)
+  c  Clear the screen
+  ?  Show these keys
+  q  Quit (Ctrl+C too). A build on the Mac keeps going.";
+
+/// Turns the terminal's raw mode on and off.
+pub trait Term {
+    fn enable(&mut self);
+    fn disable(&mut self);
+}
+
+/// Raw mode while it lives: on in `new`, off in `Drop` (which also runs when a
+/// panic unwinds through it).
+pub struct RawGuard<T: Term> {
+    term: T,
+}
+
+impl<T: Term> RawGuard<T> {
+    pub fn new(mut term: T) -> Self {
+        term.enable();
+        RawGuard { term }
+    }
+
+    /// Leaves raw mode until the returned guard drops (for a child that reads
+    /// the terminal itself).
+    pub fn suspend(&mut self) -> Suspended<'_, T> {
+        self.term.disable();
+        Suspended(self)
+    }
+}
+
+impl<T: Term> Drop for RawGuard<T> {
+    fn drop(&mut self) {
+        self.term.disable();
+    }
+}
+
+/// From [`RawGuard::suspend`]: re-enters raw mode on drop, panics included.
+pub struct Suspended<'a, T: Term>(&'a mut RawGuard<T>);
+
+impl<T: Term> Drop for Suspended<'_, T> {
+    fn drop(&mut self) {
+        self.0.term.enable();
+    }
+}
+
+/// The real terminal. While raw mode is off, the key reader stops reading, so
+/// a child gets every key.
+struct Crossterm {
+    reader: Arc<Reader>,
+}
+
+#[derive(Default)]
+struct Reader {
+    /// Set while the terminal isn't ours.
+    paused: AtomicBool,
+    /// Set by the reader thread once it has stopped polling for `paused`.
+    idle: AtomicBool,
+}
+
+impl Term for Crossterm {
+    fn enable(&mut self) {
+        let _ = crossterm::terminal::enable_raw_mode();
+        cooked_output();
+        self.reader.idle.store(false, Ordering::SeqCst);
+        self.reader.paused.store(false, Ordering::SeqCst);
+    }
+    fn disable(&mut self) {
+        self.reader.paused.store(true, Ordering::SeqCst);
+        for _ in 0..50 {
+            if self.reader.idle.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
+/// Raw mode on Unix also stops "\n" from returning to column 0; turn that
+/// part back on so everything printed (by us and the commands we call) lines
+/// up. Windows' raw mode only changes input.
+#[cfg(unix)]
+fn cooked_output() {
+    // SAFETY: plain termios calls on stdin, which is a terminal here.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(libc::STDIN_FILENO, &mut t) == 0 {
+            t.c_oflag |= libc::OPOST | libc::ONLCR;
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &t);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn cooked_output() {}
+
+/// What the session loop reacts to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    Key(Key),
+    /// Ctrl+C.
+    Interrupt,
+    /// The control connection changed state.
+    Conn(SessionState),
+}
+
+/// Reads keys on its own thread (crossterm's reads block) and sends them on.
+/// Ends when the session loop is gone.
+fn spawn_reader(reader: Arc<Reader>, tx: mpsc::UnboundedSender<Input>) {
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    std::thread::spawn(move || loop {
+        if tx.is_closed() {
+            return;
+        }
+        if reader.paused.load(Ordering::SeqCst) {
+            reader.idle.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        if !event::poll(Duration::from_millis(50)).unwrap_or(false) {
+            continue;
+        }
+        let Ok(Event::Key(k)) = event::read() else {
+            continue;
+        };
+        if k.kind != KeyEventKind::Press {
+            continue;
+        }
+        let input = match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Input::Interrupt,
+            KeyCode::Char(c) => match key_for(c) {
+                Some(key) => Input::Key(key),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if tx.send(input).is_err() {
+            return;
+        }
+    });
+}
+
+/// Restores the terminal before any panic message, whichever thread panics.
+fn install_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = crossterm::terminal::disable_raw_mode();
+        prev(info);
+    }));
+}
+
+/// `devbridge` with no command (main checks for a terminal and a project).
+/// Needs the pairing; keeps a control connection that reconnects by itself.
+pub async fn run() -> Result<i32> {
+    let cfg = super::ready(&ConfigStore::from_env()).await?;
+    let root = find_project_root(&super::cwd()?)?;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    let session = Session::open(&cfg, Reconnect::Immediately);
+    let mut states = session.watch();
+    let conn_tx = tx.clone();
+    tokio::spawn(async move {
+        while states.changed().await.is_ok() {
+            let state = states.borrow_and_update().clone();
+            if conn_tx.send(Input::Conn(state)).is_err() {
+                return;
+            }
+        }
+    });
+    // A Ctrl+C while a child has the terminal goes to the child; this keeps it
+    // from also ending the session.
+    tokio::spawn(async {
+        while tokio::signal::ctrl_c().await.is_ok() {}
+    });
+
+    let mac = cfg.mac_name.clone().filter(|n| !n.is_empty()).unwrap_or(cfg.host.clone());
+    let project = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
+    println!("{}", out::bold(format!("devbridge {VERSION} · {project} · {mac}")));
+
+    let reader = Arc::new(Reader::default());
+    install_panic_hook();
+    let raw = RawGuard::new(Crossterm { reader: reader.clone() });
+    spawn_reader(reader, tx);
+    let code = session_loop(&mut rx, &mut std::io::stdout()).await;
+    drop(raw);
+    drop(session);
+    code
+}
+
+/// How the connection reads in the session, once per change of bucket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Conn {
+    Unknown,
+    Online,
+    Offline,
+    Refused,
+}
+
+/// The loop: one input at a time, until `q` or Ctrl+C. Exit code 0.
+pub async fn session_loop(rx: &mut mpsc::UnboundedReceiver<Input>, out: &mut dyn Write) -> Result<i32> {
+    let mut conn = Conn::Unknown;
+    hint(out);
+    while let Some(input) = rx.recv().await {
+        match input {
+            Input::Interrupt | Input::Key(Key::Quit) => break,
+            Input::Key(Key::Help) => {
+                say(out, KEYS);
+                hint(out);
+            }
+            Input::Key(Key::Clear) => {
+                let _ = write!(out, "\x1b[2J\x1b[3J\x1b[H");
+                hint(out);
+            }
+            Input::Key(_) => {}
+            Input::Conn(state) => conn_changed(&mut conn, &state, out),
+        }
+    }
+    Ok(0)
+}
+
+/// Prints a line when the connection goes from one bucket to another.
+fn conn_changed(conn: &mut Conn, state: &SessionState, out: &mut dyn Write) {
+    let (next, msg) = match state {
+        SessionState::Connecting => return,
+        SessionState::Online { .. } if *conn == Conn::Unknown => (Conn::Online, None),
+        SessionState::Online { .. } => (Conn::Online, Some(out::green("✓ Connected to the Mac again."))),
+        SessionState::Offline(Offline::Lost) => (Conn::Offline, Some(out::yellow("! The Mac stopped answering. Reconnecting…"))),
+        SessionState::Offline(Offline::Unreachable(why)) => (Conn::Offline, Some(out::yellow(format!("! Can't reach the Mac ({why}). Retrying…")))),
+        SessionState::Refused(msg) => (Conn::Refused, Some(out::red(format!("✗ {msg}")))),
+    };
+    if next != *conn {
+        *conn = next;
+        if let Some(msg) = msg {
+            say(out, msg);
+        }
+    }
+}
+
+fn say(out: &mut dyn Write, line: impl std::fmt::Display) {
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+fn hint(out: &mut dyn Write) {
+    say(out, out::dim(HINT));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn keys() {
+        assert_eq!(key_for('I'), Some(Key::RunIos));
+        assert_eq!(key_for('i'), Some(Key::RunIos));
+        assert_eq!(key_for('a'), Some(Key::RunAndroid));
+        assert_eq!(key_for('r'), Some(Key::Reload));
+        assert_eq!(key_for('v'), Some(Key::View));
+        assert_eq!(key_for('D'), Some(Key::Doctor));
+        assert_eq!(key_for('l'), Some(Key::Logs));
+        assert_eq!(key_for('c'), Some(Key::Clear));
+        assert_eq!(key_for('?'), Some(Key::Help));
+        assert_eq!(key_for('q'), Some(Key::Quit));
+        assert_eq!(key_for('x'), None);
+    }
+
+    /// Records what was called on it.
+    #[derive(Clone, Default)]
+    struct FakeTerm(Arc<Mutex<Vec<&'static str>>>);
+    impl Term for FakeTerm {
+        fn enable(&mut self) {
+            self.0.lock().unwrap().push("enable");
+        }
+        fn disable(&mut self) {
+            self.0.lock().unwrap().push("disable");
+        }
+    }
+
+    #[test]
+    fn raw_guard_restores_on_panic() {
+        let term = FakeTerm::default();
+        let calls = term.0.clone();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = RawGuard::new(term);
+            panic!("boom");
+        }));
+        assert!(r.is_err());
+        assert_eq!(*calls.lock().unwrap(), ["enable", "disable"]);
+    }
+
+    #[test]
+    fn suspend_leaves_raw_mode_and_comes_back() {
+        let term = FakeTerm::default();
+        let calls = term.0.clone();
+        {
+            let mut guard = RawGuard::new(term);
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _s = guard.suspend();
+                panic!("the child failed");
+            }));
+            assert!(r.is_err());
+            assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable"]);
+        }
+        assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable", "disable"]);
+    }
+}
