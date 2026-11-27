@@ -4,6 +4,7 @@
 
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
+pub mod jpeg;
 
 // One image plane: rows of `stride` bytes.
 pub struct Plane {
@@ -15,6 +16,8 @@ pub enum FrameData {
     // Luma, then interleaved Cb/Cr at half resolution (BT.709, video range).
     Nv12 { y: Plane, uv: Plane },
     // Luma, Cb and Cr planes, chroma at half resolution (BT.709, video range).
+    // From the software decoders on Linux.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     I420 { y: Plane, u: Plane, v: Plane },
     // 8-bit BGRA (fallback-mode JPEGs).
     Bgra(Plane),
@@ -32,6 +35,15 @@ pub trait Decoder: Send {
 }
 
 // The NAL units of an Annex B buffer (without their start codes).
+// The H.264 decoder for this machine, or why there is none (the window then
+// uses fallback mode and says so).
+pub fn pick() -> Result<Box<dyn Decoder>, String> {
+    #[cfg(target_os = "macos")]
+    return Ok(Box::new(videotoolbox::VideoToolbox::new()));
+    #[cfg(not(target_os = "macos"))]
+    Err("no H.264 decoder on this platform yet".into())
+}
+
 pub fn nal_units(data: &[u8]) -> Vec<&[u8]> {
     let mut starts = Vec::new();
     let mut i = 0;

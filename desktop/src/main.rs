@@ -12,6 +12,8 @@
 mod core;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod decode;
+#[cfg(not(windows))]
+mod gpu;
 mod keys;
 #[cfg(windows)]
 mod win;
@@ -21,9 +23,5 @@ fn main() {
     #[cfg(windows)]
     win::main(req);
     #[cfg(not(windows))]
-    {
-        let _ = req;
-        eprintln!("devbridge-view: this platform's window isn't built yet");
-        std::process::exit(1);
-    }
+    gpu::main(req);
 }

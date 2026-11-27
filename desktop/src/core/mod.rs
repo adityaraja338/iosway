@@ -5,9 +5,12 @@ pub mod config;
 // The Win32 window still has its own input code (win/viewer.rs) until it moves to gpu/.
 #[cfg_attr(windows, allow(dead_code))]
 pub mod input;
+// Parts of layout and video only the Win32 window uses.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod layout;
 pub mod net;
 pub mod ui;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod video;
 
 // What a launch asks for. `action` decides what happens when the device isn't
