@@ -1,5 +1,5 @@
-// devbridge-agent: the Mac side of devbridge, as a command (installed by Homebrew).
-// main(argv) returns the exit code; bin/devbridge-agent.js sets it.
+// devbridge-host: the Mac side of devbridge, as a command (installed by Homebrew).
+// main(argv) returns the exit code; bin/devbridge-host.js sets it.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -14,9 +14,9 @@ import { loadAgentConfig, pairCommand, readAgentConfigSafe, removeSharedToken } 
 const USAGE = 64;
 const UNAVAILABLE = 70;
 
-const HELP = `devbridge-agent ${VERSION}: the Mac side of devbridge (use this Mac's iOS Simulator from a Windows PC)
+const HELP = `devbridge-host ${VERSION}: the Mac side of devbridge (use this Mac's iOS Simulator from a Windows PC)
 
-Usage: devbridge-agent <command> [options]
+Usage: devbridge-host <command> [options]
 
 Getting started:
   setup [--check] [--yes]    Check this Mac and fix what's missing (Xcode, simulators, CocoaPods)
@@ -44,7 +44,7 @@ Options:
   --help                     Show this help
   --version                  Print the version
 
-With Homebrew, the agent runs as a service: brew services start devbridge-agent
+With Homebrew, the agent runs as a service: brew services start devbridge-host
 Log: ${LOG_FILE}
 `;
 
@@ -62,18 +62,18 @@ export async function main(argv = []) {
   const [cmd, ...args] = argv;
   const handler = COMMANDS[cmd];
   if (!handler) {
-    console.error(`Unknown command "${cmd}". Run devbridge-agent --help to see the commands.`);
+    console.error(`Unknown command "${cmd}". Run devbridge-host --help to see the commands.`);
     return USAGE;
   }
   if (!isMac()) {
-    console.error(`devbridge-agent ${cmd} runs on the Mac. On your Windows PC, use the devbridge command.`);
+    console.error(`devbridge-host ${cmd} runs on the Mac. On your Windows PC, use the devbridge command.`);
     return 1;
   }
   try {
     return await handler(args);
   } catch (err) {
     if (err.code?.startsWith?.('ERR_PARSE_ARGS')) {
-      console.error(`${err.message}\nRun devbridge-agent --help for usage.`);
+      console.error(`${err.message}\nRun devbridge-host --help for usage.`);
       return USAGE;
     }
     throw err;
@@ -295,7 +295,7 @@ async function tokenCmd(args) {
     if (values.json) printJson({ revoked, live });
     else if (revoked) {
       console.log(color.green('Revoked the shared token.'));
-      console.log('PCs that still use it must pair again with a code: devbridge-agent pair on this Mac, then devbridge pair on the PC.');
+      console.log('PCs that still use it must pair again with a code: devbridge-host pair on this Mac, then devbridge pair on the PC.');
     } else {
       console.log('There is no shared token, so there was nothing to revoke.');
     }
@@ -307,14 +307,14 @@ async function tokenCmd(args) {
     return 0;
   }
   if (!info.token) {
-    console.log(`No shared token: this Mac pairs with a code. Run ${color.cyan('devbridge-agent pair')}.`);
+    console.log(`No shared token: this Mac pairs with a code. Run ${color.cyan('devbridge-host pair')}.`);
     return 0;
   }
   console.log(`Shared token (for devbridge 0.6 PCs; removed in 0.8): ${info.token}`);
   console.log('\nA devbridge 0.6 PC pairs with:');
   printPairCommands(info);
-  console.log(`\nPCs with devbridge 0.7 pair with a code instead: ${color.cyan('devbridge-agent pair')}.`);
-  console.log(`To stop accepting the shared token: ${color.cyan('devbridge-agent token --revoke')}`);
+  console.log(`\nPCs with devbridge 0.7 pair with a code instead: ${color.cyan('devbridge-host pair')}.`);
+  console.log(`To stop accepting the shared token: ${color.cyan('devbridge-host token --revoke')}`);
   return 0;
 }
 
@@ -350,13 +350,13 @@ async function pairCmd(args) {
     if (values.json) printJson({ running: false, port, error: 'The agent is not running.' });
     else {
       console.error(color.yellow(`The agent isn't running (nothing answered on port ${port}).`));
-      console.error(`Start it with: ${color.cyan('brew services start devbridge-agent')}`);
-      console.error(`or, in this terminal: ${color.cyan('devbridge-agent serve')}`);
+      console.error(`Start it with: ${color.cyan('brew services start devbridge-host')}`);
+      console.error(`or, in this terminal: ${color.cyan('devbridge-host serve')}`);
     }
     return 2;
   }
   if (!pairsWithCode(health)) {
-    const msg = `The running agent is ${health.version}; restart it to pair with a code: brew services restart devbridge-agent`;
+    const msg = `The running agent is ${health.version}; restart it to pair with a code: brew services restart devbridge-host`;
     if (values.json) printJson({ running: true, port, version: health.version, error: msg });
     else console.error(color.yellow(msg));
     return 1;
@@ -413,7 +413,7 @@ async function pairCmd(args) {
         return 0;
       }
       if (st.closedBecause === 'locked') {
-        console.error(color.red('✗ Three wrong codes, so pairing closed. Run devbridge-agent pair for a new code.'));
+        console.error(color.red('✗ Three wrong codes, so pairing closed. Run devbridge-host pair for a new code.'));
         return 1;
       }
       if (st.closedBecause === 'expired' && process.stdin.isTTY) {
@@ -424,7 +424,7 @@ async function pairCmd(args) {
         continue;
       }
       if (st.closedBecause === 'expired') {
-        console.error(color.yellow('The code expired. Run devbridge-agent pair for a new one.'));
+        console.error(color.yellow('The code expired. Run devbridge-host pair for a new one.'));
         return 1;
       }
       console.error('Pairing was cancelled.');
@@ -445,7 +445,7 @@ async function pcsCmd(args) {
     return 0;
   }
   if (!pcs.length) {
-    console.log(`No PC is paired yet. Run ${color.cyan('devbridge-agent pair')} on this Mac, then ${color.cyan('devbridge pair')} on the PC.`);
+    console.log(`No PC is paired yet. Run ${color.cyan('devbridge-host pair')} on this Mac, then ${color.cyan('devbridge pair')} on the PC.`);
     return 0;
   }
   console.log(`Paired PCs (${pcs.length}):`);
@@ -463,7 +463,7 @@ async function unpairCmd(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { all: { type: 'boolean' }, json: { type: 'boolean' } } });
   const query = positionals.join(' ').trim();
   if (!values.all === !query) {
-    console.error('Usage: devbridge-agent unpair <name|id-prefix>, or devbridge-agent unpair --all');
+    console.error('Usage: devbridge-host unpair <name|id-prefix>, or devbridge-host unpair --all');
     return USAGE;
   }
   const port = agentPort();
@@ -473,7 +473,7 @@ async function unpairCmd(args) {
     matches = pcs.filter((pc) => pc.name.toLowerCase() === query.toLowerCase());
     if (!matches.length) matches = pcs.filter((pc) => pc.id.startsWith(query));
     if (!matches.length) {
-      console.error(`No paired PC matches "${query}". devbridge-agent pcs lists them.`);
+      console.error(`No paired PC matches "${query}". devbridge-host pcs lists them.`);
       return 1;
     }
     if (matches.length > 1) {
@@ -562,7 +562,7 @@ async function statusCmd(args) {
 
   if (!running) {
     console.log(color.yellow(`The agent is not running (nothing answered on port ${port}).`));
-    console.log(`Start it with: ${color.cyan('brew services start devbridge-agent')}, or ${color.cyan('devbridge-agent serve')}`);
+    console.log(`Start it with: ${color.cyan('brew services start devbridge-host')}, or ${color.cyan('devbridge-host serve')}`);
   } else {
     console.log(color.green(`The agent is running on port ${port}.`));
   }
@@ -572,8 +572,8 @@ async function statusCmd(args) {
     running && ['Uptime', formatUptime(uptimeSeconds) ?? 'unknown'],
     running && ['Started by', out.manager],
     ['Log', out.logFile],
-    ['Active PC', active ? `${active.name}${live && active.connected ? ' (connected)' : ''}` : 'none (run devbridge-agent pair)'],
-    ['Paired PCs', `${pcs.length} (devbridge-agent pcs)`],
+    ['Active PC', active ? `${active.name}${live && active.connected ? ' (connected)' : ''}` : 'none (run devbridge-host pair)'],
+    ['Paired PCs', `${pcs.length} (devbridge-host pcs)`],
     running && out.connected != null && ['Connected now', describe(out.connected)],
     running && out.busy != null && ['Busy', describe(out.busy, 'no')],
     running && out.awake != null && ['Keep-awake', describeAwake(out.awake)],

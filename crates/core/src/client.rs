@@ -40,7 +40,7 @@ const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// What an agent from before rotation, recording and the shared clipboard
 /// answers (404), explained. The window shows it as is.
-pub const OLD_AGENT: &str = "The devbridge agent on the Mac is too old for this. Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent";
+pub const OLD_AGENT: &str = "The devbridge agent on the Mac is too old for this. Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host";
 
 /// The window's HTTP settings, with the config's headers as defaults:
 /// 3 s connect timeout, idle connections dropped after 3 s (before the agent's

@@ -118,7 +118,7 @@ export function writeDb(d) {
 }
 
 let db;
-let migrationNote = null; // logged by the agent at start (a devbridge-agent command stays quiet)
+let migrationNote = null; // logged by the agent at start (a devbridge-host command stays quiet)
 {
   const { db: loaded, migrated } = readDb();
   db = loaded;
@@ -181,7 +181,7 @@ let sharedToken = null;
 export function setSharedToken(token) { sharedToken = token || null; }
 
 // Set by the server at start: only the agent writes the status file (a
-// devbridge-agent command that edits clients.json must not).
+// devbridge-host command that edits clients.json must not).
 let serving = false;
 export function startServing({ sharedToken: token } = {}) {
   serving = true;
@@ -384,7 +384,7 @@ function touch(record, name) {
 // ---- records -------------------------------------------------------------------
 
 function tooMany() {
-  return new HttpError(403, `This Mac already has ${MAX_PCS} paired PCs. Unpair one on the Mac first: devbridge-agent pcs, then devbridge-agent unpair <name>.`, { code: 'too-many-pcs' });
+  return new HttpError(403, `This Mac already has ${MAX_PCS} paired PCs. Unpair one on the Mac first: devbridge-host pcs, then devbridge-host unpair <name>.`, { code: 'too-many-pcs' });
 }
 
 // Whether `id` could get a record (it has one, or there is room).

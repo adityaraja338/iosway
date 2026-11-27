@@ -3,16 +3,16 @@
 #
 #   curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install.sh | bash
 #
-# Installs Homebrew (if missing) and the devbridge-agent formula, runs
-# `devbridge-agent setup`, starts the agent as a brew service and shows how to
+# Installs Homebrew (if missing) and the devbridge-host formula, runs
+# `devbridge-host setup`, starts the agent as a brew service and shows how to
 # pair your PC. Safe to run again: steps that are already done are skipped.
 #
 # Environment:
-#   DEVBRIDGE_FORMULA   formula to install (default adityaraja338/devbridge/devbridge-agent)
-#   DEVBRIDGE_NO_SETUP  set to 1 to skip `devbridge-agent setup`
+#   DEVBRIDGE_FORMULA   formula to install (default adityaraja338/devbridge/devbridge-host)
+#   DEVBRIDGE_NO_SETUP  set to 1 to skip `devbridge-host setup`
 set -euo pipefail
 
-FORMULA="${DEVBRIDGE_FORMULA:-adityaraja338/devbridge/devbridge-agent}"
+FORMULA="${DEVBRIDGE_FORMULA:-adityaraja338/devbridge/devbridge-host}"
 SERVICE="${FORMULA##*/}"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -62,30 +62,30 @@ main() {
     ok "Homebrew installed"
   fi
 
-  step "devbridge-agent"
+  step "devbridge-host"
   if brew list --formula "$SERVICE" >/dev/null 2>&1; then
-    ok "$SERVICE is already installed ($(devbridge-agent --version 2>/dev/null || echo 'unknown version')). To update: brew upgrade $SERVICE"
+    ok "$SERVICE is already installed ($(devbridge-host --version 2>/dev/null || echo 'unknown version')). To update: brew upgrade $SERVICE"
   else
     brew install "$FORMULA" </dev/null
     ok "$SERVICE installed"
   fi
-  command -v devbridge-agent >/dev/null 2>&1 || die "devbridge-agent isn't on PATH after installing. Try: brew link $SERVICE"
+  command -v devbridge-host >/dev/null 2>&1 || die "devbridge-host isn't on PATH after installing. Try: brew link $SERVICE"
 
   if [ "${DEVBRIDGE_NO_SETUP:-}" = "1" ]; then
     step "Setup (skipped: DEVBRIDGE_NO_SETUP=1)"
   else
-    step "Setting up this Mac (devbridge-agent setup)"
+    step "Setting up this Mac (devbridge-host setup)"
     local code=0
     if have_tty; then
-      devbridge-agent setup </dev/tty || code=$?
+      devbridge-host setup </dev/tty || code=$?
     else
-      warn "No terminal for questions, so setup only checks. Run 'devbridge-agent setup' yourself later."
-      devbridge-agent setup </dev/null || code=$?
+      warn "No terminal for questions, so setup only checks. Run 'devbridge-host setup' yourself later."
+      devbridge-host setup </dev/null || code=$?
     fi
     case "$code" in
       0) ok "This Mac is ready" ;;
-      2) warn "Setup needs you to finish some steps (see above). Run 'devbridge-agent setup' again afterwards." ;;
-      *) warn "Some setup steps failed (see above). Run 'devbridge-agent setup' again, or 'devbridge-agent doctor' for details." ;;
+      2) warn "Setup needs you to finish some steps (see above). Run 'devbridge-host setup' again afterwards." ;;
+      *) warn "Some setup steps failed (see above). Run 'devbridge-host setup' again, or 'devbridge-host doctor' for details." ;;
     esac
   fi
 
@@ -101,24 +101,24 @@ main() {
   # `status` only asks the agent; `pair` would open a pairing window and wait.
   local up=0
   for _ in $(seq 1 20); do
-    if devbridge-agent status --json >/dev/null 2>&1; then
+    if devbridge-host status --json >/dev/null 2>&1; then
       up=1
       break
     fi
     sleep 1
   done
   if [ "$up" != 1 ]; then
-    warn "The agent didn't answer yet. Check 'devbridge-agent status' and ~/Library/Logs/devbridge-agent.log, then run 'devbridge-agent pair'."
+    warn "The agent didn't answer yet. Check 'devbridge-host status' and ~/Library/Logs/devbridge-agent.log, then run 'devbridge-host pair'."
     return 1
   fi
   ok "The agent is running"
   # `pair` waits until a PC pairs, so it only runs where someone can type the
   # code and stop it (not under CI, or `curl | bash` without a terminal).
   if have_tty; then
-    echo "Type the code below into 'devbridge pair' on your Windows PC. Ctrl+C stops waiting; pair later with 'devbridge-agent pair'."
-    devbridge-agent pair </dev/tty || true
+    echo "Type the code below into 'devbridge pair' on your Windows PC. Ctrl+C stops waiting; pair later with 'devbridge-host pair'."
+    devbridge-host pair </dev/tty || true
   else
-    echo "No terminal here, so no pairing code now. To pair your PC, run 'devbridge-agent pair' on this Mac, then 'devbridge pair' on the PC."
+    echo "No terminal here, so no pairing code now. To pair your PC, run 'devbridge-host pair' on this Mac, then 'devbridge pair' on the PC."
   fi
 }
 

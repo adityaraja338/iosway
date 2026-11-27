@@ -13,7 +13,7 @@ const bin = path.join(root, 'bin', 'devbridge.js');
 const run = (args, env = {}) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', ...env } });
 
 test('macTooOld tells you to upgrade the Homebrew agent', () => {
-  assert.match(macTooOld({ version: '0.4.0', protocol: 1 }), /brew upgrade devbridge-agent/);
+  assert.match(macTooOld({ version: '0.4.0', protocol: 1 }), /brew upgrade devbridge-host/);
 });
 
 test('"devbridge agent" and friends exit 1 and say they run on the Mac, on every platform', () => {
@@ -21,16 +21,16 @@ test('"devbridge agent" and friends exit 1 and say they run on the Mac, on every
     const r = run([cmd, 'serve']);
     assert.equal(r.status, 1, cmd);
     assert.match(r.stderr, new RegExp(`"devbridge ${cmd}" runs on the Mac`), cmd);
-    assert.match(r.stderr, /brew install adityaraja338\/devbridge\/devbridge-agent/, cmd);
+    assert.match(r.stderr, /brew install adityaraja338\/devbridge\/devbridge-host/, cmd);
     assert.doesNotMatch(r.stdout + r.stderr, /deprecated/, cmd);
   }
 });
 
-test('--help points at devbridge-agent and has no browser window', () => {
+test('--help points at devbridge-host and has no browser window', () => {
   const r = run(['--help']);
   assert.equal(r.status, 0);
   assert.doesNotMatch(r.stdout, /install-agent/);
-  assert.match(r.stdout, /devbridge-agent/);
+  assert.match(r.stdout, /devbridge-host/);
   assert.doesNotMatch(r.stdout, /--browser|--no-open/);
 });
 

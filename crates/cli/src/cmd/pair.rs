@@ -1,6 +1,6 @@
 //! `devbridge pair` (docs/plans/m3-connect.md section 5):
 //! - `pair`: finds the Macs on this network (Bonjour), then asks for the code
-//!   that `devbridge-agent pair` shows on the Mac
+//!   that `devbridge-host pair` shows on the Mac
 //! - `pair <mac-ip>`: the same without discovery
 //! - `pair <mac-ip> <token>`: the shared-token path of 0.6 (`pairCmd`), with the
 //!   same output; the core then swaps to an own token on a protocol-2 agent
@@ -34,10 +34,10 @@ const NO_TERMINAL: &str = "There's no terminal to type the code in. Give it with
 
 const SEVERAL: &str = "There are several Macs and no terminal to pick one in. Give its address: devbridge pair <mac-ip> --code <digits>";
 
-const LOCKED: &str = "Too many wrong codes, so the Mac closed pairing. Run devbridge-agent pair on the Mac for a new code.";
+const LOCKED: &str = "Too many wrong codes, so the Mac closed pairing. Run devbridge-host pair on the Mac for a new code.";
 
 const CLOSED: &str =
-    "Pairing isn't open on the Mac (a code lasts 2 minutes). Run devbridge-agent pair on the Mac.";
+    "Pairing isn't open on the Mac (a code lasts 2 minutes). Run devbridge-host pair on the Mac.";
 
 /// What the command line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +82,7 @@ fn plan(args: &[String]) -> Result<Plan> {
         None => None,
         Some(c) => Some(clean_code(c).ok_or_else(|| {
             Error::Usage(format!(
-                "\"{c}\" isn't a pairing code. Use the 6 digits devbridge-agent pair shows on the Mac."
+                "\"{c}\" isn't a pairing code. Use the 6 digits devbridge-host pair shows on the Mac."
             ))
         })?),
     };
@@ -168,7 +168,7 @@ async fn pick_mac(store: &ConfigStore) -> Result<Option<FoundMac>> {
     let mut found = discovery::browse(discovery::DEFAULT_TIMEOUT).await?;
     if found.is_empty() {
         eprintln!("{}", out::red("✗ No Mac found on this network."));
-        eprintln!("{}", out::dim("  Check that the agent runs on the Mac (devbridge-agent status) and that both are on the same network."));
+        eprintln!("{}", out::dim("  Check that the agent runs on the Mac (devbridge-host status) and that both are on the same network."));
         eprintln!(
             "{}",
             out::dim("  Or pair by address: devbridge pair <mac-ip>")
@@ -234,7 +234,7 @@ fn ask_code() -> Option<String> {
         }
         println!(
             "{}",
-            out::dim("  Type the 6 digits devbridge-agent pair shows on the Mac.")
+            out::dim("  Type the 6 digits devbridge-host pair shows on the Mac.")
         );
     }
 }
@@ -257,7 +257,7 @@ async fn with_code(
     let interactive = given.is_none();
     let mut next = given;
     if interactive {
-        println!("On the Mac, run devbridge-agent pair and type the code it shows.");
+        println!("On the Mac, run devbridge-host pair and type the code it shows.");
     }
     loop {
         let code = match next.take() {
@@ -463,7 +463,7 @@ mod tests {
         );
         assert_eq!(
             plan_of(&["--code", "12345"]).unwrap_err().to_string(),
-            "\"12345\" isn't a pairing code. Use the 6 digits devbridge-agent pair shows on the Mac."
+            "\"12345\" isn't a pairing code. Use the 6 digits devbridge-host pair shows on the Mac."
         );
     }
 

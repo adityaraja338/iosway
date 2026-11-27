@@ -1,4 +1,4 @@
-// devbridge-agent run as a child process: paths and agentHome are read at import,
+// devbridge-host run as a child process: paths and agentHome are read at import,
 // so each test gets its own temp HOME, DEVBRIDGE_HOME and log through the env.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { VERSION } from '../src/common.js';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
-const bin = path.join(testDir, '..', 'bin', 'devbridge-agent.js');
+const bin = path.join(testDir, '..', 'bin', 'devbridge-host.js');
 const temps = [];
 const children = new Set();
 
@@ -23,7 +23,7 @@ after(() => {
 });
 
 function sandbox() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-agent-cli-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-host-cli-'));
   temps.push(tmp);
   const home = path.join(tmp, 'home');
   fs.mkdirSync(home, { recursive: true });
@@ -171,7 +171,7 @@ test('token: the shared token on an upgraded Mac, none on a fresh one, and --rev
   assert.equal(out.pairedPC, null);
   assert.equal(fs.existsSync(path.join(fresh.env.DEVBRIDGE_HOME, 'agent.json')), false, 'token must not create agent.json');
   r = fresh.run('token');
-  assert.match(r.stdout, /No shared token: this Mac pairs with a code. Run devbridge-agent pair./);
+  assert.match(r.stdout, /No shared token: this Mac pairs with a code. Run devbridge-host pair./);
 
   // Upgraded from 0.6: the token is shown, marked for 0.6 PCs.
   const box = sandbox();
@@ -236,8 +236,8 @@ test('pair exits 2 and says how to start the agent when it is not running', asyn
   fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ token: 't', port: await freePort() }));
   const r = box.run('pair');
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /brew services start devbridge-agent/);
-  assert.match(r.stderr, /devbridge-agent serve/);
+  assert.match(r.stderr, /brew services start devbridge-host/);
+  assert.match(r.stderr, /devbridge-host serve/);
 });
 
 test('status --json exits 3 when the agent is not running', async () => {
@@ -292,7 +292,7 @@ test('with serve running: pair, status, and a second serve', async (t) => {
   const text = agent.run('status');
   assert.equal(text.status, 0);
   assert.match(text.stdout, /Active PC: {5}TEST-PC\n/);
-  assert.match(text.stdout, /Paired PCs: {4}1 \(devbridge-agent pcs\)/);
+  assert.match(text.stdout, /Paired PCs: {4}1 \(devbridge-host pcs\)/);
   assert.match(text.stdout, /Bonjour: {7}\S/);
   assert.match(text.stdout, /Tunnel: {8}not connected/);
 
@@ -323,7 +323,7 @@ test('the old com.devbridge.agent job retires itself when brew runs the agent', 
   t.after(() => agent.stop());
   const launchAgents = path.join(agent.env.HOME, 'Library', 'LaunchAgents');
   const legacy = path.join(launchAgents, 'com.devbridge.agent.plist');
-  const brewPlist = path.join(launchAgents, 'sh.brew.devbridge-agent.plist');
+  const brewPlist = path.join(launchAgents, 'sh.brew.devbridge-host.plist');
   fs.mkdirSync(launchAgents, { recursive: true });
   const legacyEnv = { ...agent.env, XPC_SERVICE_NAME: 'com.devbridge.agent' };
   const serveAsLegacy = () => spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: legacyEnv, timeout: 30000 });
@@ -439,7 +439,7 @@ test('pair without a terminal shows the code and exits when it expires, without 
   assert.equal(exitCode, 1, `it should exit by itself:\n${out}`);
   assert.match(out, /Pairing code: \d{3} \d{3}/);
   assert.match(out, /Waiting for the PC until the code expires\./);
-  assert.match(out, /The code expired\. Run devbridge-agent pair for a new one\./);
+  assert.match(out, /The code expired\. Run devbridge-host pair for a new one\./);
   assert.doesNotMatch(out, /Press Enter/);
   assert.doesNotMatch(out, /Ctrl\+C/);
   assert.equal(JSON.parse((await get(agent.port, '/health')).body).pairing, false, 'no window left open');

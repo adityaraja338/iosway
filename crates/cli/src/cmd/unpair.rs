@@ -2,7 +2,7 @@
 //! the Mac), then the tunnel helper is stopped. Prints "Unpaired from
 //! {macName}. Run devbridge pair to pair again." or, when the Mac couldn't be
 //! reached, "Forgot {macName} on this PC; the Mac still lists it
-//! (devbridge-agent unpair on the Mac removes it)."
+//! (devbridge-host unpair on the Mac removes it)."
 
 use devbridge_core::pairing::{self, Unpaired};
 use devbridge_core::{ConfigStore, Result};
@@ -27,7 +27,7 @@ fn message(u: &Unpaired) -> String {
         ))
     } else {
         out::yellow(format!(
-            "Forgot {} on this PC; the Mac still lists it (devbridge-agent unpair on the Mac removes it).",
+            "Forgot {} on this PC; the Mac still lists it (devbridge-host unpair on the Mac removes it).",
             u.mac_name
         ))
     }
@@ -50,7 +50,7 @@ mod tests {
         u.mac_forgot = false;
         assert_eq!(
             message(&u),
-            "Forgot Studio on this PC; the Mac still lists it (devbridge-agent unpair on the Mac removes it)."
+            "Forgot Studio on this PC; the Mac still lists it (devbridge-host unpair on the Mac removes it)."
         );
     }
 }

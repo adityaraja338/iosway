@@ -22,7 +22,7 @@ export function saveConfig(cfg) {
 }
 
 // Identifies this PC to the Mac, which only works with the PC it's paired with.
-// base64url can start with "-", which `devbridge-agent unpair <id>` would read as
+// base64url can start with "-", which `devbridge-host unpair <id>` would read as
 // an option, so draw again until it doesn't (as newToken does on the Mac).
 export function newClientId() {
   let id;

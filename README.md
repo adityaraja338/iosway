@@ -5,7 +5,7 @@ Work on your Expo app from a Windows PC and run it on the iOS Simulator of a Mac
 ```
 Windows PC                                   Mac
 ──────────                                   ───
-editor, Metro :8081, Android emulator,       devbridge-agent :7878
+editor, Metro :8081, Android emulator,       devbridge-host :7878
 backend                                        ├─ synced copy of your project
                                                ├─ npm/yarn/pnpm install (when lockfile changes)
 devbridge run ios ──── sync changed files ──▶  ├─ expo prebuild + pod install + xcodebuild
@@ -28,9 +28,9 @@ The Mac keeps the last three builds per project.
 On the Mac:
 
 - macOS 14 or newer
-- Xcode with an iOS simulator runtime (Xcode 26 or 27; Device Hub is supported). Install Xcode from the App Store yourself; `devbridge-agent setup` does the rest, including the runtime.
+- Xcode with an iOS simulator runtime (Xcode 26 or 27; Device Hub is supported). Install Xcode from the App Store yourself; `devbridge-host setup` does the rest, including the runtime.
 - Homebrew. The one-line installer below installs it if it's missing.
-- Node.js and CocoaPods come with the Homebrew formula. idb_companion, for the real-time simulator window, is installed by `devbridge-agent setup`.
+- Node.js and CocoaPods come with the Homebrew formula. idb_companion, for the real-time simulator window, is installed by `devbridge-host setup`.
 - Remote Login does not need to be enabled; the agent uses its own port
 
 On the Windows PC:
@@ -46,7 +46,7 @@ On the Windows PC:
 Install the agent with Homebrew:
 
 ```bash
-brew install adityaraja338/devbridge/devbridge-agent
+brew install adityaraja338/devbridge/devbridge-host
 ```
 
 Or use the one-line installer. It installs Homebrew if it's missing, then the agent, and runs the next three steps for you:
@@ -58,15 +58,15 @@ curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/i
 Check the Mac and fix what's missing:
 
 ```bash
-devbridge-agent setup
+devbridge-host setup
 ```
 
-Setup checks that Xcode is installed and selected for command-line builds, that its license is accepted and its first-launch components are installed, that an iOS simulator runtime and an iPhone simulator exist, that CocoaPods and idb_companion are installed, that the agent runs as a service, and that Wake for network access is on. It lists what it can fix and asks before it changes anything. Fixes that need your admin password are marked, and it asks for the password once. It asks separately before downloading the iOS runtime (about 8 GB) and before turning on Wake for network access. It's safe to run again: it only touches what's still missing. `devbridge-agent setup --check` shows what it would do and changes nothing.
+Setup checks that Xcode is installed and selected for command-line builds, that its license is accepted and its first-launch components are installed, that an iOS simulator runtime and an iPhone simulator exist, that CocoaPods and idb_companion are installed, that the agent runs as a service, and that Wake for network access is on. It lists what it can fix and asks before it changes anything. Fixes that need your admin password are marked, and it asks for the password once. It asks separately before downloading the iOS runtime (about 8 GB) and before turning on Wake for network access. It's safe to run again: it only touches what's still missing. `devbridge-host setup --check` shows what it would do and changes nothing.
 
 Start the agent, now and at every login (setup offers to do this too):
 
 ```bash
-brew services start devbridge-agent
+brew services start devbridge-host
 ```
 
 The agent runs as you, inside your logged-in session, not as a system daemon. That's deliberate: the simulator and code signing both need your session. Keep the Mac logged in (the screen can be locked or off), and never run `brew services` with `sudo`.
@@ -74,7 +74,7 @@ The agent runs as you, inside your logged-in session, not as a system daemon. Th
 Then pair your PC with a code (step 3):
 
 ```bash
-devbridge-agent pair
+devbridge-host pair
 ```
 
 It shows a 6-digit code to type into `devbridge pair` on the PC.
@@ -119,7 +119,7 @@ npm uninstall -g devbridge
 On the Mac:
 
 ```bash
-devbridge-agent pair
+devbridge-host pair
 ```
 
 It shows a 6-digit code. The code works once, for 2 minutes. Then, on the PC:
@@ -128,13 +128,13 @@ It shows a 6-digit code. The code works once, for 2 minutes. Then, on the PC:
 devbridge pair
 ```
 
-It looks for Macs on your network with Bonjour, lets you pick one if it finds several, and asks for the code. If it doesn't find your Mac, give the Mac's address instead: `devbridge pair 192.168.1.20`. You can also pass the code on the command line with `--code 482913`. Three wrong codes close pairing; run `devbridge-agent pair` again for a new code.
+It looks for Macs on your network with Bonjour, lets you pick one if it finds several, and asks for the code. If it doesn't find your Mac, give the Mac's address instead: `devbridge pair 192.168.1.20`. You can also pass the code on the command line with `--code 482913`. Three wrong codes close pairing; run `devbridge-host pair` again for a new code.
 
 There's no token to copy. Each PC gets its own token, and the Mac stores only a hash of it. If the Mac's address changes later, devbridge finds it again by itself.
 
-The Mac works with one PC at a time, the active one. Another PC paired with a code becomes the active one by itself when the active PC isn't connected. If it is connected, `devbridge pair` asks whether to take the Mac over (`--force` answers yes), and the other PC is disconnected with a message. `devbridge-agent pcs` on the Mac lists the paired PCs, and `devbridge-agent unpair <name>` removes one. On the PC, `devbridge unpair` forgets the Mac.
+The Mac works with one PC at a time, the active one. Another PC paired with a code becomes the active one by itself when the active PC isn't connected. If it is connected, `devbridge pair` asks whether to take the Mac over (`--force` answers yes), and the other PC is disconnected with a message. `devbridge-host pcs` on the Mac lists the paired PCs, and `devbridge-host unpair <name>` removes one. On the PC, `devbridge unpair` forgets the Mac.
 
-**PCs with devbridge 0.6.** A Mac upgraded from 0.6 keeps its old shared token until 0.8, so 0.6 PCs keep working. `devbridge-agent token` prints the command for them, and `devbridge-agent token --revoke` stops accepting the token. A 0.7 PC that still uses it gets its own token on its next command. Fresh installs have no shared token.
+**PCs with devbridge 0.6.** A Mac upgraded from 0.6 keeps its old shared token until 0.8, so 0.6 PCs keep working. `devbridge-host token` prints the command for them, and `devbridge-host token --revoke` stops accepting the token. A 0.7 PC that still uses it gets its own token on its next command. Fresh installs have no shared token.
 
 While `devbridge view`, `run ios`, `logs` or `stream-test` runs, the PC and the Mac exchange a heartbeat every second. If either side stops answering (cable pulled, Wi-Fi dropped, the Mac asleep, the agent stopped), the other notices within about 3 seconds. The window dims and says so, then reconnects by itself when the Mac is back. Terminal commands stop with an error. The Mac ends anything it was running for the PC, such as live views and log streams, but a native build in progress finishes and is cached.
 
@@ -165,31 +165,31 @@ Make sure your network is set to Private in Windows settings.
 
 | Command | What it does |
 |---|---|
-| `devbridge-agent setup` | Check this Mac and fix what's missing, after asking |
-| `devbridge-agent setup --check` | Only show what setup would fix |
-| `devbridge-agent setup --yes` | Fix without asking; add `--download` to also download the iOS runtime |
-| `devbridge-agent doctor` | Run every check and change nothing, including disk space, what happens after a restart, and whether Simulator or Device Hub is open |
-| `devbridge-agent status` | Whether the agent is running, its version, port, uptime, what started it, the log path, the active PC, the number of paired PCs, keep-awake, Bonjour and the active PC's tunnel |
-| `devbridge-agent pair` | Show a 6-digit code to type into `devbridge pair` on your PC. It works once, for 2 minutes (`--seconds N` for another length, up to 600). Ctrl+C closes pairing |
-| `devbridge-agent pcs` | List the paired PCs: which one is active, whether each has its own token or the shared one, and whether it's connected |
-| `devbridge-agent unpair <name>` | Unpair a PC by name or the start of its id (`--all` for every PC). It's disconnected and has to pair again |
-| `devbridge-agent token` | Print the shared token and pairing command for devbridge 0.6 PCs, on a Mac upgraded from 0.6. `--revoke` deletes the token |
-| `devbridge-agent serve` | Run the agent in this terminal (`--port N` for another port) |
-| `devbridge-agent install` | Without Homebrew: run the agent at login as a LaunchAgent (`--port N` for another port) |
-| `devbridge-agent uninstall` | Remove that LaunchAgent |
-| `devbridge-agent logs` | Show the last 50 lines of the agent's log (`-n N` for more, `-f` to keep following) |
-| `devbridge-agent clean` | Free disk space (see below) |
+| `devbridge-host setup` | Check this Mac and fix what's missing, after asking |
+| `devbridge-host setup --check` | Only show what setup would fix |
+| `devbridge-host setup --yes` | Fix without asking; add `--download` to also download the iOS runtime |
+| `devbridge-host doctor` | Run every check and change nothing, including disk space, what happens after a restart, and whether Simulator or Device Hub is open |
+| `devbridge-host status` | Whether the agent is running, its version, port, uptime, what started it, the log path, the active PC, the number of paired PCs, keep-awake, Bonjour and the active PC's tunnel |
+| `devbridge-host pair` | Show a 6-digit code to type into `devbridge pair` on your PC. It works once, for 2 minutes (`--seconds N` for another length, up to 600). Ctrl+C closes pairing |
+| `devbridge-host pcs` | List the paired PCs: which one is active, whether each has its own token or the shared one, and whether it's connected |
+| `devbridge-host unpair <name>` | Unpair a PC by name or the start of its id (`--all` for every PC). It's disconnected and has to pair again |
+| `devbridge-host token` | Print the shared token and pairing command for devbridge 0.6 PCs, on a Mac upgraded from 0.6. `--revoke` deletes the token |
+| `devbridge-host serve` | Run the agent in this terminal (`--port N` for another port) |
+| `devbridge-host install` | Without Homebrew: run the agent at login as a LaunchAgent (`--port N` for another port) |
+| `devbridge-host uninstall` | Remove that LaunchAgent |
+| `devbridge-host logs` | Show the last 50 lines of the agent's log (`-n N` for more, `-f` to keep following) |
+| `devbridge-host clean` | Free disk space (see below) |
 | `--json` | Machine-readable output for `pair`, `pcs`, `unpair`, `status`, `token`, `setup --check`, `doctor` and `clean` |
 
-`devbridge-agent clean` shows what it would delete and how much space that frees, then asks. It removes old builds (keeping the newest one per project), the build folders of projects not used in 14 days, and simulators whose runtime is gone. `--projects` also removes whole idle projects (the next run syncs and builds again), and `--xcode-derived-data` also empties `~/Library/Developer/Xcode/DerivedData`. `--keep-builds N` and `--idle-days N` change the limits, and `--dry-run` only shows the list. It won't run while a build or sync is going on, unless you add `--force`.
+`devbridge-host clean` shows what it would delete and how much space that frees, then asks. It removes old builds (keeping the newest one per project), the build folders of projects not used in 14 days, and simulators whose runtime is gone. `--projects` also removes whole idle projects (the next run syncs and builds again), and `--xcode-derived-data` also empties `~/Library/Developer/Xcode/DerivedData`. `--keep-builds N` and `--idle-days N` change the limits, and `--dry-run` only shows the list. It won't run while a build or sync is going on, unless you add `--force`.
 
 ### Without Homebrew
 
 You need Node.js 20 or newer. From a checkout of this repository on the Mac, run `npm install`, then:
 
 ```bash
-node bin/devbridge-agent.js setup
-node bin/devbridge-agent.js install
+node bin/devbridge-host.js setup
+node bin/devbridge-host.js install
 ```
 
 `install` adds a LaunchAgent (`~/Library/LaunchAgents/com.devbridge.agent.plist`) that starts the agent at login, and `uninstall` removes it. `install` refuses when Homebrew already manages the agent, since two agents would fight over the port.
@@ -198,22 +198,22 @@ node bin/devbridge-agent.js install
 
 Your token, pairing and build caches stay in `~/.devbridge`, so the PC doesn't need to pair again.
 
-1. `brew install adityaraja338/devbridge/devbridge-agent`.
-2. Remove the old `com.devbridge.agent` LaunchAgent: `devbridge-agent uninstall`. (A devbridge older than 0.6 can do the same with `devbridge uninstall-agent`; from 0.6 that command no longer works.)
-3. `devbridge-agent setup`.
+1. `brew install adityaraja338/devbridge/devbridge-host`.
+2. Remove the old `com.devbridge.agent` LaunchAgent: `devbridge-host uninstall`. (A devbridge older than 0.6 can do the same with `devbridge uninstall-agent`; from 0.6 that command no longer works.)
+3. `devbridge-host setup`.
 
-If you skip step 2, `setup` finds the old LaunchAgent once Homebrew manages the agent and offers to remove it. Then run `brew services restart devbridge-agent`, and `devbridge-agent status` should say it was started by brew.
+If you skip step 2, `setup` finds the old LaunchAgent once Homebrew manages the agent and offers to remove it. Then run `brew services restart devbridge-host`, and `devbridge-host status` should say it was started by brew.
 
-Since 0.6, `devbridge agent`, `devbridge install-agent`, `devbridge uninstall-agent` and `devbridge token` only say that the command runs on the Mac and how to install `devbridge-agent`, then exit with an error. Use the `devbridge-agent` commands above instead.
+Since 0.6, `devbridge agent`, `devbridge install-agent`, `devbridge uninstall-agent` and `devbridge token` only say that the command runs on the Mac and how to install `devbridge-host`, then exit with an error. Use the `devbridge-host` commands above instead.
 
 ### Keeping the Mac reachable
 
-- The agent keeps the Mac awake while a PC is connected and while a sync or build runs, and lets it sleep 2 minutes after the last one ends. `devbridge-agent status` shows it as Keep-awake.
+- The agent keeps the Mac awake while a PC is connected and while a sync or build runs, and lets it sleep 2 minutes after the last one ends. `devbridge-host status` shows it as Keep-awake.
 - This stops idle sleep only. A MacBook with its lid closed and no external display still sleeps.
 - Turn on Wake for network access (setup offers to), so the PC can reach the Mac while it sleeps.
 - When the Mac doesn't answer, devbridge sends it a Wake-on-LAN packet and waits up to 30 seconds. `devbridge wake` sends one by hand. This works only when the Mac is on Ethernet with Wake for network access on; a Mac on Wi-Fi usually doesn't wake this way. devbridge saves the Mac's Wake-on-LAN address when you pair, or with the next command while the Mac is awake.
 - The agent advertises the Mac on your network with Bonjour. If the Mac gets a new IP address, devbridge finds it again and saves the new address.
-- After a restart with FileVault on, the Mac waits at the unlock screen, and the agent starts only once you log in. Without FileVault, automatic login brings it back by itself. `devbridge-agent doctor` warns about both.
+- After a restart with FileVault on, the Mac waits at the unlock screen, and the agent starts only once you log in. Without FileVault, automatic login brings it back by itself. `devbridge-host doctor` warns about both.
 
 ## Daily use
 
@@ -343,27 +343,27 @@ To skip more files, add a `.devbridgeignore` file at the project root with one p
 
 ## Troubleshooting
 
-**Start with the Mac's own checks.** `devbridge-agent status` says whether the agent is running, and `devbridge-agent doctor` checks everything else. The agent's log is at `~/Library/Logs/devbridge-agent.log`; `devbridge-agent logs -f` follows it.
+**Start with the Mac's own checks.** `devbridge-host status` says whether the agent is running, and `devbridge-host doctor` checks everything else. The agent's log is at `~/Library/Logs/devbridge-agent.log`; `devbridge-host logs -f` follows it.
 
-**Updating the agent.** Run `brew upgrade devbridge-agent && brew services restart devbridge-agent`. `devbridge-agent status` tells you when the running agent is older than the installed one.
+**Updating the agent.** Run `brew upgrade devbridge-host && brew services restart devbridge-host`. `devbridge-host status` tells you when the running agent is older than the installed one.
 
-**"Another devbridge agent is already running."** Only one agent runs at a time, so a second one (say, `devbridge-agent serve` in a terminal while brew services runs it) says which one is running and exits. Use the running one, or stop it first (`brew services stop devbridge-agent`). If the port is used by another program instead, stop that program or give the agent another port with `--port`.
+**"Another devbridge agent is already running."** Only one agent runs at a time, so a second one (say, `devbridge-host serve` in a terminal while brew services runs it) says which one is running and exits. Use the running one, or stop it first (`brew services stop devbridge-host`). If the port is used by another program instead, stop that program or give the agent another port with `--port`.
 
-**The service doesn't start, or starts in the wrong place.** Never run `brew services` with `sudo`: the agent must run as you, in your login session. Starting it over SSH can also put it in a session without access to the screen, so run `brew services start devbridge-agent` from a terminal on the Mac's own desktop. `devbridge-agent doctor` reports when the service is loaded but not answering.
+**The service doesn't start, or starts in the wrong place.** Never run `brew services` with `sudo`: the agent must run as you, in your login session. Starting it over SSH can also put it in a session without access to the screen, so run `brew services start devbridge-host` from a terminal on the Mac's own desktop. `devbridge-host doctor` reports when the service is loaded but not answering.
 
 **The window stays on "waiting for the screen" in live mode.** Quit Device Hub or Simulator on the Mac; the window also tells you when it detects one of them. If that's not it, check `~/Library/Logs/devbridge-agent.log` on the Mac for lines starting with `live:`, which include idb_companion's own messages.
 
 **Touches don't land.** Make sure the Mac's agent and idb_companion are up to date (`brew upgrade idb-companion`), since Xcode releases change the input path. The agent log records each HID error.
 
-**Touches and typing do nothing in fallback mode.** idb_companion isn't installed on the Mac, or can't start. Run `devbridge-agent setup` on the Mac (or `brew install facebook/fb/idb-companion`), then restart the agent (`brew services restart devbridge-agent`).
+**Touches and typing do nothing in fallback mode.** idb_companion isn't installed on the Mac, or can't start. Run `devbridge-host setup` on the Mac (or `brew install facebook/fb/idb-companion`), then restart the agent (`brew services restart devbridge-host`).
 
 **The window shows no picture.** Run `devbridge stream-test` on Windows. It checks the fallback stream (simctl screenshots) without the window and prints what the Mac reports. The Mac logs every stream event to `~/Library/Logs/devbridge-agent.log`.
 
-**The window stays on "Connecting".** Run `devbridge doctor`, and make sure you're logged in on the Mac (the agent runs in your user session). On the Mac, `devbridge-agent status` shows whether the agent is running.
+**The window stays on "Connecting".** Run `devbridge doctor`, and make sure you're logged in on the Mac (the agent runs in your user session). On the Mac, `devbridge-host status` shows whether the agent is running.
 
-**`devbridge pair` says "No Mac found on this network."** Check that the agent runs on the Mac (`devbridge-agent status`) and that both machines are on the same network. Some networks, such as guest or office Wi-Fi, block the multicast that Bonjour uses. Then pair by address: `devbridge pair <mac-ip>`. `devbridge-agent pair` prints the Mac's address too.
+**`devbridge pair` says "No Mac found on this network."** Check that the agent runs on the Mac (`devbridge-host status`) and that both machines are on the same network. Some networks, such as guest or office Wi-Fi, block the multicast that Bonjour uses. Then pair by address: `devbridge pair <mac-ip>`. `devbridge-host pair` prints the Mac's address too.
 
-**"Pairing isn't open on the Mac…"** The code lasts 2 minutes and works once. Run `devbridge-agent pair` on the Mac for a new one. If it says the running agent is older, restart it: `brew services restart devbridge-agent`.
+**"Pairing isn't open on the Mac…"** The code lasts 2 minutes and works once. Run `devbridge-host pair` on the Mac for a new one. If it says the running agent is older, restart it: `brew services restart devbridge-host`.
 
 **"Metro on the PC didn't answer through the tunnel…"** Check that Metro is running on the PC (`npx expo start --dev-client`), then run `devbridge tunnel` to see the tunnel and its ports. `devbridge doctor` checks Metro through the tunnel from the Mac's side.
 
@@ -375,7 +375,7 @@ To skip more files, add a `.devbridgeignore` file at the project root with one p
 
 **"The Mac can't reach Metro."** This is direct mode (`--direct`, or a Mac agent older than 0.7). Check the firewall rule under [Direct mode](#direct-mode-optional), that Windows calls the network Private, and that Metro is running. `devbridge doctor` tests this from the Mac's side.
 
-**"The Mac can't reach Metro (EHOSTUNREACH)", but the app loads.** macOS's Local Network privacy is keeping the agent off your network (the simulator's apps have their own permission). This only matters in direct mode, where the Mac connects to the PC, and possibly for Bonjour; the tunnel doesn't need it. On the Mac, turn on **node** in System Settings › Privacy & Security › Local Network, then run `brew services restart devbridge-agent`. If `devbridge-agent doctor` says Bonjour failed, the same switch may fix it, and pairing by address works either way.
+**"The Mac can't reach Metro (EHOSTUNREACH)", but the app loads.** macOS's Local Network privacy is keeping the agent off your network (the simulator's apps have their own permission). This only matters in direct mode, where the Mac connects to the PC, and possibly for Bonjour; the tunnel doesn't need it. On the Mac, turn on **node** in System Settings › Privacy & Security › Local Network, then run `brew services restart devbridge-host`. If `devbridge-host doctor` says Bonjour failed, the same switch may fix it, and pairing by address works either way.
 
 **The app opens but shows the dev client launcher.** Metro probably wasn't reachable when it launched. Fix the connection, then run `devbridge run ios` again (it won't rebuild).
 
@@ -388,15 +388,15 @@ To skip more files, add a `.devbridgeignore` file at the project root with one p
 }
 ```
 
-Then run `brew services restart devbridge-agent`. Without Homebrew, you can instead run `DEVBRIDGE_EXTRA_PATH=$HOME/.rbenv/shims devbridge-agent install`, which puts it in the LaunchAgent and restarts the agent.
+Then run `brew services restart devbridge-host`. Without Homebrew, you can instead run `DEVBRIDGE_EXTRA_PATH=$HOME/.rbenv/shims devbridge-host install`, which puts it in the LaunchAgent and restarts the agent.
 
-**The Mac still freezes, or runs out of disk.** Run `devbridge-agent doctor`. Below about 25 GB free disk, macOS struggles to swap. `devbridge-agent clean` removes old builds, idle build folders and dead simulators; add `--xcode-derived-data` to also empty Xcode's own `~/Library/Developer/Xcode/DerivedData`. Old runtimes are removed in Xcode > Settings > Components. Keep Xcode's own window closed; devbridge doesn't need it.
+**The Mac still freezes, or runs out of disk.** Run `devbridge-host doctor`. Below about 25 GB free disk, macOS struggles to swap. `devbridge-host clean` removes old builds, idle build folders and dead simulators; add `--xcode-derived-data` to also empty Xcode's own `~/Library/Developer/Xcode/DerivedData`. Old runtimes are removed in Xcode > Settings > Components. Keep Xcode's own window closed; devbridge doesn't need it.
 
 **Something failed during a build.** The full log of every run is saved on the Mac, and its path is printed at the end of a failed run. The agent's own log is at `~/Library/Logs/devbridge-agent.log`.
 
 ## Security
 
-The agent can build and run code it receives, so treat a PC's pairing like a password. Each PC has its own token, which the Mac stores only as a hash, and you can unpair a PC on the Mac at any time (`devbridge-agent unpair`). A pairing code works once, for 2 minutes, and three wrong codes close pairing. The agent only allows one build or sync at a time, rejects requests without a valid token, and refuses file paths outside the project folder. The tunnel listens only on the Mac's own loopback, but other users logged in to the Mac can reach those ports while it runs. Traffic isn't encrypted yet, so use it on your home network only. To reach the Mac from outside, put both machines on Tailscale or WireGuard rather than opening the port on your router. See [SECURITY.md](SECURITY.md) for more.
+The agent can build and run code it receives, so treat a PC's pairing like a password. Each PC has its own token, which the Mac stores only as a hash, and you can unpair a PC on the Mac at any time (`devbridge-host unpair`). A pairing code works once, for 2 minutes, and three wrong codes close pairing. The agent only allows one build or sync at a time, rejects requests without a valid token, and refuses file paths outside the project folder. The tunnel listens only on the Mac's own loopback, but other users logged in to the Mac can reach those ports while it runs. Traffic isn't encrypted yet, so use it on your home network only. To reach the Mac from outside, put both machines on Tailscale or WireGuard rather than opening the port on your router. See [SECURITY.md](SECURITY.md) for more.
 
 ## Credits
 

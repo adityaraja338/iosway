@@ -31,7 +31,7 @@ export function pairCommand(addr, token, port) {
 // - adminToken: for the Mac-local /admin API, 24 random bytes (created at first start)
 // - bonjour: advertise with dns-sd (default true)
 // - token: the shared token. Kept on Macs upgraded from 0.6 for 0.7.x, never
-//   created on a fresh install, removed in 0.8 (devbridge-agent token --revoke).
+//   created on a fresh install, removed in 0.8 (devbridge-host token --revoke).
 // - extraPath (see readAgentConfigSafe)
 export function loadAgentConfig() {
   const file = agentConfigFile;

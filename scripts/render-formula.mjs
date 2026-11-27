@@ -1,4 +1,4 @@
-// Fills packaging/homebrew/devbridge-agent.rb.tmpl for a release.
+// Fills packaging/homebrew/devbridge-host.rb.tmpl for a release.
 //   node scripts/render-formula.mjs <url> <tgz-path> [out]
 // The version comes from package.json and the sha256 from the tgz. Writes to
 // `out`, or to stdout when it's omitted.
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const templateFile = path.join(root, 'packaging', 'homebrew', 'devbridge-agent.rb.tmpl');
+const templateFile = path.join(root, 'packaging', 'homebrew', 'devbridge-host.rb.tmpl');
 
 const [url, tgz, out] = process.argv.slice(2);
 if (!url || !tgz) {

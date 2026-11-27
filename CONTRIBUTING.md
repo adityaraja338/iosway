@@ -9,16 +9,16 @@ Expo is the only supported framework today. The project is young, so bug reports
 | Path | What's there |
 |---|---|
 | `src/agent/` | The Mac agent: HTTP and WebSocket server, sync, native builds, simulator control, live view. Since 0.7 also `clients.js` (the paired PCs and their tokens), `pairing.js` (the pairing code), `admin.js` (the Mac-local admin API), `tunnel.js` (the tunnel) and `bonjour.js` (advertising with `dns-sd`) |
-| `src/agent/cli.js` | The `devbridge-agent` command. Its subcommands live next to it: `setup.js` (setup and doctor), `checks.js` (what they check), `service.js` (`install`/`uninstall`), `clean.js`, `awake.js` (keep-awake), `paths.js`, `runtime.js` (the status file) and `macinfo.js` |
+| `src/agent/cli.js` | The `devbridge-host` command. Its subcommands live next to it: `setup.js` (setup and doctor), `checks.js` (what they check), `service.js` (`install`/`uninstall`), `clean.js`, `awake.js` (keep-awake), `paths.js`, `runtime.js` (the status file) and `macinfo.js` |
 | `src/client/` | The Node CLI's Windows side: pairing config, HTTP and session to the agent, sync |
 | `src/cli.js`, `bin/devbridge.js` | The Node `devbridge` command (deprecated on Windows; removed in 0.8) |
-| `bin/devbridge-agent.js` | The `devbridge-agent` command on the Mac |
+| `bin/devbridge-host.js` | The `devbridge-host` command on the Mac |
 | `Cargo.toml`, `Cargo.lock` | The Rust workspace: `crates/core`, `crates/cli` and `desktop`. Builds go to `target/` |
 | `crates/core/` | `devbridge-core`: the Rust client (config, pairing, doctor, session, sync, run, devices, and since 0.7 discovery, netif, wake, tunnel and tunnel_files). No Windows-only code |
 | `crates/cli/` | `devbridge-cli`, which builds `devbridge.exe`: the Node CLI's commands, flags and wording, plus the 0.7 ones (code pairing, `unpair`, `reverse`, `tunnel`, `wake`) |
 | `desktop/` | `devbridge-view`, the native Windows simulator window (`devbridge-view.exe`), built on the core |
 | `proto/` | `idb.proto`, copied from Meta's idb, for talking to idb_companion |
-| `packaging/` | The Homebrew formula template (`packaging/homebrew/devbridge-agent.rb.tmpl`), and the Windows installer and zip README (`packaging/windows/install.ps1`, `README.txt`) |
+| `packaging/` | The Homebrew formula template (`packaging/homebrew/devbridge-host.rb.tmpl`), and the Windows installer and zip README (`packaging/windows/install.ps1`, `README.txt`) |
 | `scripts/` | `test.mjs` (runs the tests), `render-formula.mjs` (fills the formula template for a release) and `client-golden.mjs` (what the Node sync sees, for the Rust golden tests) |
 | `install.sh` | The one-line Mac installer: Homebrew, the formula, setup, the service, pairing |
 | `docs/` | Protocol and design docs |
@@ -34,10 +34,10 @@ To try your changes on Windows, build with `cargo build --release -p devbridge-c
 On the Mac, run the agent from your checkout in a terminal:
 
 ```bash
-node bin/devbridge-agent.js serve
+node bin/devbridge-host.js serve
 ```
 
-Or run it at login from your checkout with `node bin/devbridge-agent.js install` (`uninstall` removes it). Stop a Homebrew-installed agent first (`brew services stop devbridge-agent`); only one agent runs at a time, and `install` refuses while Homebrew manages the agent.
+Or run it at login from your checkout with `node bin/devbridge-host.js install` (`uninstall` removes it). Stop a Homebrew-installed agent first (`brew services stop devbridge-host`); only one agent runs at a time, and `install` refuses while Homebrew manages the agent.
 
 ## Running tests
 
@@ -84,7 +84,7 @@ mkdir -p /tmp/db
 echo '{"xcodeSelected":false,"license":false,"podInstalled":false}' > /tmp/db/s.json
 DEVBRIDGE_FAKE_TOOLS=$PWD/test/fakes DEVBRIDGE_FAKE_STATE=/tmp/db/s.json \
   DEVBRIDGE_HOME=/tmp/db/h HOME=/tmp/db USERPROFILE=/tmp/db \
-  node bin/devbridge-agent.js setup --check
+  node bin/devbridge-host.js setup --check
 ```
 
 The fakes don't replace testing on a real Mac when your change touches builds, the simulator, the live view or the service.
@@ -114,12 +114,12 @@ Build the package and install it from a local tap:
 npm pack                                   # writes devbridge-<version>.tgz
 brew tap-new local/devbridge
 node scripts/render-formula.mjs "file://$PWD/devbridge-0.5.0.tgz" devbridge-0.5.0.tgz \
-  "$(brew --repository local/devbridge)/Formula/devbridge-agent.rb"
-brew install local/devbridge/devbridge-agent
-devbridge-agent --version
+  "$(brew --repository local/devbridge)/Formula/devbridge-host.rb"
+brew install local/devbridge/devbridge-host
+devbridge-host --version
 ```
 
-Use the version from `package.json` in the file names. Remove it afterwards with `brew uninstall devbridge-agent` and `brew untap local/devbridge`.
+Use the version from `package.json` in the file names. Remove it afterwards with `brew uninstall devbridge-host` and `brew untap local/devbridge`.
 
 ## Releasing
 

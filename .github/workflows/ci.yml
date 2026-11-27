@@ -91,7 +91,7 @@ jobs:
       # node and cocoapods. A local tap's own formula never comes from the API,
       # so the API being on doesn't change what is tested here.
       TAP: local/devbridge
-      FORMULA: local/devbridge/devbridge-agent
+      FORMULA: local/devbridge/devbridge-host
       AGENT_URL: http://127.0.0.1:7878
     steps:
       - uses: actions/checkout@v4
@@ -112,7 +112,7 @@ jobs:
       - name: npm pack
         run: |
           npm pack
-          TGZ="devbridge-$VERSION.tgz"
+          TGZ="devbridge-host-$VERSION.tgz"
           test -f "$TGZ"
           shasum -a 256 "$TGZ"
           echo "TGZ=$TGZ" >> "$GITHUB_ENV"
@@ -124,9 +124,9 @@ jobs:
           brew tap-new --no-git "$TAP"
           TAP_DIR="$(brew --repository "$TAP")"
           mkdir -p "$TAP_DIR/Formula"
-          node scripts/render-formula.mjs "file://$PWD/$TGZ" "$TGZ" "$TAP_DIR/Formula/devbridge-agent.rb"
-          cat "$TAP_DIR/Formula/devbridge-agent.rb"
-          cp "$TAP_DIR/Formula/devbridge-agent.rb" "$OUT/"
+          node scripts/render-formula.mjs "file://$PWD/$TGZ" "$TGZ" "$TAP_DIR/Formula/devbridge-host.rb"
+          cat "$TAP_DIR/Formula/devbridge-host.rb"
+          cp "$TAP_DIR/Formula/devbridge-host.rb" "$OUT/"
           echo "TAP_DIR=$TAP_DIR" >> "$GITHUB_ENV"
 
       # brew downloads file:// urls with curl like any other url. The formula has
@@ -148,16 +148,16 @@ jobs:
       - name: Installed layout and version
         run: |
           PREFIX="$(brew --prefix)"
-          ls -l "$PREFIX/opt/devbridge-agent/libexec/lib/node_modules/devbridge/bin/devbridge-agent.js"
-          ls -l "$PREFIX/opt/devbridge-agent/bin/"
-          command -v devbridge-agent
-          test "$(command -v devbridge-agent)" = "$PREFIX/bin/devbridge-agent"
+          ls -l "$PREFIX/opt/devbridge-host/libexec/lib/node_modules/devbridge-host/bin/devbridge-host.js"
+          ls -l "$PREFIX/opt/devbridge-host/bin/"
+          command -v devbridge-host
+          test "$(command -v devbridge-host)" = "$PREFIX/bin/devbridge-host"
           # The bin starts with `#!/usr/bin/env node`, so it runs under the first node
           # on PATH (setup-node's here, not necessarily brew's). Print both.
-          head -1 "$PREFIX/bin/devbridge-agent"
+          head -1 "$PREFIX/bin/devbridge-host"
           echo "node on PATH: $(command -v node) $(node --version); brew node: $("$(brew --prefix node)/bin/node" --version)"
-          GOT="$(devbridge-agent --version)"
-          echo "devbridge-agent --version: $GOT (package.json: $VERSION)"
+          GOT="$(devbridge-host --version)"
+          echo "devbridge-host --version: $GOT (package.json: $VERSION)"
           test "$GOT" = "$VERSION"
 
       # --check never changes anything: exit 0 = all ok, 2 = work left (the
@@ -166,7 +166,7 @@ jobs:
       - name: setup --check --json
         run: |
           code=0
-          devbridge-agent setup --check --json > "$OUT/setup.json" || code=$?
+          devbridge-host setup --check --json > "$OUT/setup.json" || code=$?
           cat "$OUT/setup.json"
           echo "exit code: $code"
           if [ "$code" != 0 ] && [ "$code" != 2 ]; then
@@ -187,7 +187,7 @@ jobs:
           ' "$OUT/setup.json"
 
       - name: doctor --json (advisory)
-        run: devbridge-agent doctor --json | tee "$OUT/doctor.json" || true
+        run: devbridge-host doctor --json | tee "$OUT/doctor.json" || true
 
       # ---- brew services --------------------------------------------------------
       # continue-on-error on this group: whether a hosted runner's launchd GUI
@@ -196,7 +196,7 @@ jobs:
       - name: brew services start, wait for /health
         continue-on-error: true
         run: |
-          brew services start devbridge-agent
+          brew services start devbridge-host
           for i in $(seq 1 60); do
             if curl -fsS "$AGENT_URL/health"; then
               echo
@@ -207,7 +207,7 @@ jobs:
           done
           echo "::error::The brew service did not answer /health within 60s"
           brew services list
-          launchctl print "gui/$(id -u)/homebrew.mxcl.devbridge-agent" || true
+          launchctl print "gui/$(id -u)/homebrew.mxcl.devbridge-host" || true
           tail -n 50 ~/Library/Logs/devbridge-agent.log || true
           exit 1
 
@@ -215,7 +215,7 @@ jobs:
         continue-on-error: true
         run: |
           code=0
-          devbridge-agent status --json | tee "$OUT/status.json" || code=$?
+          devbridge-host status --json | tee "$OUT/status.json" || code=$?
           echo "exit code: $code"
           test "$code" = 0
           node -e '
@@ -229,7 +229,7 @@ jobs:
       - name: The service plist
         continue-on-error: true
         run: |
-          PLIST=~/Library/LaunchAgents/homebrew.mxcl.devbridge-agent.plist
+          PLIST=~/Library/LaunchAgents/homebrew.mxcl.devbridge-host.plist
           cat "$PLIST"
           cp "$PLIST" "$OUT/"
           grep -q '<key>SuccessfulExit</key>' "$PLIST"
@@ -241,20 +241,20 @@ jobs:
         run: |
           if ! curl -fsS "$AGENT_URL/health" >/dev/null 2>&1; then
             echo "The service isn't answering, so a foreground agent is the first one."
-            nohup devbridge-agent serve > "$OUT/foreground-agent.log" 2>&1 &
+            nohup devbridge-host serve > "$OUT/foreground-agent.log" 2>&1 &
             echo $! > "$RUNNER_TEMP/foreground-agent.pid"
             for i in $(seq 1 30); do curl -fsS "$AGENT_URL/health" >/dev/null 2>&1 && break; sleep 1; done
             curl -fsS "$AGENT_URL/health"
             echo
           fi
           # macOS has no `timeout`, so watch the second agent by hand: it must exit by itself.
-          devbridge-agent serve > "$OUT/second-serve.txt" 2>&1 &
+          devbridge-host serve > "$OUT/second-serve.txt" 2>&1 &
           pid=$!
           for i in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
           if kill -0 "$pid" 2>/dev/null; then
             kill "$pid"
             cat "$OUT/second-serve.txt"
-            echo "::error::A second devbridge-agent serve was still running after 30s"
+            echo "::error::A second devbridge-host serve was still running after 30s"
             exit 1
           fi
           code=0
@@ -271,7 +271,7 @@ jobs:
       - name: brew services stop
         continue-on-error: true
         run: |
-          brew services stop devbridge-agent
+          brew services stop devbridge-host
           for i in $(seq 1 15); do
             curl -fsS "$AGENT_URL/health" >/dev/null 2>&1 || { echo "Stopped after ${i}s"; exit 0; }
             sleep 1
@@ -286,16 +286,16 @@ jobs:
       - name: install.sh against the local tap (advisory)
         continue-on-error: true
         env:
-          DEVBRIDGE_FORMULA: local/devbridge/devbridge-agent
+          DEVBRIDGE_FORMULA: local/devbridge/devbridge-host
           DEVBRIDGE_NO_SETUP: '1'
         run: |
           bash install.sh
-          devbridge-agent status
+          devbridge-host status
 
       - name: Stop the agent
         if: always()
         run: |
-          brew services stop devbridge-agent || true
+          brew services stop devbridge-host || true
           if [ -f "$RUNNER_TEMP/foreground-agent.pid" ]; then kill "$(cat "$RUNNER_TEMP/foreground-agent.pid")" || true; fi
 
       - name: Collect logs
@@ -420,10 +420,10 @@ jobs:
               failed=1
               echo "::error::e2e $t failed (exit $code)"
               ps -eo pid,ppid,pgid,rss,etime,args --forest | grep -E 'node|devbridge|e2e-' | grep -v grep | tee "e2e-out/$t.ps"
-              pkill -9 -f 'devbridge-agent.js|bin/devbridge.js|target/debug/devbridge|test/fakes/' || true
+              pkill -9 -f 'devbridge-host.js|bin/devbridge.js|target/debug/devbridge|test/fakes/' || true
             fi
           done
-          left=$(ps -eo pid,pgid,etime,args | grep -E 'test/fakes/|devbridge-agent.js' | grep -v grep || true)
+          left=$(ps -eo pid,pgid,etime,args | grep -E 'test/fakes/|devbridge-host.js' | grep -v grep || true)
           if [ -n "$left" ]; then echo "::warning::processes left running after the e2e tests"; echo "$left"; fi
           exit "$failed"
       - uses: actions/upload-artifact@v4
@@ -447,7 +447,7 @@ jobs:
       # The runner context isn't available in job-level env, so set these here.
       - name: Temp folders for the agent, the client and the app
         run: |
-          echo "DEVBRIDGE_HOME=$RUNNER_TEMP/devbridge-agent" >> "$GITHUB_ENV"
+          echo "DEVBRIDGE_HOME=$RUNNER_TEMP/devbridge-host" >> "$GITHUB_ENV"
           echo "DEVBRIDGE_CLIENT_HOME=$RUNNER_TEMP/devbridge-client" >> "$GITHUB_ENV"
           echo "APP_DIR=$RUNNER_TEMP/ci-app" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
@@ -470,7 +470,7 @@ jobs:
         run: |
           # Through setup's own fix (tap, trust the formula, install), so this job
           # also checks that it works on the runner's current Homebrew.
-          command -v idb_companion || node bin/devbridge-agent.js setup --only idb-companion --yes
+          command -v idb_companion || node bin/devbridge-host.js setup --only idb-companion --yes
           idb_companion --version
 
       - name: Create an Expo app with expo-dev-client
@@ -498,7 +498,7 @@ jobs:
           node -e "const fs = require('fs'), crypto = require('crypto');
             fs.writeFileSync(process.env.DEVBRIDGE_HOME + '/agent.json', JSON.stringify({
               token: 't' + crypto.randomBytes(24).toString('base64url'), port: Number(process.env.DEVBRIDGE_PORT) }));"
-          nohup node bin/devbridge-agent.js serve --port "$DEVBRIDGE_PORT" > "$RUNNER_TEMP/logs/agent.log" 2>&1 &
+          nohup node bin/devbridge-host.js serve --port "$DEVBRIDGE_PORT" > "$RUNNER_TEMP/logs/agent.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/agent.pid"
           for i in $(seq 1 60); do
             curl -sf "http://127.0.0.1:$DEVBRIDGE_PORT/health" && exit 0

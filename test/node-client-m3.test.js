@@ -57,7 +57,7 @@ describe('Node client on the shared token', () => {
   test('pair, devices, run ios', async () => {
     const paired = await cli(['pair', '127.0.0.1', agent.token, '--port', String(agent.port)]);
     assert.equal(paired.status, 0, paired.stderr);
-    assert.match(paired.stdout, /Paired with 127\.0\.0\.1 \(agent 0\.7\./);
+    assert.match(paired.stdout, /Paired with 127\.0\.0\.1 \(agent 0\.8\./);
     const cfg = readConfig();
     assert.equal(cfg.token, agent.token);
     assert.equal(cfg.tokenKind, undefined, 'the Node CLI never says what kind of token it saved');
@@ -185,7 +185,7 @@ describe('Node client once the shared token is revoked', () => {
   });
 });
 
-test('a new client id never starts with "-", so devbridge-agent unpair <id> reads it as the id', async () => {
+test('a new client id never starts with "-", so devbridge-host unpair <id> reads it as the id', async () => {
   const { newClientId } = await import('../src/client/config.js');
   for (let i = 0; i < 2000; i++) assert.match(newClientId(), /^[A-Za-z0-9_][A-Za-z0-9_-]{21}$/);
 });

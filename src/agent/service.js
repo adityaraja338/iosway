@@ -10,7 +10,7 @@ import { run, spawnTool } from './exec.js';
 import { LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, uid } from './paths.js';
 import { readStatus } from './runtime.js';
 
-const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-agent.js');
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-host.js');
 
 // Settings a user may have exported when running `install`; the service should
 // see the same ones, since launchd starts it with an almost empty environment.
@@ -102,7 +102,7 @@ export async function installCmd(args = []) {
   // Two services for one agent would fight over the port.
   if (installedViaBrew() || brewPlist()) {
     console.error(color.yellow('Homebrew manages this agent, so a separate LaunchAgent isn\'t needed.'));
-    console.error(`Start it with: ${color.cyan('brew services start devbridge-agent')}`);
+    console.error(`Start it with: ${color.cyan('brew services start devbridge-host')}`);
     return 1;
   }
 
@@ -125,7 +125,7 @@ export async function installCmd(args = []) {
   console.log(color.green('Agent installed and started. It starts again when you log in.'));
   console.log(`  LaunchAgent: ${file}`);
   console.log(`  Log:         ${LOG_FILE}`);
-  console.log(`\nNext, connect your PC: ${color.cyan('devbridge-agent pair')}`);
+  console.log(`\nNext, connect your PC: ${color.cyan('devbridge-host pair')}`);
   return 0;
 }
 
@@ -142,7 +142,7 @@ export async function uninstallCmd(args = []) {
     if (hadFile) console.log(`  Removed ${file}`);
   }
   if (brewPlist()) {
-    console.log(`Homebrew still manages an agent. Stop it with: ${color.cyan('brew services stop devbridge-agent')}`);
+    console.log(`Homebrew still manages an agent. Stop it with: ${color.cyan('brew services stop devbridge-host')}`);
   }
   return 0;
 }

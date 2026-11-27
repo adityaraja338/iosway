@@ -20,7 +20,7 @@ use support::{closed_port, hello, MockAgent, Reply, SessionPlan, Then};
 fn health(protocol: Option<i64>) -> impl Fn(&support::Request) -> Reply {
     move |req| match req.path.as_str() {
         "/health" => {
-            let mut v = json!({ "ok": true, "name": "devbridge-agent", "version": "9.0.0", "platform": "darwin" });
+            let mut v = json!({ "ok": true, "name": "devbridge-host", "version": "9.0.0", "platform": "darwin" });
             if let Some(p) = protocol {
                 v["protocol"] = json!(p);
             }
@@ -34,7 +34,7 @@ fn health(protocol: Option<i64>) -> impl Fn(&support::Request) -> Reply {
 async fn health_with_protocol_3_is_pc_too_old() {
     let agent = MockAgent::http(health(Some(3))).await;
     let h = Client::new(agent.config()).health().await.unwrap();
-    assert_eq!(h.name.as_deref(), Some("devbridge-agent"));
+    assert_eq!(h.name.as_deref(), Some("devbridge-host"));
     let problem = protocol_problem(&h).expect("a problem");
     assert_eq!(problem, pc_too_old(&h));
     assert_eq!(
@@ -544,7 +544,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Mismatch("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent".into())
+        Hello::Mismatch("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host".into())
     );
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
@@ -557,7 +557,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Mismatch("The Mac runs devbridge 9.9.9 (protocol -1). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent".into())
+        Hello::Mismatch("The Mac runs devbridge 9.9.9 (protocol -1). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host".into())
     );
 }
 
@@ -633,7 +633,7 @@ async fn upgrade_404_is_an_older_agent() {
     assert!(matches!(&e, Error::Refused(m) if m == OLDER_AGENT), "{e:?}");
     assert_eq!(
         e.to_string(),
-        "The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent"
+        "The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host"
     );
 }
 
@@ -770,7 +770,7 @@ async fn doctor_points_ehostunreach_at_local_network_and_timeouts_at_the_firewal
         ),
     ] {
         let agent = MockAgent::http(move |req| match req.path.split('?').next().unwrap() {
-            "/health" => Reply::json(200, json!({ "ok": true, "name": "devbridge-agent", "version": VERSION, "protocol": 1, "platform": "darwin" })),
+            "/health" => Reply::json(200, json!({ "ok": true, "name": "devbridge-host", "version": VERSION, "protocol": 1, "platform": "darwin" })),
             "/info" => Reply::json(200, json!({ "version": VERSION, "macos": "26.0", "arch": "arm64", "node": "v24", "memoryGB": 16, "freeMemoryGB": 4, "freeDiskGB": 100 })),
             "/probe" => Reply::json(200, json!({ "ok": false, "error": error })),
             _ => support::not_found(req),
@@ -840,7 +840,7 @@ fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::
         let path = req.path.split('?').next().unwrap_or_default();
         match (req.method.as_str(), path) {
             ("GET", "/health") => {
-                let mut v = json!({ "ok": true, "name": "devbridge-agent", "version": if m3 { "0.7.0" } else { "0.6.2" }, "platform": "darwin" });
+                let mut v = json!({ "ok": true, "name": "devbridge-host", "version": if m3 { "0.7.0" } else { "0.6.2" }, "platform": "darwin" });
                 if let Some(p) = protocol {
                     v["protocol"] = json!(p);
                 }
@@ -866,7 +866,7 @@ fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::
                     ),
                     "333333" => Reply::json(
                         403,
-                        json!({ "code": "pairing-closed", "error": "Pairing isn't open on the Mac. Run devbridge-agent pair on the Mac." }),
+                        json!({ "code": "pairing-closed", "error": "Pairing isn't open on the Mac. Run devbridge-host pair on the Mac." }),
                     ),
                     "444444" if body["force"] != true => Reply::json(
                         409,
@@ -1007,7 +1007,7 @@ async fn pair_with_code_errors_keep_their_codes() {
     assert_eq!(e.code(), Some("pairing-closed"));
     assert_eq!(
         e.to_string(),
-        "Pairing isn't open on the Mac. Run devbridge-agent pair on the Mac."
+        "Pairing isn't open on the Mac. Run devbridge-host pair on the Mac."
     );
     let e = pair_with_code(&store, code_request(agent.port, "444444", false))
         .await
@@ -1512,7 +1512,7 @@ async fn direct_host_uses_the_address_the_mac_reaches() {
         (json!({ "ok": true, "status": 200, "body": "packager-status:running" }), None),
         (
             json!({ "ok": false, "error": "connect EHOSTUNREACH 127.0.0.1:8099" }),
-            Some("The Mac can't reach Metro at http://127.0.0.1:8099 (connect EHOSTUNREACH 127.0.0.1:8099).\n  macOS keeps the agent off your network. On the Mac, turn on node in\n  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent"),
+            Some("The Mac can't reach Metro at http://127.0.0.1:8099 (connect EHOSTUNREACH 127.0.0.1:8099).\n  macOS keeps the agent off your network. On the Mac, turn on node in\n  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-host"),
         ),
         (
             json!({ "ok": false, "error": "connect ETIMEDOUT 127.0.0.1:8099" }),

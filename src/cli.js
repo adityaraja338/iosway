@@ -38,7 +38,7 @@ const lossGrace = () => new Promise((resolve) => setTimeout(resolve, 1500));
 
 const HELP = `devbridge ${VERSION} — use your Mac's iOS Simulator from Windows
 
-On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-agent (see README)
+On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-host (see README)
 
 On Windows (inside your Expo project):
   devbridge pair <mac-ip> <token>   Connect this PC to the Mac (the Mac works with one PC)
@@ -100,10 +100,10 @@ export async function main(argv) {
 
 // ---- Mac side -------------------------------------------------------------
 
-// The Mac agent is its own command (devbridge-agent, from Homebrew). The old
+// The Mac agent is its own command (devbridge-host, from Homebrew). The old
 // names only say where it went, on every platform (no forwarding since 0.6).
 function macCmd(cmd) {
-  console.error(color.red(`"devbridge ${cmd}" runs on the Mac. Install the agent there with: brew install adityaraja338/devbridge/devbridge-agent`));
+  console.error(color.red(`"devbridge ${cmd}" runs on the Mac. Install the agent there with: brew install adityaraja338/devbridge/devbridge-host`));
   process.exitCode = 1;
 }
 
@@ -165,7 +165,7 @@ async function doctorCmd(args) {
   if (info.cocoapods) ok(`CocoaPods ${info.cocoapods}`);
   else bad('CocoaPods not found on the Mac. Install it with: brew install cocoapods');
   if (info.idbCompanion) ok(`idb_companion found (real-time video and live touch)`);
-  else warn('idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-agent setup --only idb-companion');
+  else warn('idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-host setup --only idb-companion');
   if (info.hostApp) warn(`${info.hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`);
   ok(`Node ${info.node} on the Mac`);
   const mem = `${info.memoryGB} GB RAM, ${info.freeMemoryGB} GB free right now`;
@@ -191,7 +191,7 @@ async function doctorCmd(args) {
       // Windows Firewall drops packets, which times out instead.
       if (String(remote.error).includes('EHOSTUNREACH')) {
         console.log(color.dim('  macOS keeps the agent off your network. On the Mac, turn on node in'));
-        console.log(color.dim('  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent'));
+        console.log(color.dim('  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-host'));
       } else {
         console.log(color.dim('  Allow it in Windows Firewall (PowerShell as admin):'));
         console.log(color.dim(`  New-NetFirewallRule -DisplayName "Metro ${metroPort}" -Direction Inbound -Protocol TCP -LocalPort ${metroPort} -Action Allow -Profile Private`));

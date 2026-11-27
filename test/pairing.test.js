@@ -61,7 +61,7 @@ test('no window open: pairing-closed; a missing client id: 400', async () => {
   const res = await agent.pairWithCode({ code: '123456' });
   assert.equal(res.status, 403);
   assert.equal(res.body.code, 'pairing-closed');
-  assert.equal(res.body.error, 'Pairing isn\'t open on the Mac. Run devbridge-agent pair on the Mac.');
+  assert.equal(res.body.error, 'Pairing isn\'t open on the Mac. Run devbridge-host pair on the Mac.');
   const bad = await api(agent.port, 'POST', '/pair/code', { json: { code: '123456' } });
   assert.equal(bad.status, 400);
 });

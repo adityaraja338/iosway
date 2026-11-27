@@ -65,7 +65,9 @@ A stream that needs a change in a file it doesn't own writes it down under "Hand
 - [ ] **Step 4:** `npm test && cargo test --workspace --exclude devbridge-view` → PASS (the window crate only builds on Windows until stream C).
 - [ ] **Step 5:** Commit `rename: devbridge-agent is now devbridge-host (0.8.0)`.
 
-### Task 0.2: Remove the Node client and the 0.6 shared token
+### Task 0.2 (moved to Phase 2, Task 2.0): Remove the Node client and the 0.6 shared token
+
+Phase 0 only takes the Node client out of the npm package (`files` lists `src/agent/`, `src/common.js` and the host bins; no `devbridge` bin), which is what avoids the clash with the Rust `devbridge`. Deleting `src/client/`, `src/cli.js`, `bin/devbridge.js` and the shared token waits for Phase 2, because `crates/cli/tests/e2e.rs` (owned by Phase 2) compares every transcript against the Node client and must be rewritten in the same change. The steps below are Task 2.0's.
 
 **Files:**
 - Delete: `src/client/`, `bin/devbridge.js`, `src/cli.js` (move anything the host still imports from it into `src/common.js` first), `test/node-client-m3.test.js`, `test/migration.test.js` if it only covers the client
@@ -79,7 +81,7 @@ A stream that needs a change in a file it doesn't own writes it down under "Hand
 - [ ] **Step 3:** `npm test` → FAIL.
 - [ ] **Step 4:** Delete and modify as listed.
 - [ ] **Step 5:** `npm test && cargo test --workspace --exclude devbridge-view` → PASS; `grep -rn "src/client\|bin/devbridge.js" --exclude-dir={node_modules,target,.git} .` → only history docs.
-- [ ] **Step 6:** Commit `0.8: remove the Node client and the shared token`, merge `v08-rename` into `main` (fast-forward), then start streams A–D from that commit.
+- [ ] **Step 6:** Commit `0.8: remove the Node client and the shared token` (in Phase 2, before Task 2.1).
 
 ---
 

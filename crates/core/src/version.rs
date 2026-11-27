@@ -58,10 +58,10 @@ fn version_of(msg: &Health) -> &str {
     msg.version.as_deref().unwrap_or("undefined")
 }
 
-/// "The Mac runs devbridge {version} (protocol {n}). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent"
+/// "The Mac runs devbridge {version} (protocol {n}). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host"
 pub fn mac_too_old(msg: &Health) -> String {
     format!(
-        "The Mac runs devbridge {} (protocol {}). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent",
+        "The Mac runs devbridge {} (protocol {}). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host",
         version_of(msg),
         agent_protocol(msg)
     )
@@ -147,7 +147,7 @@ mod tests {
         );
         assert_eq!(
             mac_too_old(&health(json!({ "ok": true }))),
-            "The Mac runs devbridge undefined (protocol 0). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent"
+            "The Mac runs devbridge undefined (protocol 0). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host"
         );
     }
 
@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn protocol_problem_table() {
         let mac = |v: &str, p: i64| {
-            format!("The Mac runs devbridge {v} (protocol {p}). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent")
+            format!("The Mac runs devbridge {v} (protocol {p}). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host")
         };
         let pc = |p: i64| {
             format!("This PC runs devbridge {VERSION} but the Mac expects protocol {p}. Update devbridge on this PC.")

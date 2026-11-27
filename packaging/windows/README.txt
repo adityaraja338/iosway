@@ -29,7 +29,7 @@ Or by hand: put this folder anywhere you like and add it to your user PATH
 
 Pair with the Mac
 -----------------
-On the Mac, run `devbridge-agent pair`. It shows a 6-digit code that works
+On the Mac, run `devbridge-host pair`. It shows a 6-digit code that works
 once, for 2 minutes. Then, in a new terminal on this PC:
 
     devbridge pair

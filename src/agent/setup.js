@@ -1,4 +1,4 @@
-// `devbridge-agent setup` (check, then fix what it can) and `doctor` (check only).
+// `devbridge-host setup` (check, then fix what it can) and `doctor` (check only).
 // The checks themselves live in checks.js.
 import readline from 'node:readline';
 import { parseArgs } from 'node:util';
@@ -7,8 +7,8 @@ import { CHECKS, checkById, newContext, publicResult, runCheck, runChecks, selec
 import { runInteractive } from './exec.js';
 import { uid } from './paths.js';
 
-const USAGE = 'Usage: devbridge-agent setup [--check] [--yes] [--download] [--only ids] [--skip ids] [--json]';
-const DOCTOR_USAGE = 'Usage: devbridge-agent doctor [--json]';
+const USAGE = 'Usage: devbridge-host setup [--check] [--yes] [--download] [--only ids] [--skip ids] [--json]';
+const DOCTOR_USAGE = 'Usage: devbridge-host doctor [--json]';
 const ROOT_REFUSAL = "Don't run setup with sudo; it asks when it needs to.";
 
 const SYMBOL = {
@@ -128,7 +128,7 @@ export async function setupCmd(args = []) {
     printJson(results);
     return pending(results).length ? 2 : 0;
   }
-  console.log(color.bold(`devbridge-agent setup ${VERSION}\n`));
+  console.log(color.bold(`devbridge-host setup ${VERSION}\n`));
   printResults(results);
 
   const fixable = results.filter((r) => r.status !== 'ok' && r.fix);
@@ -145,7 +145,7 @@ export async function setupCmd(args = []) {
   fixable.forEach((r, i) => console.log(`  ${String(i + 1).padStart(2)}. ${fixLine(r)}`));
   if (checkOnly) {
     if (!opts.check) console.log(color.dim('\n(No terminal to ask in, so nothing was changed.)'));
-    console.log(`\nRun ${color.cyan('devbridge-agent setup')} to apply them${fixable.some((r) => checkById(r.id).fix.slow) ? `, or ${color.cyan('devbridge-agent setup --yes --download')} to apply them all without asking` : ''}.`);
+    console.log(`\nRun ${color.cyan('devbridge-host setup')} to apply them${fixable.some((r) => checkById(r.id).fix.slow) ? `, or ${color.cyan('devbridge-host setup --yes --download')} to apply them all without asking` : ''}.`);
     return 2;
   }
 
@@ -245,7 +245,7 @@ export async function setupCmd(args = []) {
     console.log(color.yellow('Still to do:'));
     printResults(left);
     if (left.some((r) => r.id === 'ios-runtime') && !approved.has('ios-runtime')) {
-      console.log(`\nTo download the iOS runtime: ${color.cyan('devbridge-agent setup --yes --download')}`);
+      console.log(`\nTo download the iOS runtime: ${color.cyan('devbridge-host setup --yes --download')}`);
     }
     return 2;
   }
@@ -264,14 +264,14 @@ export async function doctorCmd(args = []) {
     printJson(results);
     return code;
   }
-  console.log(color.bold(`devbridge-agent doctor ${VERSION}\n`));
+  console.log(color.bold(`devbridge-host doctor ${VERSION}\n`));
   printResults(results, { hints: true });
   const fails = results.filter((r) => r.status === 'fail').length;
   const warns = results.filter((r) => r.status === 'warn').length;
   console.log('');
   if (fails) {
     const fixable = results.some((r) => r.status !== 'ok' && r.fix && checkById(r.id).in.includes('setup'));
-    console.log(color.red(`✗ ${fails} problem${fails === 1 ? '' : 's'}${warns ? ` and ${warns} warning${warns === 1 ? '' : 's'}` : ''}.${fixable ? ' Run devbridge-agent setup to fix what it can.' : ''}`));
+    console.log(color.red(`✗ ${fails} problem${fails === 1 ? '' : 's'}${warns ? ` and ${warns} warning${warns === 1 ? '' : 's'}` : ''}.${fixable ? ' Run devbridge-host setup to fix what it can.' : ''}`));
   } else if (warns) {
     console.log(color.yellow(`! Working, with ${warns} warning${warns === 1 ? '' : 's'}.`));
   } else {

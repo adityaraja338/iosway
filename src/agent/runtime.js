@@ -1,10 +1,10 @@
-// agent-status.json: what the running agent tells `devbridge-agent status`,
+// agent-status.json: what the running agent tells `devbridge-host status`,
 // `serve` and the checks (pid, port, version, busy, ...). Only the agent writes it.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { DEFAULT_PORT } from '../common.js';
-import { STATUS_FILE } from './paths.js';
+import { HOST_NAMES, STATUS_FILE } from './paths.js';
 import { readAgentConfigSafe } from './state.js';
 
 // Writes are batched: the first writeStatus() after a flush schedules one write
@@ -132,4 +132,4 @@ export function agentHealth(port = agentPort(), timeoutMs = 1500) {
   });
 }
 
-export const isAgentHealth = (h) => h?.status === 200 && h.name === 'devbridge-agent';
+export const isAgentHealth = (h) => h?.status === 200 && HOST_NAMES.includes(h.name);

@@ -65,12 +65,13 @@ test('npm pack ships the bins, proto and agent code, and nothing from desktop/, 
   assert.equal(res.status, 0, res.stderr);
   const [info] = JSON.parse(res.stdout.slice(res.stdout.indexOf('[')));
   const files = info.files.map((f) => f.path.replaceAll('\\', '/'));
-  for (const want of ['bin/devbridge-agent.js', 'bin/devbridge.js', 'proto/idb.proto', 'src/agent/recipes/expo.js', 'package.json']) {
+  for (const want of ['bin/devbridge-host.js', 'bin/devbridge-agent.js', 'proto/idb.proto', 'src/agent/recipes/expo.js', 'package.json']) {
     assert.ok(files.includes(want), `${want} missing from the package`);
   }
   const unwanted = files.filter((f) => /^(desktop|test|docs|crates|target|\.cargo|packaging\/windows)\/|^Cargo\./.test(f));
   assert.deepEqual(unwanted, []);
-  assert.equal(info.filename, `devbridge-${VERSION}.tgz`);
+  assert.deepEqual(files.filter((f) => f === 'bin/devbridge.js' || f.startsWith('src/client/') || f === 'src/cli.js'), [], 'the Node client is not in the host package');
+  assert.equal(info.filename, `devbridge-host-${VERSION}.tgz`);
 });
 
 test('render-formula.mjs fills every placeholder with the version, url and sha256', () => {
@@ -80,7 +81,7 @@ test('render-formula.mjs fills every placeholder with the version, url and sha25
     fs.writeFileSync(tgz, crypto.randomBytes(1024));
     const sha = crypto.createHash('sha256').update(fs.readFileSync(tgz)).digest('hex');
     const url = `https://example.com/download/v${VERSION}/devbridge-${VERSION}.tgz`;
-    const out = path.join(tmp, 'devbridge-agent.rb');
+    const out = path.join(tmp, 'devbridge-host.rb');
 
     execFileSync(process.execPath, [path.join(root, 'scripts', 'render-formula.mjs'), url, tgz, out]);
     const rb = fs.readFileSync(out, 'utf8');
@@ -88,7 +89,7 @@ test('render-formula.mjs fills every placeholder with the version, url and sha25
     assert.ok(rb.includes(`url "${url}"`));
     assert.ok(rb.includes(`sha256 "${sha}"`));
     assert.ok(rb.includes(VERSION));
-    assert.match(rb, /^class DevbridgeAgent < Formula$/m);
+    assert.match(rb, /^class DevbridgeHost < Formula$/m);
 
     // Without `out` it writes to stdout.
     const stdout = execFileSync(process.execPath, [path.join(root, 'scripts', 'render-formula.mjs'), url, tgz], { encoding: 'utf8' });
@@ -98,7 +99,19 @@ test('render-formula.mjs fills every placeholder with the version, url and sha25
   }
 });
 
-test('bin/devbridge-agent.js --version prints the version', () => {
-  const out = execFileSync(process.execPath, [path.join(root, 'bin', 'devbridge-agent.js'), '--version'], { encoding: 'utf8' });
+test('bin/devbridge-host.js --version prints the version', () => {
+  const out = execFileSync(process.execPath, [path.join(root, 'bin', 'devbridge-host.js'), '--version'], { encoding: 'utf8' });
   assert.equal(out.trim(), VERSION);
+});
+
+test('package bins: devbridge-host, dbh, and the devbridge-agent shim', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.deepEqual(pkg.bin, { 'devbridge-host': 'bin/devbridge-host.js', dbh: 'bin/devbridge-host.js', 'devbridge-agent': 'bin/devbridge-agent.js' });
+});
+
+test('devbridge-agent shim says it was renamed and forwards', () => {
+  const r = spawnSync(process.execPath, [path.join(root, 'bin', 'devbridge-agent.js'), '--version'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr.split('\n')[0], 'devbridge-agent is now devbridge-host. This name goes away in 0.9.');
+  assert.equal(r.stdout.trim(), VERSION);
 });

@@ -1,4 +1,4 @@
-// Runs `devbridge-agent clean` in its own process, so agentHome and the other
+// Runs `devbridge-host clean` in its own process, so agentHome and the other
 // import-time paths pick up the env the test set. Arguments go to cleanCmd().
 // With CLEAN_GUARD=<JSON array of [target, roots|null]> it instead prints, one
 // line per pair, what assertSafePath does: {"ok":path} or {"error":message}

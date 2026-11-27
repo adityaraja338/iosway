@@ -90,7 +90,7 @@ export function metroWarning(devServerUrl, error, tunnel) {
   // EHOSTUNREACH is macOS's Local Network privacy blocking this agent (the
   // simulator's apps may still get through); Windows Firewall times out instead.
   return String(error).includes('EHOSTUNREACH')
-    ? `The Mac can't reach Metro at ${devServerUrl} (${error}): macOS keeps the agent off your network. On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent`
+    ? `The Mac can't reach Metro at ${devServerUrl} (${error}): macOS keeps the agent off your network. On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-host`
     : `The Mac can't reach Metro at ${devServerUrl} (${error}). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`;
 }
 

@@ -262,7 +262,7 @@ impl Config {
 /// A new client id in Node's format: 16 random bytes, base64url without padding
 /// (22 characters), like `crypto.randomBytes(16).toString('base64url')`.
 pub fn new_client_id() -> String {
-    // base64url can start with "-", which `devbridge-agent unpair <id>` would
+    // base64url can start with "-", which `devbridge-host unpair <id>` would
     // read as an option, so draw again until it doesn't (as Node's newClientId).
     loop {
         let mut bytes = [0u8; 16];

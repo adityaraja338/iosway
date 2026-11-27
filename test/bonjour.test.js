@@ -15,7 +15,7 @@ import { startTestAgent } from './helpers/agent.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeDnsSd = path.join(here, 'fakes', 'dns-sd.js');
-const agentBin = path.join(here, '..', 'bin', 'devbridge-agent.js');
+const agentBin = path.join(here, '..', 'bin', 'devbridge-host.js');
 
 let agent;
 let stateFile;

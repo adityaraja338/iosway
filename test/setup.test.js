@@ -1,4 +1,4 @@
-// devbridge-agent setup and doctor (src/agent/setup.js, checks.js) against the
+// devbridge-host setup and doctor (src/agent/setup.js, checks.js) against the
 // fake Mac tools in test/fakes/. Each run is a child process (modules read
 // DEVBRIDGE_HOME and HOME at import), with its own fake state and call log.
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ const runner = path.join(here, 'helpers', 'run-setup.mjs');
 const fakesDir = path.join(here, 'fakes');
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-setup-'));
 
-const BREW_JOB = { 'sh.brew.devbridge-agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/sh.brew.devbridge-agent.plist', pid: 41000 } };
+const BREW_JOB = { 'sh.brew.devbridge-host': { domain: 'gui/501', plist: '~/Library/LaunchAgents/sh.brew.devbridge-host.plist', pid: 41000 } };
 const FRESH = {
   xcodeSelected: false, license: false, firstLaunch: false, runtime: false,
   podInstalled: false, idbInstalled: false, devices: {}, womp: 0,
@@ -31,7 +31,7 @@ const servers = [];
 before(async () => {
   const agent = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, name: 'devbridge-agent', version: VERSION, protocol: 1 }));
+    res.end(JSON.stringify({ ok: true, name: 'devbridge-host', version: VERSION, protocol: 1 }));
   });
   const dead = net.createServer((sock) => sock.destroy());
   for (const s of [agent, dead]) {
@@ -317,7 +317,7 @@ test('doctor: under 25 GB free warns and points at clean', async () => {
   const c = byId(json(res));
   assert.equal(c.disk.status, 'warn');
   assert.match(c.disk.detail, /Only 10 GB free/);
-  assert.match(c.disk.manual, /devbridge-agent clean/);
+  assert.match(c.disk.manual, /devbridge-host clean/);
 });
 
 test('doctor: no agent running is a service fail and exit 1', async () => {
@@ -326,8 +326,8 @@ test('doctor: no agent running is a service fail and exit 1', async () => {
   const c = byId(json(res));
   assert.equal(c.service.status, 'fail');
   assert.match(c.service.detail, /not running/);
-  // From a checkout (not the brew Cellar) the fix is devbridge-agent install, by node's full path.
-  assert.deepEqual(c.service.fix.commands, [[process.execPath, path.resolve(here, '..', 'bin', 'devbridge-agent.js'), 'install']]);
+  // From a checkout (not the brew Cellar) the fix is devbridge-host install, by node's full path.
+  assert.deepEqual(c.service.fix.commands, [[process.execPath, path.resolve(here, '..', 'bin', 'devbridge-host.js'), 'install']]);
   assert.equal(c['agent-version'].status, 'skipped');
 });
 
@@ -335,7 +335,7 @@ test('doctor: the old LaunchAgent next to the brew one warns, with a fix that re
   const m = mac();
   const dir = path.join(m.home, 'Library', 'LaunchAgents');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'sh.brew.devbridge-agent.plist'), '<plist/>');
+  fs.writeFileSync(path.join(dir, 'sh.brew.devbridge-host.plist'), '<plist/>');
   fs.writeFileSync(path.join(dir, 'com.devbridge.agent.plist'), '<plist/>');
   const c = byId(json(await m.run('doctor', ['--json'])));
   assert.equal(c['legacy-agent'].status, 'warn');
@@ -349,11 +349,11 @@ test('doctor: brew services loaded but nothing answering is fixed with a restart
   const c = byId(json(res));
   assert.equal(c.service.status, 'fail');
   assert.match(c.service.detail, /loaded but nothing answers/);
-  assert.deepEqual(c.service.fix.commands, [['brew', 'services', 'restart', 'devbridge-agent']]);
+  assert.deepEqual(c.service.fix.commands, [['brew', 'services', 'restart', 'devbridge-host']]);
 });
 
 test('doctor: a brew service under the older homebrew.mxcl. label counts as a service too', async () => {
-  const old = { 'homebrew.mxcl.devbridge-agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/homebrew.mxcl.devbridge-agent.plist', pid: 41000 } };
+  const old = { 'homebrew.mxcl.devbridge-host': { domain: 'gui/501', plist: '~/Library/LaunchAgents/homebrew.mxcl.devbridge-host.plist', pid: 41000 } };
   const res = await mac({ launchctl: old, brewLabelPrefix: 'homebrew.mxcl.' }).run('doctor', ['--json']);
   const c = byId(json(res));
   assert.equal(c.service.status, 'ok', c.service.detail);

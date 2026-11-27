@@ -168,9 +168,9 @@ fn apply_rotation(cfg: &mut Config, r: &RotateResponse, health: &Health) {
     }
 }
 
-/// "The Mac runs devbridge {v}, which pairs with a token. Update it on the Mac (brew upgrade devbridge-agent && brew services restart devbridge-agent), or pair with: devbridge pair <mac-ip> <token> (devbridge-agent token on the Mac prints it)."
+/// "The Mac runs devbridge {v}, which pairs with a token. Update it on the Mac (brew upgrade devbridge-host && brew services restart devbridge-host), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it)."
 pub fn pairs_with_a_token(version: &str) -> String {
-    format!("The Mac runs devbridge {version}, which pairs with a token. Update it on the Mac (brew upgrade devbridge-agent && brew services restart devbridge-agent), or pair with: devbridge pair <mac-ip> <token> (devbridge-agent token on the Mac prints it).")
+    format!("The Mac runs devbridge {version}, which pairs with a token. Update it on the Mac (brew upgrade devbridge-host && brew services restart devbridge-host), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).")
 }
 
 /// Pairs with a code:
@@ -244,7 +244,7 @@ pub struct Unpaired {
     /// already forgotten this PC: "Unpaired from {mac_name}. Run
     /// devbridge pair to pair again." False when it couldn't be reached and only
     /// this PC forgot it: "Forgot {mac_name} on this PC; the Mac still lists it
-    /// (devbridge-agent unpair on the Mac removes it)."
+    /// (devbridge-host unpair on the Mac removes it)."
     pub mac_forgot: bool,
 }
 

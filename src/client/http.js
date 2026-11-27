@@ -12,7 +12,7 @@ export const CLIENT_PROTOCOL = 1;
 // The protocol an agent reports in /health or the session hello. Agents from
 // before versioning report none and count as 0.
 export const agentProtocol = (msg) => (Number.isInteger(msg.protocol) ? msg.protocol : 0);
-export const macTooOld = (msg) => `The Mac runs devbridge ${msg.version} (protocol ${agentProtocol(msg)}). Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent`;
+export const macTooOld = (msg) => `The Mac runs devbridge ${msg.version} (protocol ${agentProtocol(msg)}). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host`;
 const pcTooOld = (msg) => `This PC runs devbridge ${VERSION} but the Mac expects protocol ${agentProtocol(msg)}. Update devbridge on this PC.`;
 
 // Null when this PC can work with the agent. Protocol 0 agents are still used
@@ -74,7 +74,7 @@ export async function requestJson(cfg, method, pathname, opts) {
 
 // What "devbridge pair" means for this CLI, which can't pair with a code (M3).
 const CODE_PAIRING = 'This Node CLI can\'t pair with a code. Install devbridge.exe and run devbridge pair: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
-const SHARED_PAIRING = 'With this Node CLI: devbridge pair <mac-ip> <token> [--force] (devbridge-agent token on the Mac prints the token).';
+const SHARED_PAIRING = 'With this Node CLI: devbridge pair <mac-ip> <token> [--force] (devbridge-host token on the Mac prints the token).';
 
 // The agent's 0.7 refusals tell the PC to run "devbridge pair", which is
 // devbridge.exe's pairing (with a code). Says what that means for this CLI.

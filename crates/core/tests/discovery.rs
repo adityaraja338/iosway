@@ -160,7 +160,7 @@ async fn health_server(id: &str) -> u16 {
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = tcp.local_addr().unwrap().port();
     let body = serde_json::json!({
-        "ok": true, "name": "devbridge-agent", "version": "0.7.1", "protocol": 2,
+        "ok": true, "name": "devbridge-host", "version": "0.7.1", "protocol": 2,
         "protocolMin": 1, "protocolMax": 2, "agentId": id, "platform": "darwin"
     })
     .to_string();

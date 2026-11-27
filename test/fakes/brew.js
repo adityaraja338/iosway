@@ -71,7 +71,7 @@ switch (args[0]) {
     fail(`unsupported brew ${args.join(' ')}`);
 }
 
-function services(cmd, name = 'devbridge-agent', json = false) {
+function services(cmd, name = 'devbridge-host', json = false) {
   const prefix = readState().brewLabelPrefix;
   const label = `${prefix}${name}`;
   const file = `~/Library/LaunchAgents/${label}.plist`;
@@ -99,8 +99,8 @@ function services(cmd, name = 'devbridge-agent', json = false) {
       console.log(`==> Successfully started \`${name}\` (label: ${label})`);
       break;
     case 'list': case undefined: {
-      // devbridge-agent is always listed (it's the installed formula), plus any other started service.
-      const names = new Set(['devbridge-agent', ...Object.keys(loaded).filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length))]);
+      // devbridge-host is always listed (it's the installed formula), plus any other started service.
+      const names = new Set(['devbridge-host', ...Object.keys(loaded).filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length))]);
       const rows = [...names].map((n) => {
         const job = loaded[`${prefix}${n}`];
         return { name: n, status: job ? 'started' : 'none', user: job ? 'adi' : null, file: job ? `~/Library/LaunchAgents/${prefix}${n}.plist` : null, pid: job?.pid ?? null };

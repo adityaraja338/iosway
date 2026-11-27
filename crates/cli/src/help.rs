@@ -10,11 +10,11 @@ pub fn help() -> String {
     format!(
         "devbridge {VERSION} — use your Mac's iOS Simulator from Windows
 
-On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-agent (see README)
+On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-host (see README)
 
 On Windows (inside your Expo project):
   devbridge pair                    Find the Mac on this network and pair with the code that
-                                    \"devbridge-agent pair\" shows on the Mac
+                                    \"devbridge-host pair\" shows on the Mac
   devbridge pair <mac-ip>           The same, for the Mac at this address
       --code <digits>               Give the code here instead of typing it
       --force                       Take the Mac over even if another PC is using it

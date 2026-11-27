@@ -1,4 +1,4 @@
-// What `devbridge-agent setup` and `doctor` look at. Each check only probes the
+// What `devbridge-host setup` and `doctor` look at. Each check only probes the
 // Mac; it never changes anything. A fix is data (the commands to run and
 // whether they need sudo), and setup.js decides whether to run it.
 //
@@ -14,11 +14,11 @@ import { VERSION } from '../common.js';
 import { run } from './exec.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
-import { BREW_LABELS, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, isBrewLabel, isMac, uid } from './paths.js';
+import { BREW_LABELS, HOST_NAMES, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, isBrewLabel, isMac, uid } from './paths.js';
 import { agentHealth as health, agentPort, readStatus } from './runtime.js';
 import { listDevices } from './sim.js';
 
-const AGENT_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-agent.js');
+const AGENT_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-host.js');
 const MIN_MACOS = 14;
 const MIN_NODE = 20;
 const LOW_DISK_GB = 25;
@@ -156,7 +156,7 @@ export const CHECKS = [
     level: 'fail',
     async check() {
       const major = Number(process.versions.node.split('.')[0]);
-      if (major < MIN_NODE) return { ok: false, detail: `Node ${process.versions.node} is too old; devbridge-agent needs Node ${MIN_NODE} or later.` };
+      if (major < MIN_NODE) return { ok: false, detail: `Node ${process.versions.node} is too old; devbridge-host needs Node ${MIN_NODE} or later.` };
       return { ok: true, detail: `Node ${process.versions.node}` };
     },
     manual: 'Update Node: brew upgrade node',
@@ -174,7 +174,7 @@ export const CHECKS = [
       const more = apps.length > 1 ? ` (and ${plural(apps.length - 1, 'other')})` : '';
       return { ok: true, detail: `${newest.app}${newest.version ? `, version ${newest.version}` : ''}${more}`, data: { apps, newest } };
     },
-    manual: 'Install Xcode from the App Store (or developer.apple.com/xcode), then run devbridge-agent setup again.',
+    manual: 'Install Xcode from the App Store (or developer.apple.com/xcode), then run devbridge-host setup again.',
   },
   {
     id: 'xcode-select',
@@ -366,8 +366,8 @@ export const CHECKS = [
       ]);
       const label = brewLoaded || (legacyLoaded ? LEGACY_LABEL : null);
       const data = { port, label, brew, running: h?.version || null };
-      if (h && h.name !== 'devbridge-agent') {
-        return { ok: false, detail: `Port ${port} is used by something else, not devbridge-agent.`, data };
+      if (h && !HOST_NAMES.includes(h.name)) {
+        return { ok: false, detail: `Port ${port} is used by something else, not devbridge-host.`, data };
       }
       if (h && label) return { ok: true, detail: `Running on port ${port} (${brewLoaded ? 'brew services' : 'LaunchAgent'})`, data };
       if (h) {
@@ -383,16 +383,16 @@ export const CHECKS = [
       commands: (ctx, result) => {
         // Loaded but not answering: often it exited because another agent held
         // the port (a clean exit, so launchd left it down). Restart it.
-        if (isBrewLabel(result.data?.label)) return [['brew', 'services', 'restart', 'devbridge-agent']];
+        if (isBrewLabel(result.data?.label)) return [['brew', 'services', 'restart', 'devbridge-host']];
         if (result.data?.label) return [[process.execPath, AGENT_BIN, 'install']];
         return result.data?.brew && installedViaBrew()
-          ? [['brew', 'services', 'start', 'devbridge-agent']]
+          ? [['brew', 'services', 'start', 'devbridge-host']]
           : [[process.execPath, AGENT_BIN, 'install']];
       },
     },
     manual: (ctx, result) => (isBrewLabel(result.data?.label)
-      ? `Look at ${LOG_FILE}, then run: brew services restart devbridge-agent`
-      : result.data?.label ? `Look at ${LOG_FILE}, then run: devbridge-agent install` : null),
+      ? `Look at ${LOG_FILE}, then run: brew services restart devbridge-host`
+      : result.data?.label ? `Look at ${LOG_FILE}, then run: devbridge-host install` : null),
   },
   {
     id: 'agent-version',
@@ -406,7 +406,7 @@ export const CHECKS = [
       if (running === VERSION) return { ok: true, detail: VERSION };
       return { ok: false, detail: `The running agent is ${running}, but ${VERSION} is installed.`, data: { running } };
     },
-    manual: () => (installedViaBrew() ? 'Restart it: brew services restart devbridge-agent' : 'Restart it: devbridge-agent install'),
+    manual: () => (installedViaBrew() ? 'Restart it: brew services restart devbridge-host' : 'Restart it: devbridge-host install'),
   },
   {
     // What the running agent wrote to its status file (bonjour.js). Whether
@@ -426,7 +426,7 @@ export const CHECKS = [
       if (b.state === 'starting') return { ok: false, detail: 'Not registered yet: PCs can\'t find this Mac by itself.', data: { state: b.state } };
       return { ok: false, detail: `Registering "${b.name || 'this Mac'}" failed, so PCs can't find this Mac by itself.`, data: { state: b.state } };
     },
-    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-agent. '
+    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-host. '
       + 'Or pair by address from the PC: devbridge pair <mac-ip>',
   },
   {
@@ -486,7 +486,7 @@ export const CHECKS = [
       if (gb < LOW_DISK_GB) return { ok: false, detail: `Only ${gb} GB free; builds and simulator runtimes need ${LOW_DISK_GB} GB or more.`, data: { gb } };
       return { ok: true, detail: `${gb} GB free` };
     },
-    manual: 'Free up space: devbridge-agent clean (add --xcode-derived-data to also clear Xcode\'s build folder).',
+    manual: 'Free up space: devbridge-host clean (add --xcode-derived-data to also clear Xcode\'s build folder).',
   },
   {
     id: 'host-app',

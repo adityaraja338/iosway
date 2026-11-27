@@ -87,7 +87,7 @@ describe('against a real agent', () => {
     assert.equal(none.protocol, 1); // a 0.6 client, or the Node client
     assert.equal(none.protocolMin, 1);
     assert.equal(none.protocolMax, 2);
-    assert.equal(none.name, 'devbridge-agent');
+    assert.equal(none.name, 'devbridge-host');
     for (const [header, want] of [['1', 1], ['2', 2], ['9', 2], ['0', 2], ['x', 1]]) {
       assert.equal((await health({ [PROTOCOL_HEADER]: header })).protocol, want, `header ${header}`);
     }

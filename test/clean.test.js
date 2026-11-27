@@ -1,4 +1,4 @@
-// devbridge-agent clean: the plan, what --yes deletes, the opt-ins, busy refusal
+// devbridge-host clean: the plan, what --yes deletes, the opt-ins, busy refusal
 // and the path-safety guard. Each run is a child process (test/helpers/run-clean.mjs)
 // because agentHome and the home folder are read at import time.
 import assert from 'node:assert/strict';
@@ -278,7 +278,7 @@ test('usage errors exit 64', () => {
   for (const args of [['--bogus'], ['--keep-builds'], ['--keep-builds', 'x'], ['--idle-days', '-1']]) {
     const r = s.clean(args);
     assert.equal(r.code, 64, `${args.join(' ')}: ${r.stderr}`);
-    assert.match(r.stderr, /Usage: devbridge-agent clean/);
+    assert.match(r.stderr, /Usage: devbridge-host clean/);
   }
 });
 

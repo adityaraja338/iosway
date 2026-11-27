@@ -17,8 +17,8 @@ export const DEFAULT_SECONDS = 120;
 export const MAX_SECONDS = 600;
 export const ATTEMPTS = 3;
 
-const CLOSED = 'Pairing isn\'t open on the Mac. Run devbridge-agent pair on the Mac.';
-const LOCKED = 'Too many wrong codes, so the Mac closed pairing. Run devbridge-agent pair on the Mac for a new code.';
+const CLOSED = 'Pairing isn\'t open on the Mac. Run devbridge-host pair on the Mac.';
+const LOCKED = 'Too many wrong codes, so the Mac closed pairing. Run devbridge-host pair on the Mac for a new code.';
 const log = (msg) => console.log(`[${new Date().toISOString()}] pairing: ${msg}`);
 
 const hashCode = (code) => crypto.createHash('sha256').update(String(code)).digest();
@@ -106,7 +106,7 @@ export function tryCode(client, code, force = false) {
   }
   // The right code. Refusals from here on leave the window as it is.
   if (!clients.canPair(client.id)) {
-    throw new HttpError(403, `This Mac already has ${clients.MAX_PCS} paired PCs. Unpair one on the Mac first: devbridge-agent pcs, then devbridge-agent unpair <name>.`, { code: 'too-many-pcs' });
+    throw new HttpError(403, `This Mac already has ${clients.MAX_PCS} paired PCs. Unpair one on the Mac first: devbridge-host pcs, then devbridge-host unpair <name>.`, { code: 'too-many-pcs' });
   }
   const by = clients.inUseBy(client.id);
   if (by && !force) {

@@ -14,7 +14,7 @@ export const LEGACY_LABEL = 'com.devbridge.agent';
 // The launchd label `brew services` gives the agent: sh.brew.<formula> in newer
 // Homebrew, homebrew.mxcl.<formula> before. Both are recognised; the first is
 // the current one.
-export const BREW_LABELS = ['sh.brew.devbridge-agent', 'homebrew.mxcl.devbridge-agent'];
+export const BREW_LABELS = ['sh.brew.devbridge-host', 'homebrew.mxcl.devbridge-host', 'sh.brew.devbridge-agent', 'homebrew.mxcl.devbridge-agent'];
 export const isBrewLabel = (label) => BREW_LABELS.includes(label);
 // The brew service's plist in ~/Library/LaunchAgents, or null when brew hasn't
 // written one (`brew services start` has never run).
@@ -33,9 +33,12 @@ function realPath(file) {
   }
 }
 
-// brew links bin/devbridge-agent into its prefix; the real file lives in the Cellar.
+// brew links bin/devbridge-host into its prefix; the real file lives in the Cellar.
 // This module is checked too, for callers not started from the bin (tests, REPL).
 export function installedViaBrew() {
-  const marker = '/Cellar/devbridge-agent/';
-  return [process.argv[1], fileURLToPath(import.meta.url)].some((f) => f && realPath(f).includes(marker));
+  const markers = ['/Cellar/devbridge-host/', '/Cellar/devbridge-agent/'];
+  return [process.argv[1], fileURLToPath(import.meta.url)].some((f) => f && markers.some((m) => realPath(f).includes(m)));
 }
+
+// The name a running host gives in /health: devbridge-host since 0.8, devbridge-agent before.
+export const HOST_NAMES = ['devbridge-host', 'devbridge-agent'];

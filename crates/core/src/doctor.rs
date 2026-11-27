@@ -61,7 +61,7 @@ pub struct DoctorReport {
 ///    `Xcode not found. Install it and run: sudo xcode-select -s /Applications/Xcode.app`.
 /// 5. CocoaPods: Ok `CocoaPods {v}`, else Bad `CocoaPods not found on the Mac. Install it with: brew install cocoapods`.
 /// 6. Ok `idb_companion found (real-time video and live touch)`, else Warn
-///    `idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-agent setup --only idb-companion`.
+///    `idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-host setup --only idb-companion`.
 /// 7. hostApp: Warn `{hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`
 /// 8. Ok `Node {node} on the Mac`.
 /// 10. mem = `{memoryGB} GB RAM, {freeMemoryGB} GB free right now`: memoryGB <= 8:
@@ -161,7 +161,7 @@ pub async fn doctor(
     if truthy(&info.idb_companion).is_some() {
         out.ok("idb_companion found (real-time video and live touch)");
     } else {
-        out.warn("idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-agent setup --only idb-companion");
+        out.warn("idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-host setup --only idb-companion");
     }
     if let Some(app) = truthy(&info.host_app) {
         out.warn(format!("{app} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac."));

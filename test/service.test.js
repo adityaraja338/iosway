@@ -1,4 +1,4 @@
-// devbridge-agent install / uninstall: the com.devbridge.agent LaunchAgent, with
+// devbridge-host install / uninstall: the com.devbridge.agent LaunchAgent, with
 // the fake launchctl (test/fakes/launchctl.js) and a temp HOME.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(testDir, '..');
-const bin = path.join(root, 'bin', 'devbridge-agent.js');
+const bin = path.join(root, 'bin', 'devbridge-host.js');
 const temps = [];
 after(() => {
   for (const t of temps) fs.rmSync(t, { recursive: true, force: true, maxRetries: 5 });
@@ -38,7 +38,7 @@ function sandbox(extraEnv = {}) {
   return {
     env,
     plist: path.join(launchAgents, 'com.devbridge.agent.plist'),
-    brewPlist: path.join(launchAgents, 'sh.brew.devbridge-agent.plist'),
+    brewPlist: path.join(launchAgents, 'sh.brew.devbridge-host.plist'),
     run: (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env, timeout: 30000 }),
     calls: () => {
       try {
@@ -92,7 +92,7 @@ test('install writes the LaunchAgent and bootstraps it in the GUI session', () =
   assert.deepEqual(box.calls().find((a) => a[0] === 'bootstrap'), ['bootstrap', `gui/${uid}`, box.plist]);
   assert.ok(box.loaded()['com.devbridge.agent'], 'loaded in the fake launchd');
   assert.match(r.stdout, new RegExp(log.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  assert.match(r.stdout, /devbridge-agent pair/);
+  assert.match(r.stdout, /devbridge-host pair/);
 });
 
 test('install twice boots the old job out first', () => {
@@ -112,7 +112,7 @@ test('install refuses when Homebrew manages the agent', () => {
   fs.writeFileSync(box.brewPlist, '<plist/>');
   const r = box.run('install');
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /brew services start devbridge-agent/);
+  assert.match(r.stderr, /brew services start devbridge-host/);
   assert.equal(fs.existsSync(box.plist), false);
   assert.deepEqual(box.calls(), []);
 });

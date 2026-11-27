@@ -402,7 +402,7 @@ export function startAgent({ port } = {}) {
       if (route === 'GET /health') {
         const { min, max } = protocolRange();
         return sendJson(res, 200, {
-          ok: true, name: 'devbridge-agent', version: VERSION, protocol: protocolOf(req),
+          ok: true, name: 'devbridge-host', version: VERSION, protocol: protocolOf(req),
           protocolMin: min, protocolMax: max, agentId: cfg.agentId, macName: macNameNow(),
           pairing: pairing.status().open, platform: process.platform,
         });
@@ -570,7 +570,7 @@ export function startAgent({ port } = {}) {
     console.log(color.bold(`devbridge agent ${VERSION} listening on port ${boundPort}`));
     console.log(`Data folder: ${agentHome}`);
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
-    console.log(`\nPair a PC: run ${color.cyan('devbridge-agent pair')} on this Mac, then ${color.cyan('devbridge pair')} on the PC.`);
+    console.log(`\nPair a PC: run ${color.cyan('devbridge-host pair')} on this Mac, then ${color.cyan('devbridge pair')} on the PC.`);
     if (cfg.token) {
       console.log('PCs with devbridge 0.6 can still pair with the shared token (removed in 0.8):');
       for (const a of addrs.length ? addrs : ['<mac-ip>']) {

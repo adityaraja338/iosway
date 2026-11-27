@@ -1,5 +1,5 @@
 //! End to end: `devbridge.exe` and the Node CLI (`bin/devbridge.js`) against a
-//! real agent (`node bin/devbridge-agent.js serve --port 0`) that runs the fake
+//! real agent (`node bin/devbridge-host.js serve --port 0`) that runs the fake
 //! Mac tools in `test/fakes/`.
 //!
 //! - **Config compatibility:** pair with either CLI, use it with the other.
@@ -379,7 +379,7 @@ fn closed_port() -> u16 {
 // The agent
 // ---------------------------------------------------------------------------
 
-/// `node bin/devbridge-agent.js serve --port 0` with the fake Mac tools and its
+/// `node bin/devbridge-host.js serve --port 0` with the fake Mac tools and its
 /// own temp folder, holding the agent's home, the fake tools' state and log, and
 /// (for the tests) client homes and project copies. Drop kills the process tree
 /// and removes the folder.
@@ -467,12 +467,12 @@ impl Job {
     fn terminate(&self) {}
 }
 
-/// `node bin/devbridge-agent.js <args>` with the agent's home and fake tools in
+/// `node bin/devbridge-host.js <args>` with the agent's home and fake tools in
 /// `tmp`: the agent itself, and its CLI (`pair --json`, `unpair`, …).
 fn agent_command(repo: &Path, tmp: &Path, args: &[&str]) -> Command {
     let home = tmp.join("home");
     let mut cmd = Command::new("node");
-    cmd.arg(repo.join("bin/devbridge-agent.js"))
+    cmd.arg(repo.join("bin/devbridge-host.js"))
         .args(args)
         .current_dir(tmp);
     clean_env(&mut cmd);
@@ -566,17 +566,17 @@ impl TestAgent {
         agent
     }
 
-    /// Runs the agent's CLI (`devbridge-agent <args>`) against this agent.
+    /// Runs the agent's CLI (`devbridge-host <args>`) against this agent.
     fn cli(&self, args: &[&str]) -> Out {
         let mut cmd = agent_command(&self.repo, &self.tmp, args);
         cmd.env("DEVBRIDGE_PORT", self.port.to_string());
-        Proc::spawn(cmd, format!("devbridge-agent {}", args.join(" "))).wait(COMMAND_TIMEOUT)
+        Proc::spawn(cmd, format!("devbridge-host {}", args.join(" "))).wait(COMMAND_TIMEOUT)
     }
 
-    /// Opens a pairing window (`devbridge-agent pair --json`) and gives its code.
+    /// Opens a pairing window (`devbridge-host pair --json`) and gives its code.
     fn pairing_code(&self) -> String {
         let out = self.cli(&["pair", "--json"]);
-        assert_eq!(out.code, 0, "devbridge-agent pair --json:\n{}", out.all());
+        assert_eq!(out.code, 0, "devbridge-host pair --json:\n{}", out.all());
         let v: Value = serde_json::from_str(out.stdout.trim())
             .unwrap_or_else(|e| panic!("{e}: {}", out.stdout));
         v["code"]
@@ -1098,7 +1098,7 @@ const M3_HELP: &[(&str, &[&str])] = &[
         "  devbridge pair <mac-ip> <token>   Connect this PC to the Mac (the Mac works with one PC)",
         &[
             "  devbridge pair                    Find the Mac on this network and pair with the code that",
-            "                                    \"devbridge-agent pair\" shows on the Mac",
+            "                                    \"devbridge-host pair\" shows on the Mac",
             "  devbridge pair <mac-ip>           The same, for the Mac at this address",
             "      --code <digits>               Give the code here instead of typing it",
         ],
@@ -2473,7 +2473,7 @@ fn echo_through(port: u16, data: &[u8]) -> Vec<u8> {
 
 /// Test 1: `devbridge pair --code` finds the Mac through discovery (the fake
 /// dns-sd answers on DEVBRIDGE_FAKE_MDNS_PORT, the PC asks there through
-/// DEVBRIDGE_MDNS_TARGET) and pairs with the code from `devbridge-agent pair`.
+/// DEVBRIDGE_MDNS_TARGET) and pairs with the code from `devbridge-host pair`.
 #[test]
 fn m3_code_pairing_through_discovery() {
     let Some(repo) = ready() else { return };
@@ -2500,7 +2500,7 @@ fn m3_code_pairing_through_discovery() {
     );
     assert_eq!(lines[1], "Found Test Mac (127.0.0.1).", "{}", out.stdout);
     assert_eq!(
-        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.7.0).",
+        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.8.0).",
         "{}",
         out.stdout
     );
@@ -2533,7 +2533,7 @@ fn m3_code_pairing_through_discovery() {
     let out = w.run_env(Cli::Rust, &other, &here, &["pair", "--code", &code], found);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
-        out.stderr.contains("✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run devbridge-agent pair on the Mac."),
+        out.stderr.contains("✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run devbridge-host pair on the Mac."),
         "{}",
         out.all()
     );
@@ -2589,9 +2589,9 @@ fn m3_three_wrong_codes_lock_pairing() {
     for want in [
         "✗ That code is wrong. 2 tries left.\n",
         "✗ That code is wrong. 1 try left.\n",
-        "✗ Too many wrong codes, so the Mac closed pairing. Run devbridge-agent pair on the Mac for a new code.\n",
+        "✗ Too many wrong codes, so the Mac closed pairing. Run devbridge-host pair on the Mac for a new code.\n",
         // The window is closed, so the right code is refused too.
-        "✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run devbridge-agent pair on the Mac.\n",
+        "✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run devbridge-host pair on the Mac.\n",
     ] {
         let code = if want.contains("isn't open") { &code } else { &wrong };
         let out = pair(code);
@@ -2902,7 +2902,7 @@ fn m3_two_pcs() {
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
-        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.7.0).",
+        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.8.0).",
         "{}",
         out.stdout
     );
@@ -2946,7 +2946,7 @@ fn m3_protocol_1_agent() {
     assert_eq!(out.code, 1, "{}", out.all());
     assert_eq!(
         out.stderr,
-        "✗ The Mac runs devbridge 0.7.0, which pairs with a token. Update it on the Mac (brew upgrade devbridge-agent && brew services restart devbridge-agent), or pair with: devbridge pair <mac-ip> <token> (devbridge-agent token on the Mac prints it).\n"
+        "✗ The Mac runs devbridge 0.8.0, which pairs with a token. Update it on the Mac (brew upgrade devbridge-host && brew services restart devbridge-host), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).\n"
     );
     assert!(!pc.join("config.json").exists());
 
@@ -2971,7 +2971,7 @@ fn m3_protocol_1_agent() {
     );
     assert_eq!(out.code, 0, "{}", out.all());
     assert!(
-        out.stdout.contains("  The Mac runs devbridge 0.7.0: direct connection (update it on the Mac for the tunnel).\n"),
+        out.stdout.contains("  The Mac runs devbridge 0.8.0: direct connection (update it on the Mac for the tunnel).\n"),
         "{}",
         out.stdout
     );
@@ -2980,7 +2980,7 @@ fn m3_protocol_1_agent() {
     assert_eq!(out.code, 1, "{}", out.all());
     assert_eq!(
         out.stderr,
-        "✗ devbridge reverse needs devbridge-agent 0.7 on the Mac. Update it on the Mac: brew upgrade devbridge-agent && brew services restart devbridge-agent\n"
+        "✗ devbridge reverse needs devbridge-host 0.7 on the Mac. Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host\n"
     );
 }
 

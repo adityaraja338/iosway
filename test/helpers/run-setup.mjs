@@ -1,4 +1,4 @@
-// Runs `devbridge-agent setup|doctor` from src/agent/setup.js in a fresh process,
+// Runs `devbridge-host setup|doctor` from src/agent/setup.js in a fresh process,
 // so the env the test sets is what the modules read at import.
 //   node run-setup.mjs <setup|doctor> '<args as a JSON array>'
 // DEVBRIDGE_TEST_UID=<n> makes process.getuid() answer n (paths.uid() reads it),

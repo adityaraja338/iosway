@@ -4,7 +4,7 @@ name: Release
 # Cargo workspace version) to: build the Windows zip (devbridge.exe,
 # devbridge-view.exe) on Windows, then test, npm pack, create the GitHub release
 # with the tgz, install.sh, the zip, its .sha256 and install.ps1, and update
-# the devbridge-agent formula in adityaraja338/homebrew-devbridge.
+# the devbridge-host formula in adityaraja338/homebrew-devbridge.
 #
 # The release job runs on Ubuntu: nothing there needs a Mac (tests use fake Mac
 # tools, npm pack and gh are platform independent, and the sha256 is computed
@@ -130,7 +130,7 @@ jobs:
       - name: npm pack
         run: |
           npm pack
-          TGZ="devbridge-$VERSION.tgz"
+          TGZ="devbridge-host-$VERSION.tgz"
           test -f "$TGZ"
           sha256sum "$TGZ"
           echo "TGZ=$TGZ" >> "$GITHUB_ENV"
@@ -159,17 +159,17 @@ jobs:
         run: |
           node scripts/render-formula.mjs \
             "https://github.com/adityaraja338/devbridge/releases/download/$TAG/$TGZ" \
-            "$TGZ" devbridge-agent.rb
-          cat devbridge-agent.rb
+            "$TGZ" devbridge-host.rb
+          cat devbridge-host.rb
 
       - uses: actions/upload-artifact@v4
         with:
-          name: devbridge-agent-formula
-          path: devbridge-agent.rb
+          name: devbridge-host-formula
+          path: devbridge-host.rb
 
       - name: No TAP_TOKEN, so the tap isn't updated
         if: env.HAS_TAP_TOKEN != 'true'
-        run: echo "::warning::The TAP_TOKEN secret isn't set, so adityaraja338/homebrew-devbridge wasn't updated. Copy the devbridge-agent-formula artifact to Formula/devbridge-agent.rb in the tap by hand."
+        run: echo "::warning::The TAP_TOKEN secret isn't set, so adityaraja338/homebrew-devbridge wasn't updated. Copy the devbridge-host-formula artifact to Formula/devbridge-host.rb in the tap by hand."
 
       - name: Check out the tap
         if: env.HAS_TAP_TOKEN == 'true'
@@ -184,13 +184,13 @@ jobs:
         working-directory: tap
         run: |
           mkdir -p Formula
-          cp ../devbridge-agent.rb Formula/devbridge-agent.rb
+          cp ../devbridge-host.rb Formula/devbridge-host.rb
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/devbridge-agent.rb
+          git add Formula/devbridge-host.rb
           if git diff --cached --quiet; then
             echo "The tap already has this formula."
           else
-            git commit -m "devbridge-agent $VERSION"
+            git commit -m "devbridge-host $VERSION"
             git push
           fi
