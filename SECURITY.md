@@ -2,11 +2,11 @@
 
 ## How devbridge works, security-wise
 
-The agent on the Mac accepts a project's source code from a paired PC, installs its dependencies, builds it and runs it. Anyone who has a valid token for the agent can make the Mac run code of their choice. Treat a PC's token (in `%APPDATA%\devbridge\config.json`) like the password to your Mac user account.
+The agent on the Mac accepts a project's source code from a paired PC, installs its dependencies, builds it and runs it. Anyone who has a valid token for the agent can make the Mac run code of their choice. Treat a PC's token (in `config.json`, in `%APPDATA%\devbridge` on Windows and `~/.config/devbridge` on macOS and Linux) like the password to your Mac user account.
 
 **Pairing.** Since 0.7 a PC pairs with a 6-digit code that `devbridge-host pair` shows on the Mac. A code works once, for 2 minutes, and the third wrong code closes pairing. So someone guessing has 3 tries in 10⁶ per pairing window. Anyone on the network can use up those 3 tries; that only closes the window, and you open a new one. The code is compared in constant time, and the agent keeps only its hash.
 
-**Tokens.** Each PC gets its own token (24 random bytes). The Mac stores only a SHA-256 hash of each one, in `~/.devbridge/clients.json`, readable only by you. `devbridge-host unpair` removes a PC and closes its connections. A Mac upgraded from 0.6 still has the old shared token in `~/.devbridge/agent.json` for 0.6 PCs until 0.8; `devbridge-host token --revoke` deletes it. Fresh installs have none. The Mac-local admin API, which `devbridge-host pair`, `pcs` and `unpair` use, only answers on the Mac's loopback and needs a separate admin token from agent.json.
+**Tokens.** Each PC gets its own token (24 random bytes). The Mac stores only a SHA-256 hash of each one, in `~/.devbridge/clients.json`, readable only by you. `devbridge-host unpair` removes a PC and closes its connections. There is no shared token any more: 0.8 deletes one left in `~/.devbridge/agent.json` by 0.6 or 0.7 when the agent starts, and only accepts each PC's own token. The Mac-local admin API, which `devbridge-host pair`, `pcs` and `unpair` use, only answers on the Mac's loopback and needs a separate admin token from agent.json.
 
 **Traffic.** Traffic between the PC and the Mac is plain HTTP and WebSocket, and stays so until encryption comes (M9). Anyone on the same network can read the pairing code as it's typed, the tokens, your source code, the tunnel's traffic and the simulator video. Use devbridge on a network you trust. To reach the Mac from elsewhere, use Tailscale or WireGuard; don't forward the agent's port on your router.
 

@@ -5,7 +5,7 @@ Read this first if you are picking up the work in a new session. It says where t
 ## Where things are
 
 - **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
-- **Current milestone:** M3 is done (2026-10-22; PR #2 to merge). Before that: M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
+- **Current milestone:** 0.8 (simple setup, macOS/Linux clients; plan `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`): streams merged, Phase 2 in progress. Earlier: M3 is done (2026-10-22; PR #2 to merge). Before that: M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
 - **Branches:**
   - `m3-connect`: cut from `m2-rust-core` at 6c7506d (v0.6.2). **Work happens here.**
   - `m2-rust-core`: M0+M1+M2, the head of PR adityaraja338/devbridge#1 to `main`. Don't commit to it any more.
@@ -36,9 +36,187 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 3. (done) M3 waves 1–3, the review, v0.7.0, and most of the checklist (see the 2026-10-22 entry).
 4. (done) The M3 checklist passed and CI is green on 20b3acc (PR #2); M3 is ticked in TODO.md.
 5. (done) PR #2 merged into `main` (3127a36).
-6. Release 0.7.1 (the stall log, the formula audit fixes, the idb_companion trust fix; see the entries below), then push its formula to the tap, when the maintainer says so. Then plan M4.
+6. Release 0.7.1 (the stall log, the formula audit fixes, the idb_companion trust fix; see the entries below), then push its formula to the tap, when the maintainer says so. Then plan M4. (Superseded by 0.8.)
+7. 0.8: run the same-Mac host+client test (Task 2.3), then tag 0.8.0 once `NPM_TOKEN` is set and the tap has `formula_renames`.
 
 ## Log
+
+### 2026-11-27: 0.8 Phase 2 — streams merged, Node client and shared token removed
+
+- **Merged** A (7dc1ed2), B (c5d3bf3), C (0aae065), D (3fe429c) into `main`. Stream entries below.
+- **Node client gone:** `src/cli.js`, `bin/devbridge.js` and their tests deleted. `src/client/*` moved to `test/client/` (the agent tests' HTTP driver and the golden reference for `scripts/client-golden.mjs`).
+- **0.6 shared token gone:** the agent deletes it from `agent.json` at start (and says so); a request without a protocol header and without a valid token gets "This Mac pairs with a code now. Install devbridge 0.8 ...". `devbridge-host token` explains and exits 1. The Rust client still pairs `<ip> <token>` with 0.6/0.7 Macs.
+- **Host handoffs:** `isBusy` counts fallback viewers; `install` keeps the plist's env (`DEVBRIDGE_TUNNEL_PORT_OFFSET`, `DEVBRIDGE_EXTRA_PATH`) unless the shell sets it; the "already running" message says how to fix; "Windows PC" wording is "computer".
+- **Client hints:** brew upgrade lines are `npm i -g devbridge-host@latest && devbridge-host install`; help and `mac.rs` name `install-host.sh`.
+- **e2e:** `crates/cli/tests/e2e.rs` is Rust-only and pairs with a code from the admin API.
+- **CI/release:** shellcheck covers the install scripts; `macos-agent` tests `devbridge-host install` (launchd); new `rust-macos` job; `macos-simulator` drives the Rust client; release builds macos-arm64, macos-x64 and linux-x64 tarballs (+ `.sha256`) for `install-client.sh`, and publishes to npm when the `NPM_TOKEN` secret is set.
+- **Fixed:** `crates/core/tests/protocol.rs` used a fixed `ISSUED_AT` that aged past 30 days, so the client rotated twice (now `SystemTime::now()`).
+- **Left:** the same-Mac host+client run (Task 2.3) needs the 0.7 brew agent on port 7878 stopped (maintainer's OK). The tap needs `formula_renames` (devbridge-agent → devbridge-host). Set `NPM_TOKEN` before tagging 0.8.0.
+
+### 2026-11-27: 0.8 Stream A — host without Homebrew (branch `claude/charming-burnell-1fbee3`)
+
+Plan: `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`, tasks A1–A4. 
+
+- **A1 (d99c14a):** without brew, setup downloads idb_companion from the facebook/idb v1.7.8 release (`idb-companion.macos-arm64.tar.gz`, checked against its `.sha256` asset, unpacked into `~/.devbridge/bin`, `paths.HOST_BIN`). Intel Macs without brew get a manual step. CocoaPods without brew: `gem install --user-install cocoapods`; setup asks `ruby -e 'print Gem.user_dir'` and puts `<dir>/bin` on the agent's PATH. Both folders reach `agentEnv()` through `agent.json` `extraPath` (no exec.js change). A fix step may now be `{ text, run }` (in-process work) beside argv arrays. New fakes: `curl`, `gem`, `ruby`, `uname`; the existing `idb_companion` fake counts as installed when `$DEVBRIDGE_HOME/bin/idb_companion` is on PATH (needed for "check then passes").
+- **A2 (ca2e98b):** one LaunchAgent (`com.devbridge.agent`) for npm and brew installs. `install` no longer refuses under brew: it stops a `brew services` agent (`brew services stop <formula>`, else `launchctl bootout` + plist removed), then bootstraps its own. `legacy-agent` is flipped (brew's labels are legacy, title "Old brew service"); `service`'s fix is always `devbridge-host install`. The plist names Homebrew's `opt` paths instead of `Cellar/<version>` paths (`stablePath`), so upgrades keep it valid. Formula: no `service do` block, caveat `Run: devbridge-host setup`. CLI messages say `devbridge-host setup` instead of `brew services start`; `status` on a brew-run agent says to run setup once. `retireLegacyJob` is a no-op now.
+- **A3 (b2e8997):** `runtime.installedVersion()` reads `package.json` beside `process.argv[1]` (the opt link under brew); `runtime.watchForUpgrade()` exits 0 with `upgraded to X, restarting` when idle (no `busy` sync/build, no live-screen viewer). `serve` runs it every 60 s (`DEVBRIDGE_UPGRADE_CHECK_MS` in tests). The plist has plain `KeepAlive true`.
+- **A4:** `install-host.sh`: Node via brew if present, else the official nodejs.org `.pkg` of the newest Node 24 (checked against `SHASUMS256.txt`, `sudo installer`, the one admin prompt); then `npm i -g devbridge-host` (with sudo only when the global folder isn't writable, as after the .pkg); `devbridge-host setup`; `devbridge-host pair`. `--dry-run` prints the steps; `DEVBRIDGE_NO_BREW=1` ignores Homebrew. `install.sh` is a byte-identical copy (a test enforces it).
+- **Review fixes (final whole-branch review):** setup's `extraPath` write goes through `loadAgentConfig`, so a fresh Mac's agent.json gets a port (before, an agent set up without brew could never listen); `install` boots out a brew job that `brew services stop` left loaded; only the LaunchAgent (`XPC_SERVICE_NAME=com.devbridge.agent`) restarts itself after an upgrade; `install-host.sh` runs `brew upgrade` instead of `npm i -g` when the formula (devbridge-host or devbridge-agent) is installed.
+- **Tests:** npm 256 (255 pass, 1 skipped). `stalls.test.js`'s CPU-time assertion failed once under full-suite load and passes alone; not touched here.
+
+**Only checked with fakes (check on a real Mac in Phase 2):**
+- The real idb_companion tarball: its layout (flat: `idb_companion` with `.bundle` folders beside it) and its `.sha256` format were checked by downloading them; running the unpacked binary was not (blocked here). Check `~/.devbridge/bin/idb_companion --version` and the live view after setup on a Mac without brew.
+- `gem install --user-install cocoapods` on the system Ruby (2.6 on current macOS): not run. CocoaPods' dependencies may need a newer Ruby; if it fails, the fallback is Homebrew.
+- launchd's behaviour with `KeepAlive true`: restart after the upgrade exit, and a stepped-aside `serve` being restarted every ~10 s while another agent holds the port.
+- Moving a real `brew services` agent (the 0.7 one on this Mac was not touched).
+- `install-host.sh` beyond `--dry-run`: the .pkg path, `sudo npm i -g`, setup and pair.
+
+- System Ruby 2.6 and CocoaPods: the reviewer expects `gem install --user-install cocoapods` to fail on activesupport needing Ruby ≥ 2.7. If so, pin `activesupport -v '~> 6.1'` and `concurrent-ruby -v 1.3.4` first, or show the Homebrew manual step for Ruby < 2.7.
+
+**Deferred minors (from the review):** a throwing `{ run }` step crashes setup instead of failing the fix; doctor's `Fix:` line for the idb download looks like a shell command; the sha256 could be pinned as a constant; `uname -m` says x86_64 for an x64 Node under Rosetta (use `sysctl -n hw.optional.arm64`); install-host.sh: a SHASUMS file with no `.pkg` line exits silently under pipefail, `$tmp` isn't removed on die, `sudo npm` without a tty fails with sudo's raw message; the upgrade exit skips server.js's SIGTERM cleanup; the formula caveat should say to run `devbridge-host uninstall` before uninstalling (the KeepAlive plist would otherwise retry a deleted path forever).
+
+**Handoffs (files Stream A doesn't own):**
+- `src/agent/screen.js`: export a count of JPEG-fallback viewers (sum of `hub.clients.size`) so `isBusy` in `cli.js` serve can block the self-restart during a fallback stream too (today only `/live` viewers count).
+- Stream B (`GET /doctor`): `fix.commands` items can now be `{ text }` objects, not only argv arrays.
+- The tap: install-host.sh upgrades an installed `devbridge-agent` formula; the tap needs the rename to `devbridge-host` (formula_renames or an alias) for that to reach 0.8.
+- `src/agent/server.js`: drop the `retireLegacyJob` import and call (line ~560); it is a no-op now.
+- `.github/workflows/ci.yml`: the brew job runs `brew services start/stop devbridge-host` and checks the service plist, but the formula has no service now. Use `devbridge-host install` / `uninstall` (or `setup --yes --only legacy-agent,service`). The "install.sh against the local tap" step now installs from npm, not the tap: point it at the packed tgz or drop it. Run shellcheck on `install-host.sh` too.
+- `.github/workflows/release.yml`: upload `install-host.sh` beside `install.sh`.
+- `src/agent/exec.js` (unowned): `agentEnv()` could add `~/.devbridge/bin` itself instead of relying on `extraPath`; not needed today.
+- README / docs (Stream D): host install is `curl -fsSL …/install-host.sh | bash` or `npm i -g devbridge-host && devbridge-host setup`; Homebrew users upgrading from 0.7 run `devbridge-host setup` once.
+
+### 2026-11-27: 0.8 Stream B — interactive `devbridge` (branch `claude/practical-euclid-b95dd9`)
+- **B1** (aa3a826): the host answers `GET /doctor` (authenticated, after admission like `/info`) with `{ checks: runChecks({ scope: 'doctor' }).map(publicResult) }`; `/health` gains `features: ['doctor']`. Core: `Health.features`, `Features.host_doctor`, `doctor::host_checks` / `host_lines` (ok/warn/fail → Ok/Warn/Bad, `skipped` dropped; detail line = the check's `manual`, else `Fix: <commands>` as `devbridge-host doctor` prints it). Test: `test/doctor-route.test.js`.
+- **B2** (2dbe27c): `crates/cli/src/cmd/session.rs`. `devbridge` alone, when stdin and stdout are terminals and the cwd is in a project, opens the session; otherwise the help as before. Raw mode is for input only: on Unix `OPOST|ONLCR` are turned back on after crossterm's raw mode, so the commands it calls print with plain `println!`. `RawGuard` restores on drop, unwind and (panic hook) other threads' panics; `raw.suspend()` hands the terminal to a child and the key reader thread stops reading while it's suspended. The help lists the keys. New deps in `crates/cli/Cargo.toml`: `crossterm 0.29`, `libc 0.2` (unix).
+- **B3** (6b2e98c): keys wired. `i` = `run ios` in the background (other keys say "Busy: iOS run in progress", `q`/Ctrl+C stop waiting, the Mac keeps building); `a` = `run android` and `v` = `view`, both suspended; `d` = `doctor`; `l` = `logs` on/off alongside everything; `r` = `metro::reload` (`{"version":2,"method":"reload"}` on `ws://127.0.0.1:8081/message`); `c` clear; `?` keys. The control connection is `Session::open(Reconnect::Immediately)`: "! The Mac stopped answering. Reconnecting…" then "✓ Connected to the Mac again."
+- **B4** (03a66fb): `devbridge doctor` prints `This PC` (the existing checks) then, when the Mac answers, a blank line, `The Mac (<name>)` and the host's checks; a host without `features: ["doctor"]` gets one dim line: `The Mac runs devbridge-host {v}, which can't report its checks. Update it: npm i -g devbridge-host@latest`.
+- **Rulings** (plan vs. what was built): host statuses are `skipped`, not `skip`; the fix is `{commands, sudo, slow}` + `manual`, shown as above; crossterm is a crate dependency, not a workspace one (the workspace Cargo.toml is Phase 2's); `suspended` is an RAII guard (`run android` is async); no sticky bottom row — the hint line prints at start, after each action and on `?`/`c`, because the commands print with `println!` and a scroll region would break child TUIs; the session reconnects (`Session::open`) instead of `Session::hold`, as the spec asks; `v` runs suspended too, since `view` can prompt.
+- **Tests:** `npm test` 246 pass, 0 fail. `cargo test --workspace --exclude devbridge-view --no-fail-fast`: everything passes except the 3 known macOS e2e failures, `ensure_ready_swaps_a_shared_token_once` (crates/core/tests/protocol.rs — fails on `main` 7fae1a0 too, not this stream's), and 3 e2e twins that compare with the Node CLI and now differ on purpose (`transcript_basics`: the help's session lines; `transcript_doctor`, `transcript_lost_connection`: doctor's `This PC` header and Mac block) — see Handoffs. clippy `-D warnings` clean for core+cli on macOS, `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`; `cargo fmt` clean.
+- **Checked by hand** (pty script against a throwaway agent on `--port 0`, never the 7878 one): raw input with cooked output, `?`, `d`, killing the agent → "stopped answering" → restarting it → "Connected to the Mac again", `r` without Metro, Ctrl+C → exit 0 and the terminal back in canonical mode.
+- **Not checked by hand:** `r` against a real Metro and app (unit test against a WebSocket server only); `i`/`a`/`v`/`l` from the session on a real project; Windows and Linux terminals (only compiled and linted for those targets); a panic inside the session (the guard is unit-tested with a fake terminal).
+- **Review** (fresh reviewer on the whole branch): two Important findings fixed with tests that failed first — `d` and `r` blocked `q`/Ctrl+C while the Mac was slow (now they run in the background slot like `i`; `q_quits_while_checks_hang`), and the SIGINT swallower could leave a session with a lost raw mode impossible to quit (now a SIGINT quits unless a child has the terminal; `ctrl_c_is_swallowed_only_while_a_child_has_the_terminal`). Deferred minors: the reader's `idle` flag can go stale in a nanosecond window (next child may lose a first key); `l` logs freeze while `a`/`v` run; the session's own connection keeps the startup address (doesn't follow a moved Mac) and stops for good after Refused; SIGTERM leaves raw mode on; `GET /doctor` runs ~15 checks with no timeout or in-flight guard; the `agent-version` check is always ok from inside the agent; `cmd/doctor.rs` uses `.replace("null", …)` for a missing version; host fix text shows Mac paths to the paired PC.
+- **Handoffs:**
+  - **Phase 2 / `crates/cli/tests/e2e.rs`:** apply `stream-b-e2e.patch` from the side-session notes folder (`.../side-session-notes/local_9b89144f-…/stream-b-e2e.patch`; tested: makes the 3 twins above pass). It strips Rust doctor's `This PC` header and `The Mac` block in `World::run_env` (`take_mac_block`) and maps the help's new session lines in `M3_HELP`. When the Node client goes (Task 2.0), assert on the Mac block instead of stripping it.
+  - **`docs/protocol.md`** (not owned): document `GET /doctor` and `features` in `/health`.
+  - **Stream D / docs:** the session keys and `devbridge doctor`'s two blocks for the guide and README.
+  - **`crates/core/tests/protocol.rs` `ensure_ready_swaps_a_shared_token_once`** fails on `main` already (`own-2` vs `own-1`); someone owning core tests should look.
+  - **`run ios` inside the session** opens its own `Session::hold` next to the session's; the agent allows several sessions per PC, so fine, but a "lost connection" during `i` prints both run's red line and the session's yellow one.
+
+### 2026-11-27: Stream C (C1–C4): devbridge-view on macOS and Linux (branch claude/nervous-bohr-285c1f)
+
+- Commits: 13ddae4 (C1, OS-free core), a14bc03 + 585167e (C2, Decoder trait, VideoToolbox, winit + wgpu window), bfc9305 (C3, Linux decoders), 612472a (C4, the CLI opens the window on every OS).
+- What it does now:
+  - macOS and Linux: `devbridge-view` is a winit + wgpu window (`desktop/src/gpu/`). It keeps the gestures, keyboard, clipboard, record, screenshot, rotate, hardware buttons, quality presets, fallback JPEG mode and several windows on one connection.
+  - Decoders behind `decode::Decoder`:
+    - macOS uses VideoToolbox.
+    - Linux tries libavcodec.so.58–62 first, then Cisco openh264 2.7.0. openh264 is downloaded into `~/.local/share/devbridge/` and its pinned SHA-256 is checked. Both are loaded with dlopen.
+    - If neither works, the window uses JPEG fallback mode and shows why, e.g. "libavcodec not found; openh264 download failed: …".
+    - Fallback-mode JPEGs are decoded in Rust with zune-jpeg on macOS and Linux, so they need no system library.
+  - `devbridge view` (Rust CLI) starts the window on every OS (`devbridge-view` on macOS/Linux, `.exe` on Windows). On Unix it detaches with `setsid`.
+  - Windows still uses the Win32/D3D11/D2D window, which is unchanged.
+- Verified on this Mac (debug build, against a temporary host on port 7979):
+  - Method: this shell has no screen-recording or Accessibility permission, so I drove the window with a debug-only `DEVBRIDGE_VIEW_SCRIPT` hook and checked it two ways:
+    - frames dumped with `DEVBRIDGE_VIEW_SNAPSHOT`
+    - simulator screenshots
+  - The hook calls the window's own pointer and key handlers.
+  - Results:
+    - Tap opened Settings, and drag scrolled it.
+    - Typing worked, including Shift. ⌘A arrived as Command (select-all), and the Home button worked.
+    - Screenshot and recording were both saved to ~/Downloads.
+    - Tooltips, the device menu and the "this window or a new one" question all appeared.
+    - Live video decoded in about 1.4 ms per frame.
+    - Single instance works: a second launch forwards its request and exits.
+    - `devbridge view` opens the window and forwards on a re-run.
+  - Tests:
+    - `cargo test -p devbridge-view`: 24 passed.
+    - CLI unit tests: 44 passed.
+    - `cargo check` (including `--tests`) for x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu is clean.
+- Not verified, needs a person:
+  - **macOS:**
+    - A real click and keypress through the OS (winit's part).
+    - Two windows with two booted simulators.
+  - **Linux** (only built, never run):
+    - The window itself on X11 and Wayland.
+    - libavcodec decode: `ffmpeg_decodes_sample` skips when libavcodec is missing.
+    - openh264 download and decode: run `cargo test -p devbridge-view -- --ignored`.
+    - The JPEG fallback mode on a real Linux desktop.
+    - Clipboard via wl-copy, xclip or xsel.
+    - Detaching with `setsid`.
+  - **Windows:**
+    - Unchanged, so nothing new to verify. The Windows build still passes `cargo check`.
+- Pre-existing e2e failures, unrelated to this work (they fail the same way with `crates/cli/src` reverted):
+  - `node_and_rust_syncs_share_the_cache_and_the_mirror`
+  - `transcript_run_ios_and_logs`
+  - `transcript_run_ios_failing_build`
+- Final review (Opus subagent) fixes:
+  - A failed decoder pick is remembered for the process, and picking holds a lock. A stalled openh264 download (60 s timeout) is no longer retried per keyframe or per window, and windows no longer race on one temp file.
+  - The `DEVBRIDGE_VIEW_SNAPSHOT` frame dump is debug-only (release neither reads it nor asks for a copyable surface).
+  - Off Windows, `devbridge view` watches the window for 1.5 s. If it exits with an error (no display, no GPU, bad config), the CLI prints its last stderr line and points to `view.log` in the config folder, instead of saying "Opened".
+  - Deferred minors: the fallback reason drops out of the status line after the first frame; the ffmpeg load error is hidden; no size cap on the openh264 download; the Linux socket is in a shared /tmp (should be `$XDG_RUNTIME_DIR`); the socket accept has no read timeout; full-range YUV is drawn as video range.
+- zune-jpeg 0.4 added to desktop/ (macOS and Linux) for fallback JPEGs. The orchestrating session asked for it and the user approved it. It replaces ImageIO on macOS and the libturbojpeg loader on Linux, so Review Focus item 5 works with no system library.
+- Rulings (full list in the Stream C report):
+  - No sha2, no bzip2 and no bytemuck. SHA-256 is hand-written and the system's bunzip2 unpacks the download.
+  - The menu and the question are drawn inside the window.
+  - ⌘W closes a window on macOS.
+  - There is no live aspect lock while resizing.
+- Handoffs:
+  - **Windows:** move Windows onto `gpu/`: Media Foundation behind `Decoder`, the Windows clipboard and single instance. Then delete `win/` and D2D once the screenshots match. This needs a person on Windows.
+  - **Node:** `src/cli.js` `view` still refuses to run off Windows. `crates/cli/tests/e2e.rs` `transcript_basics` skips the unpaired `view` line off Windows until Node catches up; remove that gate after.
+  - **CI and packaging:**
+    - CI should build devbridge-view and run `cargo test -p devbridge-view` on macOS and Linux. The Linux job should install libavcodec and run the `--ignored` test.
+    - Package devbridge-view next to the CLI in the macOS and Linux installs (brew, install.sh).
+  - **Shared files:**
+    - Cargo.lock: this branch adds libloading for devbridge-view. Stream B adds crossterm and libc, so expect a lock-file merge.
+    - `crates/cli/tests/e2e.rs`: this branch adds `view_starts_the_window_off_windows` and the `transcript_basics` gate. Stream B's `stream-b-e2e.patch` also edits `transcript_basics`.
+
+### 2026-11-27: 0.8 Stream D — pairing trail, self-explaining errors, docs (branch `claude/hopeful-mayer-c06fe1`)
+- D1 (3f634a6): `devbridge pair` with no Mac found prints the one-line host install (`install-host.sh`) and the `devbridge pair <mac-ip>` fallback (`pair::no_host_found_lines`, unit test). `e2e.rs:2564` still matches the first line.
+- D2 (480002a): `Error::tail()` now returns `Vec<String>` and carries a fix line for the errors raised in `error.rs`: `Unreachable`, `Timeout`, `NoProject`, `RunLost` (constants `*_FIX`, test `errors_print_their_fix`). Agent errors keep the agent's tail unchanged. `discovery.rs` has no user-facing messages, so it isn't touched.
+- D3 (ac012d9): `docs/guide/` (install-host, install-client, pairing, daily-use, simulator-window, backend-ports, sync, troubleshooting, security, architecture) and a short README: what it is, the diagram, a 4-step quick start, links, credits, license. 31 relative links and anchors resolve (checked with a local script; `npx markdown-link-check` wasn't run because downloading it was blocked here). `devbridge-agent`/`brew services` appear only in install-host.md's "Upgrading from 0.7" section.
+- Tests: `npm test` 243 pass, 1 skipped. `cargo test --workspace --exclude devbridge-view`: all pass except
+  - the three known e2e failures (`node_and_rust_syncs_share_the_cache_and_the_mirror`, `transcript_run_ios_failing_build`, `transcript_run_ios_and_logs`);
+  - three more e2e transcript tests that compare Node and Rust output line by line (`transcript_basics`, `transcript_lost_connection`, `transcript_pair`): the Rust side now prints D2's fix line under `Can't reach the Mac agent…` and `No package.json found…`, and the Node client doesn't. See Handoffs;
+  - `protocol.rs::ensure_ready_swaps_a_shared_token_once`, which fails the same way on `main` (7fae1a0), so not from this stream. It's the 0.6 shared-token path that Task 2.0 removes.
+
+TROUBLESHOOTING TABLE (README lines 344–395 on `main` → where raised → what happens now)
+
+| Entry | Raised in | Now |
+|---|---|---|
+| "No Mac found on this network." | `crates/cli/src/cmd/pair.rs` | D1: prints install line and `pair <mac-ip>` |
+| "Can't reach the Mac agent … Is it running?" (window stays on Connecting) | `crates/core/src/error.rs` | D2: `UNREACHABLE_FIX` |
+| Timed out talking to the Mac | `error.rs` | D2: `TIMEOUT_FIX` |
+| No package.json found | `error.rs` | D2: `NO_PROJECT_FIX` |
+| Connection closed before the run finished | `error.rs` | D2: `RUN_LOST_FIX` |
+| "Pairing isn't open on the Mac…" | `pair.rs` (`CLOSED`) | already says the fix |
+| "Metro on the PC didn't answer through the tunnel…" / "No tunnel from the PC…" | `src/agent/recipes/expo.js` | already say the fix (wording: Handoff 4) |
+| "Port 8081 is in use on the Mac…" | `src/agent/tunnel.js` | Handoff 3 |
+| "Another devbridge agent is already running." | `src/agent/cli.js`, `server.js` | Handoff 2 |
+| "The Mac can't reach Metro" / EHOSTUNREACH (direct mode) | `crates/core/src/metro.rs` | prints the Local Network fix already (wording: Handoff 1) |
+| Waiting for the screen, touches, no picture, launcher, assets, CocoaPods, disk, service in the wrong session | not errors | kept in `docs/guide/troubleshooting.md` |
+
+Handoffs (files Stream D doesn't own)
+1. **Homebrew update hints → npm.** These still say `brew upgrade devbridge-host && brew services restart devbridge-host`; in 0.8 they should say `npm i -g devbridge-host@latest` (the host restarts itself, Task A3): `crates/core/src/version.rs:61-64,150,159` (B), `crates/core/src/client.rs:43` `OLD_AGENT`, `crates/core/src/ws.rs:28-30` `OLDER_AGENT`, `crates/core/src/pairing.rs:171` (and drop its 0.6 token half with Task 2.0), `crates/core/src/metro.rs:99,108` (B: `then run: devbridge-host install` restarts the host). Tests asserting those strings change with them.
+2. **`src/agent/cli.js:165` / `server.js:559` (A/B):** "Another devbridge agent is already running…" should print its fix on the next line, e.g. `  Use the running one, or stop it first: devbridge-host uninstall. If another program uses the port, give the host another with --port.` and say "devbridge-host" instead of "devbridge agent".
+3. **`src/agent/tunnel.js:251,261` (Phase 2):** "Port {p} is in use on the Mac." → add `Stop what listens on it there (often a Metro started on the Mac), or run with --direct.`
+4. **`src/agent/recipes/expo.js:85,88`:** fine as is; optionally "the PC" → "your computer" since clients can be Macs or Linux now.
+5. **`crates/cli/tests/e2e.rs` (Phase 2):** the Node/Rust transcripts (`transcript_basics`, `transcript_lost_connection`, `transcript_pair`) now differ by D2's fix lines. Task 2.0 drops the Node half; the Rust transcripts then expect the extra `err|   …` line under `Can't reach the Mac agent…` and `No package.json found…`.
+6. **`crates/cli/src/out.rs` (unowned):** `print_error` prints `tail()` plain. The Global Constraints want the fix line dim. Suggest dimming tail lines that come from the core fixes (e.g. `Error::fix()` split from the agent tail), or all tail lines.
+7. **`crates/cli/src/help.rs:13` (B):** first lines still say "from Windows", "install the agent with: brew install …" and "On Windows (inside your Expo project)". Suggest: `On the Mac, install the host with: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash` and "On this computer (inside your project)".
+8. **`src/agent/service.js:17` (A):** add `DEVBRIDGE_TUNNEL_PORT_OFFSET` to `CARRIED_ENV`, so `DEVBRIDGE_TUNNEL_PORT_OFFSET=10000 devbridge-host install` puts it in the LaunchAgent (docs/guide/backend-ports.md "One Mac as host and client" says it does; Task 2.3 needs the same).
+9. **`SECURITY.md`, `CONTRIBUTING.md`, `docs/protocol.md` (Phase 2):** still mention the 0.6 shared token, `devbridge-host token`, `%APPDATA%` only, "PC", the Node client and "native Windows window". `docs/guide/security.md` links to SECURITY.md.
+10. **`packaging/windows/README.txt`, `install.ps1` (Phase 2):** `docs/guide/install-client.md` says the zip has `db.exe`; `README.txt:6` still says `brew install`.
+11. **More brew / "Windows PC" strings (from the final review):** `crates/cli/src/cmd/reverse.rs:21` `OLD_AGENT` (brew upgrade); `crates/core/src/doctor.rs:62,159` "brew install cocoapods" (B; setup installs CocoaPods now); `src/agent/recipes/expo.js:93` (`brew services restart`); `src/agent/cli.js:17,24,29,47,69,353,359,386,565,623` (A: brew services, "Windows PC"); `src/agent/checks.js:162,394,409,429` (A); `src/agent/service.js:105,145` (A).
+12. **`src/agent/service.js:110` (A):** `install`/`setup` rewrite the plist with only the `CARRIED_ENV` vars set in the current shell, so re-running `setup` after an upgrade drops an earlier `DEVBRIDGE_EXTRA_PATH`/`DEVBRIDGE_TUNNEL_PORT_OFFSET`. Keep the existing plist's env unless overridden (troubleshooting.md and backend-ports.md rely on it sticking).
+13. When Handoffs 2 and 3 land, the "Another devbridge agent…" and "Port 8081 is in use…" entries can leave `docs/guide/troubleshooting.md`.
+
+Final review (fresh reviewer): deferred minors — `TIMEOUT_FIX` wording also fires on slow live requests (suggest "If the Mac is asleep, devbridge wake wakes it (Ethernet only)…"); `NoProject` Display still says "Expo project" (changing it changes e2e transcripts); sync.md says 3 builds kept while `clean` trims to 1 (both true); old README "What's next" dropped (pinch is in simulator-window.md).
+
+Doc statements that depend on other streams (check at merge)
+- A: `install-host.sh` URL and steps (Node via Homebrew or the nodejs.org pkg with one admin prompt, then `npm i -g`, setup, pair); setup installs idb_companion into `~/.devbridge/bin` with checksum, arm64 only, Intel asks for Homebrew; CocoaPods via `gem --user-install`; setup installs the LaunchAgent; `install` still exists and restarts the host; setup moves a `brew services` agent; self-restart when idle after `npm i -g devbridge-host@latest` and after `brew upgrade`; `dbh setup`; `devbridge-agent` shim (already true on main); `devbridge-host token` removed and `pcs` no longer shows shared tokens (Task 2.0); the `--json` list without `token`.
+- B: keys `i a r v d l c ? q` and the hint line (the plan's B2 hint line has no `c`; daily-use.md lists `c` from the spec), `Busy: iOS run in progress`, `q` during a run stops waiting, the session reconnects; `devbridge` with no args outside a project/TTY prints help; `devbridge doctor` shows this computer then the Mac, and the one-line note for older hosts; `r` uses Metro's `/message` reload.
+- C: the window on all three OSes; ⌘ as the modifier on macOS for every shortcut in the table (including ⌘⇧H, ⌘S); Linux decode order libavcodec → openh264 download into `~/.local/share/devbridge/` with checksum → fallback with reason; `devbridge view` launching on macOS/Linux; `DEVBRIDGE_VIEW_EXE`; building with `cargo build --release -p devbridge-view` (Linux may need system dev packages — add them to simulator-window.md if so).
+- Phase 2: `install-client.sh` to `~/.local/bin` with sha256 and PATH warning; tarball names `devbridge-{macos-arm64,macos-x64,linux-x64}.tar.gz`; `db` / `db.exe` in every client package; the Node client gone (install-client.md "Coming from the Node CLI").
+
 
 ### 2026-10-22: main CI after the M3 merge; setup trusts the idb-companion formula
 - **macos-simulator failed on main** (it runs only on main or by dispatch, so M3 never ran it): its Pair step pairs the Node CLI with the shared token from `agent.json`, and since 0.7 a fresh agent has none. The job now writes a token into `agent.json` before starting the agent, as an upgraded Mac has.
@@ -430,167 +608,3 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
   - `viewer.rs:1657`: plain-text paste is typed key by key, so iOS autocorrect rewrites it
   - `viewer.rs:322`: `keep_aspect` near the toolbar-stacking threshold
   - `chrome.rs:112`: duplicated measure code
-
-## 0.8 Stream A: host without Homebrew (branch claude/charming-burnell-1fbee3, 2026-11-27)
-
-Plan: `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`, tasks A1–A4. Placed at the end (not the top of "Log") as the stream brief asked; move it when merging.
-
-- **A1 (d99c14a):** without brew, setup downloads idb_companion from the facebook/idb v1.7.8 release (`idb-companion.macos-arm64.tar.gz`, checked against its `.sha256` asset, unpacked into `~/.devbridge/bin`, `paths.HOST_BIN`). Intel Macs without brew get a manual step. CocoaPods without brew: `gem install --user-install cocoapods`; setup asks `ruby -e 'print Gem.user_dir'` and puts `<dir>/bin` on the agent's PATH. Both folders reach `agentEnv()` through `agent.json` `extraPath` (no exec.js change). A fix step may now be `{ text, run }` (in-process work) beside argv arrays. New fakes: `curl`, `gem`, `ruby`, `uname`; the existing `idb_companion` fake counts as installed when `$DEVBRIDGE_HOME/bin/idb_companion` is on PATH (needed for "check then passes").
-- **A2 (ca2e98b):** one LaunchAgent (`com.devbridge.agent`) for npm and brew installs. `install` no longer refuses under brew: it stops a `brew services` agent (`brew services stop <formula>`, else `launchctl bootout` + plist removed), then bootstraps its own. `legacy-agent` is flipped (brew's labels are legacy, title "Old brew service"); `service`'s fix is always `devbridge-host install`. The plist names Homebrew's `opt` paths instead of `Cellar/<version>` paths (`stablePath`), so upgrades keep it valid. Formula: no `service do` block, caveat `Run: devbridge-host setup`. CLI messages say `devbridge-host setup` instead of `brew services start`; `status` on a brew-run agent says to run setup once. `retireLegacyJob` is a no-op now.
-- **A3 (b2e8997):** `runtime.installedVersion()` reads `package.json` beside `process.argv[1]` (the opt link under brew); `runtime.watchForUpgrade()` exits 0 with `upgraded to X, restarting` when idle (no `busy` sync/build, no live-screen viewer). `serve` runs it every 60 s (`DEVBRIDGE_UPGRADE_CHECK_MS` in tests). The plist has plain `KeepAlive true`.
-- **A4:** `install-host.sh`: Node via brew if present, else the official nodejs.org `.pkg` of the newest Node 24 (checked against `SHASUMS256.txt`, `sudo installer`, the one admin prompt); then `npm i -g devbridge-host` (with sudo only when the global folder isn't writable, as after the .pkg); `devbridge-host setup`; `devbridge-host pair`. `--dry-run` prints the steps; `DEVBRIDGE_NO_BREW=1` ignores Homebrew. `install.sh` is a byte-identical copy (a test enforces it).
-- **Review fixes (final whole-branch review):** setup's `extraPath` write goes through `loadAgentConfig`, so a fresh Mac's agent.json gets a port (before, an agent set up without brew could never listen); `install` boots out a brew job that `brew services stop` left loaded; only the LaunchAgent (`XPC_SERVICE_NAME=com.devbridge.agent`) restarts itself after an upgrade; `install-host.sh` runs `brew upgrade` instead of `npm i -g` when the formula (devbridge-host or devbridge-agent) is installed.
-- **Tests:** npm 256 (255 pass, 1 skipped). `stalls.test.js`'s CPU-time assertion failed once under full-suite load and passes alone; not touched here.
-
-**Only checked with fakes (check on a real Mac in Phase 2):**
-- The real idb_companion tarball: its layout (flat: `idb_companion` with `.bundle` folders beside it) and its `.sha256` format were checked by downloading them; running the unpacked binary was not (blocked here). Check `~/.devbridge/bin/idb_companion --version` and the live view after setup on a Mac without brew.
-- `gem install --user-install cocoapods` on the system Ruby (2.6 on current macOS): not run. CocoaPods' dependencies may need a newer Ruby; if it fails, the fallback is Homebrew.
-- launchd's behaviour with `KeepAlive true`: restart after the upgrade exit, and a stepped-aside `serve` being restarted every ~10 s while another agent holds the port.
-- Moving a real `brew services` agent (the 0.7 one on this Mac was not touched).
-- `install-host.sh` beyond `--dry-run`: the .pkg path, `sudo npm i -g`, setup and pair.
-
-- System Ruby 2.6 and CocoaPods: the reviewer expects `gem install --user-install cocoapods` to fail on activesupport needing Ruby ≥ 2.7. If so, pin `activesupport -v '~> 6.1'` and `concurrent-ruby -v 1.3.4` first, or show the Homebrew manual step for Ruby < 2.7.
-
-**Deferred minors (from the review):** a throwing `{ run }` step crashes setup instead of failing the fix; doctor's `Fix:` line for the idb download looks like a shell command; the sha256 could be pinned as a constant; `uname -m` says x86_64 for an x64 Node under Rosetta (use `sysctl -n hw.optional.arm64`); install-host.sh: a SHASUMS file with no `.pkg` line exits silently under pipefail, `$tmp` isn't removed on die, `sudo npm` without a tty fails with sudo's raw message; the upgrade exit skips server.js's SIGTERM cleanup; the formula caveat should say to run `devbridge-host uninstall` before uninstalling (the KeepAlive plist would otherwise retry a deleted path forever).
-
-**Handoffs (files Stream A doesn't own):**
-- `src/agent/screen.js`: export a count of JPEG-fallback viewers (sum of `hub.clients.size`) so `isBusy` in `cli.js` serve can block the self-restart during a fallback stream too (today only `/live` viewers count).
-- Stream B (`GET /doctor`): `fix.commands` items can now be `{ text }` objects, not only argv arrays.
-- The tap: install-host.sh upgrades an installed `devbridge-agent` formula; the tap needs the rename to `devbridge-host` (formula_renames or an alias) for that to reach 0.8.
-- `src/agent/server.js`: drop the `retireLegacyJob` import and call (line ~560); it is a no-op now.
-- `.github/workflows/ci.yml`: the brew job runs `brew services start/stop devbridge-host` and checks the service plist, but the formula has no service now. Use `devbridge-host install` / `uninstall` (or `setup --yes --only legacy-agent,service`). The "install.sh against the local tap" step now installs from npm, not the tap: point it at the packed tgz or drop it. Run shellcheck on `install-host.sh` too.
-- `.github/workflows/release.yml`: upload `install-host.sh` beside `install.sh`.
-- `src/agent/exec.js` (unowned): `agentEnv()` could add `~/.devbridge/bin` itself instead of relying on `extraPath`; not needed today.
-- README / docs (Stream D): host install is `curl -fsSL …/install-host.sh | bash` or `npm i -g devbridge-host && devbridge-host setup`; Homebrew users upgrading from 0.7 run `devbridge-host setup` once.
-
-### 2026-11-27: 0.8 Stream B — interactive `devbridge` (branch `claude/practical-euclid-b95dd9`)
-- **B1** (aa3a826): the host answers `GET /doctor` (authenticated, after admission like `/info`) with `{ checks: runChecks({ scope: 'doctor' }).map(publicResult) }`; `/health` gains `features: ['doctor']`. Core: `Health.features`, `Features.host_doctor`, `doctor::host_checks` / `host_lines` (ok/warn/fail → Ok/Warn/Bad, `skipped` dropped; detail line = the check's `manual`, else `Fix: <commands>` as `devbridge-host doctor` prints it). Test: `test/doctor-route.test.js`.
-- **B2** (2dbe27c): `crates/cli/src/cmd/session.rs`. `devbridge` alone, when stdin and stdout are terminals and the cwd is in a project, opens the session; otherwise the help as before. Raw mode is for input only: on Unix `OPOST|ONLCR` are turned back on after crossterm's raw mode, so the commands it calls print with plain `println!`. `RawGuard` restores on drop, unwind and (panic hook) other threads' panics; `raw.suspend()` hands the terminal to a child and the key reader thread stops reading while it's suspended. The help lists the keys. New deps in `crates/cli/Cargo.toml`: `crossterm 0.29`, `libc 0.2` (unix).
-- **B3** (6b2e98c): keys wired. `i` = `run ios` in the background (other keys say "Busy: iOS run in progress", `q`/Ctrl+C stop waiting, the Mac keeps building); `a` = `run android` and `v` = `view`, both suspended; `d` = `doctor`; `l` = `logs` on/off alongside everything; `r` = `metro::reload` (`{"version":2,"method":"reload"}` on `ws://127.0.0.1:8081/message`); `c` clear; `?` keys. The control connection is `Session::open(Reconnect::Immediately)`: "! The Mac stopped answering. Reconnecting…" then "✓ Connected to the Mac again."
-- **B4** (03a66fb): `devbridge doctor` prints `This PC` (the existing checks) then, when the Mac answers, a blank line, `The Mac (<name>)` and the host's checks; a host without `features: ["doctor"]` gets one dim line: `The Mac runs devbridge-host {v}, which can't report its checks. Update it: npm i -g devbridge-host@latest`.
-- **Rulings** (plan vs. what was built): host statuses are `skipped`, not `skip`; the fix is `{commands, sudo, slow}` + `manual`, shown as above; crossterm is a crate dependency, not a workspace one (the workspace Cargo.toml is Phase 2's); `suspended` is an RAII guard (`run android` is async); no sticky bottom row — the hint line prints at start, after each action and on `?`/`c`, because the commands print with `println!` and a scroll region would break child TUIs; the session reconnects (`Session::open`) instead of `Session::hold`, as the spec asks; `v` runs suspended too, since `view` can prompt.
-- **Tests:** `npm test` 246 pass, 0 fail. `cargo test --workspace --exclude devbridge-view --no-fail-fast`: everything passes except the 3 known macOS e2e failures, `ensure_ready_swaps_a_shared_token_once` (crates/core/tests/protocol.rs — fails on `main` 7fae1a0 too, not this stream's), and 3 e2e twins that compare with the Node CLI and now differ on purpose (`transcript_basics`: the help's session lines; `transcript_doctor`, `transcript_lost_connection`: doctor's `This PC` header and Mac block) — see Handoffs. clippy `-D warnings` clean for core+cli on macOS, `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`; `cargo fmt` clean.
-- **Checked by hand** (pty script against a throwaway agent on `--port 0`, never the 7878 one): raw input with cooked output, `?`, `d`, killing the agent → "stopped answering" → restarting it → "Connected to the Mac again", `r` without Metro, Ctrl+C → exit 0 and the terminal back in canonical mode.
-- **Not checked by hand:** `r` against a real Metro and app (unit test against a WebSocket server only); `i`/`a`/`v`/`l` from the session on a real project; Windows and Linux terminals (only compiled and linted for those targets); a panic inside the session (the guard is unit-tested with a fake terminal).
-- **Review** (fresh reviewer on the whole branch): two Important findings fixed with tests that failed first — `d` and `r` blocked `q`/Ctrl+C while the Mac was slow (now they run in the background slot like `i`; `q_quits_while_checks_hang`), and the SIGINT swallower could leave a session with a lost raw mode impossible to quit (now a SIGINT quits unless a child has the terminal; `ctrl_c_is_swallowed_only_while_a_child_has_the_terminal`). Deferred minors: the reader's `idle` flag can go stale in a nanosecond window (next child may lose a first key); `l` logs freeze while `a`/`v` run; the session's own connection keeps the startup address (doesn't follow a moved Mac) and stops for good after Refused; SIGTERM leaves raw mode on; `GET /doctor` runs ~15 checks with no timeout or in-flight guard; the `agent-version` check is always ok from inside the agent; `cmd/doctor.rs` uses `.replace("null", …)` for a missing version; host fix text shows Mac paths to the paired PC.
-- **Handoffs:**
-  - **Phase 2 / `crates/cli/tests/e2e.rs`:** apply `stream-b-e2e.patch` from the side-session notes folder (`.../side-session-notes/local_9b89144f-…/stream-b-e2e.patch`; tested: makes the 3 twins above pass). It strips Rust doctor's `This PC` header and `The Mac` block in `World::run_env` (`take_mac_block`) and maps the help's new session lines in `M3_HELP`. When the Node client goes (Task 2.0), assert on the Mac block instead of stripping it.
-  - **`docs/protocol.md`** (not owned): document `GET /doctor` and `features` in `/health`.
-  - **Stream D / docs:** the session keys and `devbridge doctor`'s two blocks for the guide and README.
-  - **`crates/core/tests/protocol.rs` `ensure_ready_swaps_a_shared_token_once`** fails on `main` already (`own-2` vs `own-1`); someone owning core tests should look.
-  - **`run ios` inside the session** opens its own `Session::hold` next to the session's; the agent allows several sessions per PC, so fine, but a "lost connection" during `i` prints both run's red line and the session's yellow one.
-
-### 2026-11-27: Stream C (C1–C4): devbridge-view on macOS and Linux (branch claude/nervous-bohr-285c1f)
-
-- Commits: 13ddae4 (C1, OS-free core), a14bc03 + 585167e (C2, Decoder trait, VideoToolbox, winit + wgpu window), bfc9305 (C3, Linux decoders), 612472a (C4, the CLI opens the window on every OS).
-- What it does now:
-  - macOS and Linux: `devbridge-view` is a winit + wgpu window (`desktop/src/gpu/`). It keeps the gestures, keyboard, clipboard, record, screenshot, rotate, hardware buttons, quality presets, fallback JPEG mode and several windows on one connection.
-  - Decoders behind `decode::Decoder`:
-    - macOS uses VideoToolbox.
-    - Linux tries libavcodec.so.58–62 first, then Cisco openh264 2.7.0. openh264 is downloaded into `~/.local/share/devbridge/` and its pinned SHA-256 is checked. Both are loaded with dlopen.
-    - If neither works, the window uses JPEG fallback mode and shows why, e.g. "libavcodec not found; openh264 download failed: …".
-    - Fallback-mode JPEGs are decoded in Rust with zune-jpeg on macOS and Linux, so they need no system library.
-  - `devbridge view` (Rust CLI) starts the window on every OS (`devbridge-view` on macOS/Linux, `.exe` on Windows). On Unix it detaches with `setsid`.
-  - Windows still uses the Win32/D3D11/D2D window, which is unchanged.
-- Verified on this Mac (debug build, against a temporary host on port 7979):
-  - Method: this shell has no screen-recording or Accessibility permission, so I drove the window with a debug-only `DEVBRIDGE_VIEW_SCRIPT` hook and checked it two ways:
-    - frames dumped with `DEVBRIDGE_VIEW_SNAPSHOT`
-    - simulator screenshots
-  - The hook calls the window's own pointer and key handlers.
-  - Results:
-    - Tap opened Settings, and drag scrolled it.
-    - Typing worked, including Shift. ⌘A arrived as Command (select-all), and the Home button worked.
-    - Screenshot and recording were both saved to ~/Downloads.
-    - Tooltips, the device menu and the "this window or a new one" question all appeared.
-    - Live video decoded in about 1.4 ms per frame.
-    - Single instance works: a second launch forwards its request and exits.
-    - `devbridge view` opens the window and forwards on a re-run.
-  - Tests:
-    - `cargo test -p devbridge-view`: 24 passed.
-    - CLI unit tests: 44 passed.
-    - `cargo check` (including `--tests`) for x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu is clean.
-- Not verified, needs a person:
-  - **macOS:**
-    - A real click and keypress through the OS (winit's part).
-    - Two windows with two booted simulators.
-  - **Linux** (only built, never run):
-    - The window itself on X11 and Wayland.
-    - libavcodec decode: `ffmpeg_decodes_sample` skips when libavcodec is missing.
-    - openh264 download and decode: run `cargo test -p devbridge-view -- --ignored`.
-    - The JPEG fallback mode on a real Linux desktop.
-    - Clipboard via wl-copy, xclip or xsel.
-    - Detaching with `setsid`.
-  - **Windows:**
-    - Unchanged, so nothing new to verify. The Windows build still passes `cargo check`.
-- Pre-existing e2e failures, unrelated to this work (they fail the same way with `crates/cli/src` reverted):
-  - `node_and_rust_syncs_share_the_cache_and_the_mirror`
-  - `transcript_run_ios_and_logs`
-  - `transcript_run_ios_failing_build`
-- Final review (Opus subagent) fixes:
-  - A failed decoder pick is remembered for the process, and picking holds a lock. A stalled openh264 download (60 s timeout) is no longer retried per keyframe or per window, and windows no longer race on one temp file.
-  - The `DEVBRIDGE_VIEW_SNAPSHOT` frame dump is debug-only (release neither reads it nor asks for a copyable surface).
-  - Off Windows, `devbridge view` watches the window for 1.5 s. If it exits with an error (no display, no GPU, bad config), the CLI prints its last stderr line and points to `view.log` in the config folder, instead of saying "Opened".
-  - Deferred minors: the fallback reason drops out of the status line after the first frame; the ffmpeg load error is hidden; no size cap on the openh264 download; the Linux socket is in a shared /tmp (should be `$XDG_RUNTIME_DIR`); the socket accept has no read timeout; full-range YUV is drawn as video range.
-- zune-jpeg 0.4 added to desktop/ (macOS and Linux) for fallback JPEGs. The orchestrating session asked for it and the user approved it. It replaces ImageIO on macOS and the libturbojpeg loader on Linux, so Review Focus item 5 works with no system library.
-- Rulings (full list in the Stream C report):
-  - No sha2, no bzip2 and no bytemuck. SHA-256 is hand-written and the system's bunzip2 unpacks the download.
-  - The menu and the question are drawn inside the window.
-  - ⌘W closes a window on macOS.
-  - There is no live aspect lock while resizing.
-- Handoffs:
-  - **Windows:** move Windows onto `gpu/`: Media Foundation behind `Decoder`, the Windows clipboard and single instance. Then delete `win/` and D2D once the screenshots match. This needs a person on Windows.
-  - **Node:** `src/cli.js` `view` still refuses to run off Windows. `crates/cli/tests/e2e.rs` `transcript_basics` skips the unpaired `view` line off Windows until Node catches up; remove that gate after.
-  - **CI and packaging:**
-    - CI should build devbridge-view and run `cargo test -p devbridge-view` on macOS and Linux. The Linux job should install libavcodec and run the `--ignored` test.
-    - Package devbridge-view next to the CLI in the macOS and Linux installs (brew, install.sh).
-  - **Shared files:**
-    - Cargo.lock: this branch adds libloading for devbridge-view. Stream B adds crossterm and libc, so expect a lock-file merge.
-    - `crates/cli/tests/e2e.rs`: this branch adds `view_starts_the_window_off_windows` and the `transcript_basics` gate. Stream B's `stream-b-e2e.patch` also edits `transcript_basics`.
-
-### 2026-11-27: 0.8 Stream D — pairing trail, self-explaining errors, docs (branch `claude/hopeful-mayer-c06fe1`)
-- D1 (3f634a6): `devbridge pair` with no Mac found prints the one-line host install (`install-host.sh`) and the `devbridge pair <mac-ip>` fallback (`pair::no_host_found_lines`, unit test). `e2e.rs:2564` still matches the first line.
-- D2 (480002a): `Error::tail()` now returns `Vec<String>` and carries a fix line for the errors raised in `error.rs`: `Unreachable`, `Timeout`, `NoProject`, `RunLost` (constants `*_FIX`, test `errors_print_their_fix`). Agent errors keep the agent's tail unchanged. `discovery.rs` has no user-facing messages, so it isn't touched.
-- D3 (ac012d9): `docs/guide/` (install-host, install-client, pairing, daily-use, simulator-window, backend-ports, sync, troubleshooting, security, architecture) and a short README: what it is, the diagram, a 4-step quick start, links, credits, license. 31 relative links and anchors resolve (checked with a local script; `npx markdown-link-check` wasn't run because downloading it was blocked here). `devbridge-agent`/`brew services` appear only in install-host.md's "Upgrading from 0.7" section.
-- Tests: `npm test` 243 pass, 1 skipped. `cargo test --workspace --exclude devbridge-view`: all pass except
-  - the three known e2e failures (`node_and_rust_syncs_share_the_cache_and_the_mirror`, `transcript_run_ios_failing_build`, `transcript_run_ios_and_logs`);
-  - three more e2e transcript tests that compare Node and Rust output line by line (`transcript_basics`, `transcript_lost_connection`, `transcript_pair`): the Rust side now prints D2's fix line under `Can't reach the Mac agent…` and `No package.json found…`, and the Node client doesn't. See Handoffs;
-  - `protocol.rs::ensure_ready_swaps_a_shared_token_once`, which fails the same way on `main` (7fae1a0), so not from this stream. It's the 0.6 shared-token path that Task 2.0 removes.
-
-TROUBLESHOOTING TABLE (README lines 344–395 on `main` → where raised → what happens now)
-
-| Entry | Raised in | Now |
-|---|---|---|
-| "No Mac found on this network." | `crates/cli/src/cmd/pair.rs` | D1: prints install line and `pair <mac-ip>` |
-| "Can't reach the Mac agent … Is it running?" (window stays on Connecting) | `crates/core/src/error.rs` | D2: `UNREACHABLE_FIX` |
-| Timed out talking to the Mac | `error.rs` | D2: `TIMEOUT_FIX` |
-| No package.json found | `error.rs` | D2: `NO_PROJECT_FIX` |
-| Connection closed before the run finished | `error.rs` | D2: `RUN_LOST_FIX` |
-| "Pairing isn't open on the Mac…" | `pair.rs` (`CLOSED`) | already says the fix |
-| "Metro on the PC didn't answer through the tunnel…" / "No tunnel from the PC…" | `src/agent/recipes/expo.js` | already say the fix (wording: Handoff 4) |
-| "Port 8081 is in use on the Mac…" | `src/agent/tunnel.js` | Handoff 3 |
-| "Another devbridge agent is already running." | `src/agent/cli.js`, `server.js` | Handoff 2 |
-| "The Mac can't reach Metro" / EHOSTUNREACH (direct mode) | `crates/core/src/metro.rs` | prints the Local Network fix already (wording: Handoff 1) |
-| Waiting for the screen, touches, no picture, launcher, assets, CocoaPods, disk, service in the wrong session | not errors | kept in `docs/guide/troubleshooting.md` |
-
-Handoffs (files Stream D doesn't own)
-1. **Homebrew update hints → npm.** These still say `brew upgrade devbridge-host && brew services restart devbridge-host`; in 0.8 they should say `npm i -g devbridge-host@latest` (the host restarts itself, Task A3): `crates/core/src/version.rs:61-64,150,159` (B), `crates/core/src/client.rs:43` `OLD_AGENT`, `crates/core/src/ws.rs:28-30` `OLDER_AGENT`, `crates/core/src/pairing.rs:171` (and drop its 0.6 token half with Task 2.0), `crates/core/src/metro.rs:99,108` (B: `then run: devbridge-host install` restarts the host). Tests asserting those strings change with them.
-2. **`src/agent/cli.js:165` / `server.js:559` (A/B):** "Another devbridge agent is already running…" should print its fix on the next line, e.g. `  Use the running one, or stop it first: devbridge-host uninstall. If another program uses the port, give the host another with --port.` and say "devbridge-host" instead of "devbridge agent".
-3. **`src/agent/tunnel.js:251,261` (Phase 2):** "Port {p} is in use on the Mac." → add `Stop what listens on it there (often a Metro started on the Mac), or run with --direct.`
-4. **`src/agent/recipes/expo.js:85,88`:** fine as is; optionally "the PC" → "your computer" since clients can be Macs or Linux now.
-5. **`crates/cli/tests/e2e.rs` (Phase 2):** the Node/Rust transcripts (`transcript_basics`, `transcript_lost_connection`, `transcript_pair`) now differ by D2's fix lines. Task 2.0 drops the Node half; the Rust transcripts then expect the extra `err|   …` line under `Can't reach the Mac agent…` and `No package.json found…`.
-6. **`crates/cli/src/out.rs` (unowned):** `print_error` prints `tail()` plain. The Global Constraints want the fix line dim. Suggest dimming tail lines that come from the core fixes (e.g. `Error::fix()` split from the agent tail), or all tail lines.
-7. **`crates/cli/src/help.rs:13` (B):** first lines still say "from Windows", "install the agent with: brew install …" and "On Windows (inside your Expo project)". Suggest: `On the Mac, install the host with: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash` and "On this computer (inside your project)".
-8. **`src/agent/service.js:17` (A):** add `DEVBRIDGE_TUNNEL_PORT_OFFSET` to `CARRIED_ENV`, so `DEVBRIDGE_TUNNEL_PORT_OFFSET=10000 devbridge-host install` puts it in the LaunchAgent (docs/guide/backend-ports.md "One Mac as host and client" says it does; Task 2.3 needs the same).
-9. **`SECURITY.md`, `CONTRIBUTING.md`, `docs/protocol.md` (Phase 2):** still mention the 0.6 shared token, `devbridge-host token`, `%APPDATA%` only, "PC", the Node client and "native Windows window". `docs/guide/security.md` links to SECURITY.md.
-10. **`packaging/windows/README.txt`, `install.ps1` (Phase 2):** `docs/guide/install-client.md` says the zip has `db.exe`; `README.txt:6` still says `brew install`.
-11. **More brew / "Windows PC" strings (from the final review):** `crates/cli/src/cmd/reverse.rs:21` `OLD_AGENT` (brew upgrade); `crates/core/src/doctor.rs:62,159` "brew install cocoapods" (B; setup installs CocoaPods now); `src/agent/recipes/expo.js:93` (`brew services restart`); `src/agent/cli.js:17,24,29,47,69,353,359,386,565,623` (A: brew services, "Windows PC"); `src/agent/checks.js:162,394,409,429` (A); `src/agent/service.js:105,145` (A).
-12. **`src/agent/service.js:110` (A):** `install`/`setup` rewrite the plist with only the `CARRIED_ENV` vars set in the current shell, so re-running `setup` after an upgrade drops an earlier `DEVBRIDGE_EXTRA_PATH`/`DEVBRIDGE_TUNNEL_PORT_OFFSET`. Keep the existing plist's env unless overridden (troubleshooting.md and backend-ports.md rely on it sticking).
-13. When Handoffs 2 and 3 land, the "Another devbridge agent…" and "Port 8081 is in use…" entries can leave `docs/guide/troubleshooting.md`.
-
-Final review (fresh reviewer): deferred minors — `TIMEOUT_FIX` wording also fires on slow live requests (suggest "If the Mac is asleep, devbridge wake wakes it (Ethernet only)…"); `NoProject` Display still says "Expo project" (changing it changes e2e transcripts); sync.md says 3 builds kept while `clean` trims to 1 (both true); old README "What's next" dropped (pinch is in simulator-window.md).
-
-Doc statements that depend on other streams (check at merge)
-- A: `install-host.sh` URL and steps (Node via Homebrew or the nodejs.org pkg with one admin prompt, then `npm i -g`, setup, pair); setup installs idb_companion into `~/.devbridge/bin` with checksum, arm64 only, Intel asks for Homebrew; CocoaPods via `gem --user-install`; setup installs the LaunchAgent; `install` still exists and restarts the host; setup moves a `brew services` agent; self-restart when idle after `npm i -g devbridge-host@latest` and after `brew upgrade`; `dbh setup`; `devbridge-agent` shim (already true on main); `devbridge-host token` removed and `pcs` no longer shows shared tokens (Task 2.0); the `--json` list without `token`.
-- B: keys `i a r v d l c ? q` and the hint line (the plan's B2 hint line has no `c`; daily-use.md lists `c` from the spec), `Busy: iOS run in progress`, `q` during a run stops waiting, the session reconnects; `devbridge` with no args outside a project/TTY prints help; `devbridge doctor` shows this computer then the Mac, and the one-line note for older hosts; `r` uses Metro's `/message` reload.
-- C: the window on all three OSes; ⌘ as the modifier on macOS for every shortcut in the table (including ⌘⇧H, ⌘S); Linux decode order libavcodec → openh264 download into `~/.local/share/devbridge/` with checksum → fallback with reason; `devbridge view` launching on macOS/Linux; `DEVBRIDGE_VIEW_EXE`; building with `cargo build --release -p devbridge-view` (Linux may need system dev packages — add them to simulator-window.md if so).
-- Phase 2: `install-client.sh` to `~/.local/bin` with sha256 and PATH warning; tarball names `devbridge-{macos-arm64,macos-x64,linux-x64}.tar.gz`; `db` / `db.exe` in every client package; the Node client gone (install-client.md "Coming from the Node CLI").

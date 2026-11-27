@@ -2,7 +2,7 @@
 
 Milestones in priority order. We work on one at a time; the next starts when the current one is signed off on a real Mac. Tags in brackets say what area an item belongs to.
 
-**Next up:** M4 (needs a plan). M0–M2 are merged into `main`; M3 is done on `m3-connect` (PR #2), waiting for the merge.
+**Next up:** finish 0.8 (`docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`: the Mac test as host and client, then a release), then M4 (needs a plan). M0–M3 are merged into `main`.
 
 ---
 
@@ -104,7 +104,9 @@ Goal: the app is the product; the CLI is an optional extra.
 Done when: a new user installs one MSI, follows the wizard and runs their app, without a terminal.
 
 - [ ] [gui] Main window with Tauri 2 (Rust + WebView2): Macs (discover, pair, status), projects (pick a folder, Run iOS, build log), devices, settings. Tray icon and start at login.
-- [ ] [gui] Keep the simulator window native (Direct3D, `desktop/`), launched by the app as `devbridge-view.exe`.
+- [ ] [gui] Keep the simulator window native (`desktop/`), launched by the app as `devbridge-view.exe`.
+- [ ] [client] The Metro firewall hint (`crates/core/src/metro.rs`, `doctor.rs`) gives the Windows PowerShell rule on every OS; on macOS and Linux name the system firewall instead (the Node golden is Windows-only).
+- [ ] [view] Move Windows onto the winit + wgpu renderer (`desktop/src/gpu/`, as macOS and Linux since 0.8): Media Foundation behind `Decoder`, the clipboard and single instance; then delete `win/` and Direct2D. Needs a person on Windows.
 - [ ] [gui] First-run wizard: find the Mac, pair with the code, run the checks with a fix button for each, pick the project, first build.
 - [ ] [gui] Build progress by stage (dependencies, prebuild, pods, compile) instead of raw output, explaining that the first build takes several minutes.
 - [ ] [gui] Mac status: versions, Xcode, idb_companion, disk space, connected PC, log tail. Offer missing installs through the agent where no sudo is needed ("idb_companion is missing: Install").
@@ -113,11 +115,11 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [gui] "Copy diagnostics": versions, doctor results and recent logs from both machines in one bundle.
 - [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`devbridge-agent clean`).
 - [ ] [installer] Tauri's MSI/NSIS built in CI, signed exes, Windows Firewall rule added where still needed, auto-update, "Add the CLI to PATH" option. Published on winget.
-- [ ] [gui] Retire the Node client (`src/client/`, the Windows half of `src/cli.js`). The browser viewer went in M2.
+- [x] [gui] Retire the Node client (`src/client/`, the Windows half of `src/cli.js`). Done in 0.8: the CLI is gone; `test/client/` is the npm tests' driver.
 - [ ] [setup] Install Xcode for the user (`setup` only says to get it from the App Store today). Moved from M1.
 - [ ] [setup] Offer to turn on automatic login, where FileVault allows it (`doctor` only warns today). Moved from M1.
 - [ ] [setup] Delete old simulator runtimes in `devbridge-agent clean` (today: Xcode > Settings > Components). Moved from M1.
-- [ ] [packaging] Publish to npm, if still useful once the Node client is retired. Moved from M1.
+- [x] [packaging] Publish to npm: `devbridge-host` (0.8, release.yml with the NPM_TOKEN secret).
 
 ## M5. AI agents drive the simulator
 

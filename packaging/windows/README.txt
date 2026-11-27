@@ -3,13 +3,18 @@ devbridge for Windows (x64)
 
 devbridge lets this Windows PC use a Mac's iOS Simulator: it syncs your Expo
 project to the Mac, builds and launches it there, and shows the simulator in a
-window here. The Mac runs the devbridge agent (brew install, see the link below).
+window here. The Mac runs devbridge-host. Install it on the Mac with:
+
+    curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash
+
+or, with Node.js 20 or newer: npm i -g devbridge-host && devbridge-host setup
 
 What is in this folder
 ----------------------
 devbridge.exe        The command line tool: pair, doctor, sync, run ios,
                      view, sim, logs, reverse, tunnel, wake and the rest.
                      Run `devbridge --help`.
+db.exe               The same tool under a shorter name.
 devbridge-view.exe   The simulator window. `devbridge view` starts it; you
                      don't need to run it yourself.
 install.ps1          The installer (see below).
@@ -21,7 +26,7 @@ Easiest, in PowerShell:
 
     irm https://github.com/adityaraja338/devbridge/releases/latest/download/install.ps1 | iex
 
-It puts both exes in %LOCALAPPDATA%\Programs\devbridge and adds that folder to
+It puts the exes in %LOCALAPPDATA%\Programs\devbridge and adds that folder to
 the front of your user PATH. Run it again any time to upgrade.
 
 Or by hand: put this folder anywhere you like and add it to your user PATH
@@ -55,13 +60,9 @@ install.ps1 does that for you after checking the download's sha256.
 
 If you used the Node CLI before
 -------------------------------
-The older `devbridge` from npm (%APPDATA%\npm\devbridge.cmd) can stay
-installed: install.ps1 puts devbridge.exe first on PATH in new terminals,
-which `Get-Command devbridge` shows. If you set PATH by hand, put this folder
-above %APPDATA%\npm. Pairing, settings and the sync cache are shared,
-so there is no re-pairing and no full re-sync. To remove the old one:
-
-    npm uninstall -g devbridge
+The Node CLI was removed in 0.8. devbridge.exe keeps its config in the same
+folder (%APPDATA%\devbridge), so there is no re-pairing. Remove the old one
+with: npm uninstall -g devbridge
 
 Uninstall
 ---------
@@ -69,8 +70,7 @@ Uninstall
    Optional: `devbridge unpair`, so the Mac forgets this PC too.
 2. Delete the folder (%LOCALAPPDATA%\Programs\devbridge if you used install.ps1).
 3. Remove that folder from your user PATH (Environment Variables, as above).
-4. Optional: delete %APPDATA%\devbridge to forget the pairing and caches
-   (the Node CLI uses the same folder).
+4. Optional: delete %APPDATA%\devbridge to forget the pairing and caches.
 
 Links
 -----
