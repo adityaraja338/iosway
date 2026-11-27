@@ -103,10 +103,13 @@ pub struct Features {
     pub tunnel: bool,
     /// `devbridge reverse`: backend ports over the same tunnel.
     pub reverse: bool,
+    /// `GET /doctor`: the host's own checks (0.8, `features: ["doctor"]`).
+    pub host_doctor: bool,
 }
 
 impl Features {
-    /// All on when the agent's protocol is 2 or more, else all off.
+    /// The M3 ones are on when the agent's protocol is 2 or more; later ones
+    /// come from the `features` list in `/health`.
     pub fn of(health: &Health) -> Features {
         let on = agent_protocol(health) >= 2;
         Features {
@@ -114,6 +117,7 @@ impl Features {
             own_tokens: on,
             tunnel: on,
             reverse: on,
+            host_doctor: health.features.iter().any(|f| f == "doctor"),
         }
     }
 }
@@ -212,6 +216,7 @@ mod tests {
             own_tokens: true,
             tunnel: true,
             reverse: true,
+            host_doctor: false,
         };
         let of = |v: Value| Features::of(&health(v));
         assert_eq!(of(json!({ "ok": true, "protocol": 2 })), all);
@@ -221,5 +226,13 @@ mod tests {
             Features::default()
         );
         assert_eq!(of(json!({ "ok": true })), Features::default());
+    }
+
+    #[test]
+    fn features_from_health() {
+        let of = |v: Value| Features::of(&health(v));
+        assert!(of(json!({ "ok": true, "protocol": 2, "features": ["doctor"] })).host_doctor);
+        assert!(!of(json!({ "ok": true, "protocol": 2 })).host_doctor);
+        assert!(!of(json!({ "ok": true, "protocol": 2, "features": ["other"] })).host_doctor);
     }
 }

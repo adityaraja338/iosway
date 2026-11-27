@@ -9,6 +9,7 @@ import * as admin from './admin.js';
 import * as awake from './awake.js';
 import * as bonjour from './bonjour.js';
 import * as build from './build.js';
+import { publicResult, runChecks } from './checks.js';
 import * as clients from './clients.js';
 import { HttpError } from './clients.js';
 import { spawnTool } from './exec.js';
@@ -404,7 +405,7 @@ export function startAgent({ port } = {}) {
         return sendJson(res, 200, {
           ok: true, name: 'devbridge-host', version: VERSION, protocol: protocolOf(req),
           protocolMin: min, protocolMax: max, agentId: cfg.agentId, macName: macNameNow(),
-          pairing: pairing.status().open, platform: process.platform,
+          pairing: pairing.status().open, platform: process.platform, features: ['doctor'],
         });
       }
       // 2. The Mac-local admin API (loopback and the admin token).
@@ -444,6 +445,7 @@ export function startAgent({ port } = {}) {
 
       switch (route) {
         case 'GET /info': return sendJson(res, 200, await info(req, client, cfg));
+        case 'GET /doctor': return sendJson(res, 200, { checks: (await runChecks({ scope: 'doctor' })).map(publicResult) });
         case 'GET /devices': return sendJson(res, 200, { devices: await sim.listDevices({ all: url.searchParams.has('all') }) });
         case 'GET /probe': {
           const target = url.searchParams.get('url') || '';
