@@ -63,7 +63,7 @@ pub fn save_checked(dir: &Path, so: &[u8], sha256: &str) -> Result<PathBuf, Stri
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("openh264: {e}"))?;
     let path = dir.join(BUILD.0);
-    let tmp = path.with_extension("part");
+    let tmp = path.with_extension(format!("part.{}", std::process::id()));
     std::fs::write(&tmp, so).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("openh264: {e}"))?;
     Ok(path)
 }

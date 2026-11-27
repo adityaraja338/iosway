@@ -38,10 +38,24 @@ pub trait Decoder: Send {
     fn decode(&mut self, au: &[u8], keyframe: bool) -> Result<Option<Frame>, String>;
 }
 
-// The NAL units of an Annex B buffer (without their start codes).
 // The H.264 decoder for this machine, or why there is none (the window then
-// uses fallback mode and says so).
+// uses fallback mode and says so). A failure is remembered for the process, so
+// a stalled download isn't retried per keyframe or per window.
 pub fn pick() -> Result<Box<dyn Decoder>, String> {
+    static FAILED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    pick_once(&FAILED, pick_new)
+}
+
+// Holds the lock while picking, so windows never download openh264 at once.
+fn pick_once(failed: &std::sync::Mutex<Option<String>>, pick: impl FnOnce() -> Result<Box<dyn Decoder>, String>) -> Result<Box<dyn Decoder>, String> {
+    let mut failed = failed.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(msg) = &*failed {
+        return Err(msg.clone());
+    }
+    pick().inspect_err(|msg| *failed = Some(msg.clone()))
+}
+
+fn pick_new() -> Result<Box<dyn Decoder>, String> {
     #[cfg(target_os = "macos")]
     return Ok(Box::new(videotoolbox::VideoToolbox::new()));
     #[cfg(target_os = "linux")]
@@ -59,6 +73,7 @@ fn pick_soft(ffmpeg: impl FnOnce() -> Option<Box<dyn Decoder>>, openh264: impl F
     }
 }
 
+// The NAL units of an Annex B buffer (without their start codes).
 pub fn nal_units(data: &[u8]) -> Vec<&[u8]> {
     let mut starts = Vec::new();
     let mut i = 0;
@@ -124,6 +139,22 @@ mod tests {
         let aus = access_units(&data);
         assert_eq!(aus.len(), 2);
         assert!(aus[0].1 && !aus[1].1);
+    }
+
+    #[test]
+    fn a_failed_pick_is_not_retried() {
+        let cache = std::sync::Mutex::new(None);
+        let mut calls = 0;
+        for _ in 0..3 {
+            let err = pick_once(&cache, || {
+                calls += 1;
+                Err("no network".into())
+            })
+            .err()
+            .expect("no decoder");
+            assert_eq!(err, "no network");
+        }
+        assert_eq!(calls, 1);
     }
 
     #[test]
