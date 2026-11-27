@@ -15,11 +15,13 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::config::{self, Config};
-use crate::net::{self, Device, MacState};
-use crate::ui::{UiEvent, UiSink, WM_APP_DEFERRED, WM_APP_EVENT};
-use crate::viewer::{Viewer, VIDEO_CLASS};
-use crate::{Request, COPYDATA_ARGS, HOST_CLASS, MAIN_CLASS};
+use crate::core::config::{self, Config};
+use crate::core::net::{self, Device, MacState};
+use crate::core::ui::{UiEvent, UiSink};
+use crate::core::Request;
+use super::ui::{WM_APP_DEFERRED, WM_APP_EVENT};
+use super::viewer::{Viewer, VIDEO_CLASS};
+use super::{COPYDATA_ARGS, HOST_CLASS, MAIN_CLASS};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mac {
@@ -163,7 +165,7 @@ pub fn run(cfg: Config, req: Request) -> Result<()> {
         let host = CreateWindowExW(WINDOW_EX_STYLE(0), HOST_CLASS, None, WINDOW_STYLE(0), 0, 0, 0, 0, HWND_MESSAGE, None, hinst, None)?;
 
         let (tx, events) = channel();
-        let ui = UiSink::new(tx, host);
+        let ui = super::ui::sink(tx, host);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
         let client = net::http_client(&cfg);
         let input_tx = net::spawn_input_poster(rt.handle(), cfg.clone(), client.clone(), ui.clone());
@@ -231,8 +233,7 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             if cds.dwData == COPYDATA_ARGS && !cds.lpData.is_null() {
                 let bytes = unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) };
                 if let Ok(v) = serde_json::from_slice::<Value>(bytes) {
-                    let s = |k: &str| v[k].as_str().map(str::to_string);
-                    let req = Request { device: s("device"), quality: s("quality"), action: s("action") };
+                    let req = Request::from_json(&v);
                     with_app(|a| unsafe {
                         a.on_request(req);
                         a.write_state();
@@ -505,7 +506,7 @@ impl App {
                 let msg = format!("Couldn't open a window: {}", e.message());
                 match self.recent() {
                     Some(r) => self.viewers[r].toast(msg, true),
-                    None => crate::error_box(&msg),
+                    None => super::error_box(&msg),
                 }
             }
         }
@@ -636,6 +637,11 @@ impl App {
                 if let Some(v) = self.by_id(win) {
                     v.on_pasteboard(text, copied);
                 }
+            }
+            // Requests arrive as WM_COPYDATA here.
+            UiEvent::Request(req) => {
+                self.on_request(req);
+                self.write_state();
             }
         }
     }

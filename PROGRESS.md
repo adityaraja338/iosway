@@ -479,3 +479,70 @@ Plan: `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`, ta
   - **Stream D / docs:** the session keys and `devbridge doctor`'s two blocks for the guide and README.
   - **`crates/core/tests/protocol.rs` `ensure_ready_swaps_a_shared_token_once`** fails on `main` already (`own-2` vs `own-1`); someone owning core tests should look.
   - **`run ios` inside the session** opens its own `Session::hold` next to the session's; the agent allows several sessions per PC, so fine, but a "lost connection" during `i` prints both run's red line and the session's yellow one.
+
+### 2026-11-27: Stream C (C1–C4): devbridge-view on macOS and Linux (branch claude/nervous-bohr-285c1f)
+
+- Commits: 13ddae4 (C1, OS-free core), a14bc03 + 585167e (C2, Decoder trait, VideoToolbox, winit + wgpu window), bfc9305 (C3, Linux decoders), 612472a (C4, the CLI opens the window on every OS).
+- What it does now:
+  - macOS and Linux: `devbridge-view` is a winit + wgpu window (`desktop/src/gpu/`). It keeps the gestures, keyboard, clipboard, record, screenshot, rotate, hardware buttons, quality presets, fallback JPEG mode and several windows on one connection.
+  - Decoders behind `decode::Decoder`:
+    - macOS uses VideoToolbox.
+    - Linux tries libavcodec.so.58–62 first, then Cisco openh264 2.7.0. openh264 is downloaded into `~/.local/share/devbridge/` and its pinned SHA-256 is checked. Both are loaded with dlopen.
+    - If neither works, the window uses JPEG fallback mode and shows why, e.g. "libavcodec not found; openh264 download failed: …".
+    - Fallback-mode JPEGs are decoded in Rust with zune-jpeg on macOS and Linux, so they need no system library.
+  - `devbridge view` (Rust CLI) starts the window on every OS (`devbridge-view` on macOS/Linux, `.exe` on Windows). On Unix it detaches with `setsid`.
+  - Windows still uses the Win32/D3D11/D2D window, which is unchanged.
+- Verified on this Mac (debug build, against a temporary host on port 7979):
+  - Method: this shell has no screen-recording or Accessibility permission, so I drove the window with a debug-only `DEVBRIDGE_VIEW_SCRIPT` hook and checked it two ways:
+    - frames dumped with `DEVBRIDGE_VIEW_SNAPSHOT`
+    - simulator screenshots
+  - The hook calls the window's own pointer and key handlers.
+  - Results:
+    - Tap opened Settings, and drag scrolled it.
+    - Typing worked, including Shift. ⌘A arrived as Command (select-all), and the Home button worked.
+    - Screenshot and recording were both saved to ~/Downloads.
+    - Tooltips, the device menu and the "this window or a new one" question all appeared.
+    - Live video decoded in about 1.4 ms per frame.
+    - Single instance works: a second launch forwards its request and exits.
+    - `devbridge view` opens the window and forwards on a re-run.
+  - Tests:
+    - `cargo test -p devbridge-view`: 24 passed.
+    - CLI unit tests: 44 passed.
+    - `cargo check` (including `--tests`) for x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu is clean.
+- Not verified, needs a person:
+  - **macOS:**
+    - A real click and keypress through the OS (winit's part).
+    - Two windows with two booted simulators.
+  - **Linux** (only built, never run):
+    - The window itself on X11 and Wayland.
+    - libavcodec decode: `ffmpeg_decodes_sample` skips when libavcodec is missing.
+    - openh264 download and decode: run `cargo test -p devbridge-view -- --ignored`.
+    - The JPEG fallback mode on a real Linux desktop.
+    - Clipboard via wl-copy, xclip or xsel.
+    - Detaching with `setsid`.
+  - **Windows:**
+    - Unchanged, so nothing new to verify. The Windows build still passes `cargo check`.
+- Pre-existing e2e failures, unrelated to this work (they fail the same way with `crates/cli/src` reverted):
+  - `node_and_rust_syncs_share_the_cache_and_the_mirror`
+  - `transcript_run_ios_and_logs`
+  - `transcript_run_ios_failing_build`
+- Final review (Opus subagent) fixes:
+  - A failed decoder pick is remembered for the process, and picking holds a lock. A stalled openh264 download (60 s timeout) is no longer retried per keyframe or per window, and windows no longer race on one temp file.
+  - The `DEVBRIDGE_VIEW_SNAPSHOT` frame dump is debug-only (release neither reads it nor asks for a copyable surface).
+  - Off Windows, `devbridge view` watches the window for 1.5 s. If it exits with an error (no display, no GPU, bad config), the CLI prints its last stderr line and points to `view.log` in the config folder, instead of saying "Opened".
+  - Deferred minors: the fallback reason drops out of the status line after the first frame; the ffmpeg load error is hidden; no size cap on the openh264 download; the Linux socket is in a shared /tmp (should be `$XDG_RUNTIME_DIR`); the socket accept has no read timeout; full-range YUV is drawn as video range.
+- zune-jpeg 0.4 added to desktop/ (macOS and Linux) for fallback JPEGs. The orchestrating session asked for it and the user approved it. It replaces ImageIO on macOS and the libturbojpeg loader on Linux, so Review Focus item 5 works with no system library.
+- Rulings (full list in the Stream C report):
+  - No sha2, no bzip2 and no bytemuck. SHA-256 is hand-written and the system's bunzip2 unpacks the download.
+  - The menu and the question are drawn inside the window.
+  - ⌘W closes a window on macOS.
+  - There is no live aspect lock while resizing.
+- Handoffs:
+  - **Windows:** move Windows onto `gpu/`: Media Foundation behind `Decoder`, the Windows clipboard and single instance. Then delete `win/` and D2D once the screenshots match. This needs a person on Windows.
+  - **Node:** `src/cli.js` `view` still refuses to run off Windows. `crates/cli/tests/e2e.rs` `transcript_basics` skips the unpaired `view` line off Windows until Node catches up; remove that gate after.
+  - **CI and packaging:**
+    - CI should build devbridge-view and run `cargo test -p devbridge-view` on macOS and Linux. The Linux job should install libavcodec and run the `--ignored` test.
+    - Package devbridge-view next to the CLI in the macOS and Linux installs (brew, install.sh).
+  - **Shared files:**
+    - Cargo.lock: this branch adds libloading for devbridge-view. Stream B adds crossterm and libc, so expect a lock-file merge.
+    - `crates/cli/tests/e2e.rs`: this branch adds `view_starts_the_window_off_windows` and the `transcript_basics` gate. Stream B's `stream-b-e2e.patch` also edits `transcript_basics`.

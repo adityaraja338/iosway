@@ -10,7 +10,7 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::HDC;
 
-use crate::layout::{RectF, Rgb};
+use crate::core::layout::{RectF, Rgb};
 
 // The UI font and the icon font: Windows 11's, or Windows 10's where they're missing.
 pub unsafe fn families(dwrite: &IDWriteFactory) -> (PCWSTR, PCWSTR) {

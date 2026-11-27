@@ -1758,6 +1758,11 @@ fn transcript_basics() {
             &["view", "--no-open"],
             &["view", "--bogus"],
         ] {
+            // Since 0.8 devbridge.exe's `view` runs off Windows too (it says
+            // "not paired" here); Node's still says Windows-only until it catches up.
+            if !cfg!(windows) && args == ["view"] {
+                continue;
+            }
             let mut out = w.run(cli, &pc, &here, args);
             if args == ["--help"] {
                 drop_deprecation(cli, &mut out);
@@ -1777,6 +1782,23 @@ fn transcript_basics() {
         }
         t
     });
+}
+
+/// Off Windows, `devbridge view` starts the window (any exe that runs, here
+/// `true`) instead of saying the window is Windows-only.
+#[cfg(unix)]
+#[test]
+fn view_starts_the_window_off_windows() {
+    let Some(repo) = ready() else { return };
+    let w = World::with_env(&repo, &[]);
+    let pc = w.pc("pc");
+    w.pair(Cli::Rust, &pc, &[]);
+    // macOS has only /usr/bin/true; a missing override would start the real window next to the CLI.
+    let truth = ["/bin/true", "/usr/bin/true"].into_iter().find(|p| Path::new(p).exists()).expect("a true command");
+    let out = w.run_env(Cli::Rust, &pc, &w.outside(), &["view"], &[("DEVBRIDGE_VIEW_EXE", truth)]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(!out.all().contains("Windows-only"), "{}", out.all());
+    assert!(strip_ansi(&out.stdout).contains("Opened the simulator window."), "{}", out.all());
 }
 
 /// `pair <ip> <token>`, the shared-token path both CLIs have. devbridge.exe

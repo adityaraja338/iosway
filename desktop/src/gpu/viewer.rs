@@ -1,0 +1,1175 @@
+// One window: one device, its stream, the toolbar and footer, and the device
+// menu and question drawn inside it. The same behaviour as win/viewer.rs;
+// input on the picture goes through core::input::ViewerState.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use serde_json::{json, Value};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::Window;
+
+use crate::core::input::{HostCall, InputEvent, Mode, Mods, ViewerState};
+use crate::core::layout::{Layout, RectF, Theme};
+use crate::core::net::{self, LiveEvent, LiveHandle, TaskHandle};
+use crate::core::ui::UiEvent;
+use crate::core::video::{Stats, Toast, VideoCmd, VideoEvent};
+
+use super::chrome::{self, Hit};
+use super::platform;
+use super::render::{Gpu, Scene, Surface};
+use super::video::{self, Slot};
+use super::{Choice, Mac, Out, Shared};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dot {
+    Idle,
+    Live,
+    Err,
+}
+
+struct PickerItem {
+    udid: String,
+    name: String,
+    runtime: String,
+    booted: bool,
+    taken: bool,
+}
+
+struct Menu {
+    scroll: usize,
+    hover: Option<usize>,
+}
+
+pub struct Viewer {
+    pub id: u32,
+    pub window: Arc<Window>,
+    surface: Surface,
+    video_tx: std::sync::mpsc::Sender<VideoCmd>,
+    slot: Slot,
+    stats: Arc<Stats>,
+    input: ViewerState,
+    scale: f32,
+    theme: Theme,
+    pub udid: Option<String>,
+    want: Option<String>,
+    devices: Vec<PickerItem>,
+    restart_on_refresh: bool,
+    quality: String,
+    pub gen: u64,
+    live: Option<LiveHandle>,
+    live_opened: bool,
+    live_fatal: Option<String>,
+    live_retry: Option<Instant>,
+    fallback: Option<TaskHandle>,
+    landscape: Option<bool>,
+    fitted: Option<(f32, bool)>,
+    sim_dark: bool,
+    recording: Option<Instant>,
+    pasteboard_seen: Option<String>,
+    status: String,
+    dot: Dot,
+    mode_label: String,
+    fps_label: String,
+    stats_due: Instant,
+    // What's drawn over the picture.
+    is_pad: bool,
+    show_phone: bool,
+    placeholder: Option<String>,
+    banner: Option<String>,
+    toast: Option<Toast>,
+    offline: bool,
+    // Pointer and keyboard state for the chrome.
+    cursor: (f32, f32),
+    hover: Option<Hit>,
+    hover_since: Instant,
+    pressed: Option<Hit>,
+    on_video: bool,
+    mods: Mods,
+    menu: Option<Menu>,
+    // A device waiting for "this window or a new one".
+    pub ask: Option<String>,
+    ask_names: (String, String),
+    ask_rects: Vec<(Hit, RectF)>,
+    pub last_active: SystemTime,
+}
+
+const TOOLTIP_AFTER: Duration = Duration::from_millis(600);
+
+impl Viewer {
+    pub fn new(sh: &Shared, id: u32, window: Arc<Window>, surface: Surface, want: Option<String>, quality: String) -> Viewer {
+        let scale = window.scale_factor() as f32;
+        let theme = Theme::new(super::is_dark(&window));
+        let slot: Slot = Arc::new(Mutex::new(None));
+        let stats = Arc::new(Stats::default());
+        let video_tx = video::spawn(id, window.clone(), slot.clone(), stats.clone(), sh.ui.clone());
+        let mut input = ViewerState::new();
+        input.scale = scale;
+        let mut v = Viewer {
+            id,
+            window,
+            surface,
+            video_tx,
+            slot,
+            stats,
+            input,
+            scale,
+            theme,
+            udid: None,
+            want,
+            devices: Vec::new(),
+            restart_on_refresh: false,
+            quality,
+            gen: 0,
+            live: None,
+            live_opened: false,
+            live_fatal: None,
+            live_retry: None,
+            fallback: None,
+            landscape: None,
+            fitted: None,
+            sim_dark: theme.dark,
+            recording: None,
+            pasteboard_seen: None,
+            status: "Connecting to the Mac…".into(),
+            dot: Dot::Idle,
+            mode_label: String::new(),
+            fps_label: String::new(),
+            stats_due: Instant::now() + Duration::from_secs(1),
+            is_pad: false,
+            show_phone: false,
+            placeholder: Some("Connecting to the Mac…".into()),
+            banner: None,
+            toast: None,
+            offline: false,
+            cursor: (-1.0, -1.0),
+            hover: None,
+            hover_since: Instant::now(),
+            pressed: None,
+            on_video: false,
+            mods: Mods::default(),
+            menu: None,
+            ask: None,
+            ask_names: Default::default(),
+            ask_rects: Vec::new(),
+            last_active: SystemTime::now(),
+        };
+        v.relayout();
+        v
+    }
+
+    pub fn shut_down(&mut self) {
+        self.live = None;
+        self.fallback = None;
+        let _ = self.video_tx.send(VideoCmd::Quit);
+    }
+
+    fn size(&self) -> (f32, f32) {
+        let s = self.window.inner_size();
+        (s.width as f32, s.height as f32)
+    }
+
+    fn video_area(&self) -> RectF {
+        let (w, h) = self.size();
+        chrome::video_area(w, h, self.scale)
+    }
+
+    fn relayout(&mut self) {
+        let v = self.video_area();
+        self.input.layout = Layout::compute(v.width(), v.height(), self.input.frame, self.is_pad, self.scale);
+        self.input.scale = self.scale;
+    }
+
+    fn redraw(&self) {
+        self.window.request_redraw();
+    }
+
+    // ---- window shape ----------------------------------------------------------
+    // Like the Win32 window: it takes the device's shape when the picture's shape
+    // changes. ponytail: unlike Win32 there's no aspect lock while dragging an
+    // edge (winit has no portable hook for it); the phone just fits the space.
+
+    fn aspect(&self) -> Option<f32> {
+        let f = self.input.frame;
+        (f.0 > 0 && f.1 > 0).then(|| f.0 as f32 / f.1 as f32)
+    }
+
+    // Window size minus the screen's: bars and bezel.
+    fn extra(&self) -> (f32, f32) {
+        let s = self.scale;
+        let (cx, cy) = Layout::chrome(self.is_pad, s);
+        (cx, cy + ((chrome::TITLEBAR + chrome::TOOLBAR) * s).round() + (chrome::FOOTER * s).round())
+    }
+
+    fn min_screen(&self, a: f32) -> (f32, f32) {
+        let s = self.scale;
+        let (ex, _) = self.extra();
+        let mut sw = (300.0 * s - ex).max(1.0);
+        let mut sh = sw / a;
+        let short = 180.0 * s;
+        if sw.min(sh) < short {
+            let k = short / sw.min(sh);
+            (sw, sh) = (sw * k, sh * k);
+        }
+        (sw, sh)
+    }
+
+    fn fit_window(&mut self) {
+        let Some(a) = self.aspect() else { return };
+        if self.fitted.is_some_and(|(f, _)| (f - a).abs() < 0.01) || self.window.is_minimized() == Some(true) || self.window.is_maximized() {
+            return;
+        }
+        let (before, was_pad) = self.fitted.unwrap_or((1206.0 / 2622.0, false));
+        let (cx, cy) = Layout::chrome(was_pad, self.scale);
+        let v = self.video_area();
+        let (aw, ah) = ((v.width() - cx).max(1.0), (v.height() - cy).max(1.0));
+        let sw0 = aw.min(ah * before);
+        let long = sw0.max(sw0 / before);
+        self.fitted = Some((a, self.is_pad));
+        let (mut sw, mut sh) = if a <= 1.0 { (long * a, long) } else { (long, long / a) };
+        let (ex, ey) = self.extra();
+        if let Some(m) = self.window.current_monitor() {
+            let size = m.size();
+            let k = ((size.width as f32 * 0.95 - ex) / sw).min((size.height as f32 * 0.9 - ey) / sh).min(1.0);
+            (sw, sh) = (sw * k, sh * k);
+        }
+        let (mw, mh) = self.min_screen(a);
+        if sw < mw || sh < mh {
+            (sw, sh) = (mw, mh);
+        }
+        let (w, h) = ((sw + ex).ceil(), (sh + ey).ceil());
+        let (mw, mh) = ((mw + ex).ceil(), (mh + ey).ceil());
+        self.window.set_min_inner_size(Some(PhysicalSize::new(mw as u32, mh as u32)));
+        let _ = self.window.request_inner_size(PhysicalSize::new(w as u32, h as u32));
+        self.relayout();
+        self.redraw();
+    }
+
+    // ---- state shown in the window ---------------------------------------------
+
+    fn set_status(&mut self, text: impl Into<String>, dot: Dot) {
+        self.status = text.into();
+        self.dot = dot;
+        self.redraw();
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>, err: bool) {
+        let until = Instant::now() + Duration::from_millis(if err { 4500 } else { 1600 });
+        self.toast = Some(Toast { text: text.into(), err, until });
+        self.redraw();
+    }
+
+    fn set_placeholder(&mut self, text: impl Into<String>) {
+        if !self.show_phone {
+            self.placeholder = Some(text.into());
+        }
+        self.redraw();
+    }
+
+    pub fn device_name(&self, sh: &Shared) -> String {
+        self.udid.as_ref().and_then(|u| sh.devices.iter().find(|d| &d.udid == u)).map(|d| d.name.clone()).unwrap_or_else(|| "simulator".into())
+    }
+
+    fn update_title(&self, sh: &Shared) {
+        self.window.set_title(&match &self.udid {
+            Some(_) => format!("{} — devbridge", self.device_name(sh)),
+            None => "devbridge".to_string(),
+        });
+        self.redraw();
+    }
+
+    pub fn apply_theme(&mut self) {
+        self.theme = Theme::new(super::is_dark(&self.window));
+        self.redraw();
+    }
+
+    pub fn bring_to_front(&mut self) {
+        self.last_active = SystemTime::now();
+        self.window.set_minimized(false);
+        self.window.focus_window();
+    }
+
+    fn sync_input(&mut self, sh: &Shared) {
+        self.input.online = sh.mac == Mac::Online;
+    }
+
+    // ---- painting --------------------------------------------------------------
+
+    pub fn paint(&mut self, gpu: &mut Gpu, sh: &Shared) {
+        let fresh = self.slot.lock().unwrap().take();
+        if let Some((gen, frame)) = fresh {
+            if gen == self.gen {
+                gpu.upload(&mut self.surface, &frame);
+                self.stats.presented.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        if !self.show_phone {
+            gpu.forget_picture(&mut self.surface);
+        }
+        let (w, h) = self.size();
+        let (t, s) = (self.theme, self.scale);
+        gpu.fonts.scale = s;
+        let mut sc = Scene::new(t.bg);
+        let v = self.video_area();
+        let toast = self.toast.as_ref().map(|t| (t.text.as_str(), t.err));
+        chrome::picture(
+            &mut sc,
+            &mut gpu.fonts,
+            &t,
+            s,
+            v,
+            &self.input.layout,
+            &chrome::Picture {
+                show_phone: self.show_phone,
+                placeholder: self.placeholder.as_deref(),
+                banner: self.banner.as_deref(),
+                toast,
+                touch: self.input.touch,
+                offline: self.offline,
+            },
+        );
+        let (name, runtime) = match self.udid.as_ref().and_then(|u| self.devices.iter().find(|d| &d.udid == u)) {
+            Some(d) => (d.name.clone(), d.runtime.clone()),
+            None => ("Choose a simulator".into(), String::new()),
+        };
+        let dot = match self.dot {
+            Dot::Live => t.ok,
+            Dot::Err => t.danger,
+            Dot::Idle => t.muted,
+        };
+        let recording = self.recording.map(|at| {
+            let secs = at.elapsed().as_secs();
+            format!("REC {}:{:02}", secs / 60, secs % 60)
+        });
+        let blocked = self.menu.is_some() || self.ask.is_some();
+        chrome::bars(
+            &mut sc,
+            &mut gpu.fonts,
+            &t,
+            s,
+            w,
+            h,
+            &chrome::Bars {
+                picker: (&name, &runtime),
+                hover: if blocked { None } else { self.hover },
+                pressed: if self.menu.is_some() { Some(Hit::Picker) } else { self.pressed },
+                recording,
+                status: &self.status,
+                dot,
+                mode: &self.mode_label,
+                fps: &self.fps_label,
+            },
+        );
+        let (picker, buttons) = chrome::toolbar(w, s);
+        if let Some(m) = &self.menu {
+            chrome::menu(&mut sc, &t, s, picker, &self.menu_items(), m.scroll, m.hover, w, h);
+        } else if let Some(hit) = self.hover.filter(|_| self.ask.is_none() && self.pressed.is_none() && self.hover_since.elapsed() >= TOOLTIP_AFTER) {
+            let under = if hit == Hit::Picker { picker } else { chrome::BUTTONS.iter().position(|b| *b == hit).map(|i| buttons[i]).unwrap_or(picker) };
+            chrome::tooltip(&mut sc, &mut gpu.fonts, &t, s, &chrome::tooltip_text(hit), under, w);
+        }
+        if self.ask.is_some() {
+            let a = chrome::Ask { new: &self.ask_names.1, current: &self.ask_names.0, hover: self.hover };
+            let (_, b, _) = chrome::ask_geometry(&mut gpu.fonts, &a, w, h, s);
+            self.ask_rects = vec![(Hit::AskThis, b[0]), (Hit::AskNew, b[1]), (Hit::AskCancel, b[2])];
+            chrome::ask(&mut sc, &mut gpu.fonts, &t, s, &a, w, h);
+        }
+        gpu.render(&mut self.surface, &sc);
+        let _ = sh;
+    }
+
+    pub fn resized(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
+        gpu.resize(&mut self.surface, size.width, size.height);
+        self.relayout();
+        self.redraw();
+    }
+
+    // ---- the device menu and the question --------------------------------------
+
+    fn menu_items(&self) -> Vec<chrome::MenuItem> {
+        self.devices
+            .iter()
+            .map(|d| chrome::MenuItem {
+                name: d.name.clone(),
+                note: if d.taken {
+                    " · open in another window"
+                } else if d.booted && self.udid.as_ref() != Some(&d.udid) {
+                    " · running"
+                } else {
+                    ""
+                },
+                runtime: d.runtime.clone(),
+                current: self.udid.as_ref() == Some(&d.udid),
+            })
+            .collect()
+    }
+
+    fn menu_hit(&self, x: f32, y: f32) -> Option<usize> {
+        let m = self.menu.as_ref()?;
+        let (w, h) = self.size();
+        let (picker, _) = chrome::toolbar(w, self.scale);
+        let (_, first, shown) = chrome::menu_geometry(picker, self.devices.len(), w, h, self.scale);
+        if x < first.left || x >= first.right || y < first.top {
+            return None;
+        }
+        let i = ((y - first.top) / first.height()) as usize;
+        (i < shown).then_some(i + m.scroll).filter(|i| *i < self.devices.len())
+    }
+
+    pub fn open_ask(&mut self, sh: &Shared, udid: String) {
+        let new = sh.devices.iter().find(|d| d.udid == udid).map(|d| d.name.clone()).unwrap_or_default();
+        self.ask_names = (self.device_name(sh), new);
+        self.ask = Some(udid);
+        self.menu = None;
+        self.redraw();
+    }
+
+    fn answer(&mut self, sh: &Shared, choice: Choice) {
+        if let Some(udid) = self.ask.take() {
+            sh.out(Out::Answer { win: self.id, udid, choice });
+        }
+        self.redraw();
+    }
+
+    // ---- connection state --------------------------------------------------------
+
+    pub fn on_mac_online(&mut self, sh: &Shared, was: Mac) {
+        self.banner = None;
+        self.offline = false;
+        if was == Mac::Offline {
+            self.toast("Reconnected to the Mac", false);
+        }
+        self.sync_input(sh);
+        self.redraw();
+    }
+
+    pub fn on_mac_lost(&mut self, sh: &Shared, refused: bool, msg: &str) {
+        self.stop_streams();
+        let calls = self.input.cancel();
+        self.run_calls(sh, calls);
+        self.input.online = false;
+        self.offline = true;
+        self.banner = Some(if refused { msg.to_string() } else { format!("{msg} Reconnecting…") });
+        self.set_status(if refused { "Not allowed by the Mac" } else { "Mac disconnected · reconnecting…" }, Dot::Err);
+        if self.recording.is_some() {
+            self.recording = None;
+            self.toast("Recording stopped: the Mac disconnected", true);
+        }
+        if !self.input.has_picture {
+            self.set_placeholder(if refused { msg.to_string() } else { "Waiting for the Mac…".into() });
+        }
+    }
+
+    pub fn on_devices_error(&mut self, e: &str) {
+        self.set_placeholder(e.to_string());
+        self.set_status(format!("Couldn't list simulators: {e}"), Dot::Err);
+    }
+
+    pub fn fill_picker(&mut self, sh: &Shared, taken: &[String]) {
+        self.devices = sh
+            .devices
+            .iter()
+            .map(|d| PickerItem { udid: d.udid.clone(), name: d.name.clone(), runtime: d.runtime.clone(), booted: d.state == "Booted", taken: taken.contains(&d.udid) })
+            .collect();
+        self.redraw();
+    }
+
+    pub fn on_devices(&mut self, sh: &Shared, taken: &[String]) {
+        self.fill_picker(sh, taken);
+        let free = |d: &&net::Device| !taken.contains(&d.udid);
+        let keep = self.udid.clone().filter(|u| sh.devices.iter().any(|d| &d.udid == u));
+        let pick = keep
+            .or_else(|| self.want.as_deref().and_then(|q| sh.match_device(q)).filter(|d| !taken.contains(&d.udid)).map(|d| d.udid))
+            .or_else(|| sh.devices.iter().filter(free).find(|d| d.state == "Booted").map(|d| d.udid.clone()))
+            .or_else(|| sh.devices.iter().filter(free).find(|d| d.name.starts_with("iPhone")).map(|d| d.udid.clone()))
+            .or_else(|| sh.devices.iter().find(free).map(|d| d.udid.clone()));
+        self.want = None;
+        match pick {
+            Some(udid) => {
+                let restart = std::mem::take(&mut self.restart_on_refresh);
+                if self.udid.as_deref() != Some(udid.as_str()) {
+                    self.connect(sh, udid);
+                } else if restart || !self.stream_active() {
+                    self.live = None;
+                    self.fallback = None;
+                    self.live_retry = None;
+                    self.start_live(sh);
+                }
+                self.update_title(sh);
+            }
+            None => {
+                let msg = if sh.devices.is_empty() { "No iOS simulators on the Mac." } else { "Every simulator is already open in another window." };
+                self.set_placeholder(msg);
+                self.set_status("No simulator for this window", Dot::Err);
+            }
+        }
+    }
+
+    fn stream_active(&self) -> bool {
+        match self.input.mode {
+            Mode::Live => self.live.is_some(),
+            Mode::Fallback => self.fallback.is_some(),
+            Mode::None => false,
+        }
+    }
+
+    pub fn refresh(&mut self, quality: Option<&str>) {
+        if let Some(q) = quality {
+            if q != self.quality {
+                self.quality = q.to_string();
+                self.restart_on_refresh = true;
+            }
+        }
+        if self.input.mode == Mode::Fallback {
+            self.restart_on_refresh = true;
+        }
+        self.redraw();
+    }
+
+    fn stop_streams(&mut self) {
+        self.live = None;
+        self.fallback = None;
+        self.live_retry = None;
+    }
+
+    pub fn replace_with(&mut self, sh: &Shared, udid: String) {
+        if let Some(old) = self.udid.clone().filter(|o| *o != udid) {
+            let name = self.device_name(sh);
+            let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+            sh.rt.spawn(async move {
+                if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": "shutdown", "device": old })).await {
+                    ui.toast(Some(win), format!("Couldn't shut down {name}: {e}"), true);
+                }
+            });
+        }
+        self.connect(sh, udid);
+        self.update_title(sh);
+    }
+
+    fn connect(&mut self, sh: &Shared, udid: String) {
+        self.stop_streams();
+        let calls = self.input.cancel();
+        self.run_calls(sh, calls);
+        self.finish_recording(sh);
+        self.udid = Some(udid);
+        self.pasteboard_seen = None;
+        self.pull_pasteboard(sh, false);
+        self.gen = sh.next_gen();
+        let _ = self.video_tx.send(VideoCmd::Reset { gen: self.gen });
+        self.input.frame = (0, 0);
+        self.input.has_picture = false;
+        self.input.points = None;
+        self.landscape = None;
+        let name = self.device_name(sh);
+        self.show_phone = false;
+        self.is_pad = name.starts_with("iPad");
+        self.placeholder = Some(format!("Connecting to {name}…"));
+        self.relayout();
+        self.update_title(sh);
+        sh.out(Out::DeviceChanged);
+        self.start_live(sh);
+    }
+
+    fn start_live(&mut self, sh: &Shared) {
+        let Some(udid) = self.udid.clone() else { return };
+        self.fallback = None;
+        self.input.mode = Mode::Live;
+        self.mode_label = "Live".into();
+        self.live_opened = false;
+        self.live_fatal = None;
+        self.live = Some(net::spawn_live(sh.rt.handle(), sh.cfg.clone(), udid, self.quality.clone(), self.gen, sh.ui.clone(), self.video_tx.clone()));
+        if !self.input.has_picture {
+            self.set_status(format!("Connecting to {}…", self.device_name(sh)), Dot::Idle);
+        }
+    }
+
+    fn start_fallback(&mut self, sh: &Shared, reason: &str) {
+        let Some(udid) = self.udid.clone() else { return };
+        self.live = None;
+        self.input.mode = Mode::Fallback;
+        self.mode_label = "Fallback".into();
+        self.fallback = Some(net::spawn_fallback(sh.rt.handle(), sh.cfg.clone(), sh.client.clone(), udid, self.gen, sh.ui.clone(), self.video_tx.clone()));
+        self.set_status(format!("{} · fallback view ({reason})", self.device_name(sh)), Dot::Idle);
+    }
+
+    fn send_live(&self, v: Value) {
+        if let Some(l) = &self.live {
+            l.send(&v);
+        }
+    }
+
+    // Returns the reason if the Mac refused this computer.
+    pub fn on_live(&mut self, sh: &Shared, ev: LiveEvent) -> Option<String> {
+        if self.input.mode != Mode::Live {
+            return None;
+        }
+        match ev {
+            LiveEvent::Opened => self.live_opened = true,
+            LiveEvent::Text(v) => {
+                let msg = v["msg"].as_str().unwrap_or_default().to_string();
+                match v["t"].as_str().unwrap_or_default() {
+                    "info" => {
+                        let (w, h) = (v["points"]["w"].as_f64().unwrap_or(0.0), v["points"]["h"].as_f64().unwrap_or(0.0));
+                        self.input.points = (w > 0.0 && h > 0.0).then_some((w, h));
+                        if !self.input.has_picture {
+                            self.set_status(format!("{} · waiting for the screen", self.device_name(sh)), Dot::Live);
+                        }
+                    }
+                    "status" => {
+                        if !self.input.has_picture {
+                            self.set_placeholder(msg.clone());
+                        }
+                        self.set_status(msg, Dot::Idle);
+                    }
+                    "warn" => {
+                        if self.input.has_picture {
+                            self.toast(msg, false);
+                        } else {
+                            self.set_placeholder(msg);
+                        }
+                    }
+                    "error" => self.toast(msg, true),
+                    "fatal" => self.live_fatal = Some(msg),
+                    _ => {}
+                }
+            }
+            LiveEvent::Closed { code, reason } => {
+                self.live = None;
+                if code == 4003 {
+                    return Some(reason);
+                }
+                if code == 4000 || sh.mac != Mac::Online {
+                    self.set_status("Mac disconnected · reconnecting…", Dot::Err);
+                    self.live_retry = Some(Instant::now() + Duration::from_millis(2000));
+                } else if self.live_fatal.is_some() || !self.live_opened {
+                    let why = self.live_fatal.clone().unwrap_or_else(|| "Live view unavailable.".into());
+                    self.toast(format!("{why} Using the slower fallback view."), true);
+                    self.start_fallback(sh, &why);
+                } else {
+                    self.set_status("Reconnecting…", Dot::Err);
+                    self.live_retry = Some(Instant::now() + Duration::from_millis(1500));
+                }
+            }
+        }
+        None
+    }
+
+    pub fn on_fallback_error(&mut self, sh: &Shared, msg: &str) {
+        if self.input.mode == Mode::Fallback && sh.mac == Mac::Online {
+            self.set_status(format!("Disconnected: {msg}. Retrying…"), Dot::Err);
+        }
+    }
+
+    pub fn on_video(&mut self, sh: &Shared, v: VideoEvent) {
+        match v {
+            VideoEvent::FrameSize { gen, width, height } if gen == self.gen => {
+                if (width, height) != self.input.frame {
+                    self.input.frame = (width, height);
+                    self.relayout();
+                    self.fit_window();
+                    let landscape = width > height;
+                    if self.landscape != Some(landscape) {
+                        self.landscape = Some(landscape);
+                        if self.input.mode == Mode::Live {
+                            self.send_live(json!({ "t": "orientation", "landscape": landscape }));
+                        }
+                    }
+                }
+            }
+            VideoEvent::FirstFrame { gen } if gen == self.gen => {
+                self.input.has_picture = true;
+                self.input.online = sh.mac == Mac::Online;
+                self.show_phone = true;
+                self.placeholder = None;
+                let name = self.device_name(sh);
+                if self.input.mode == Mode::Live {
+                    self.set_status(name, Dot::Live);
+                } else {
+                    self.set_status(format!("{name} · fallback view"), Dot::Live);
+                }
+            }
+            VideoEvent::DecodeFailed { gen, msg } if gen == self.gen && self.input.mode == Mode::Live => {
+                let why = format!("This computer couldn't decode the video ({msg}).");
+                self.toast(format!("{why} Using the slower fallback view."), true);
+                self.start_fallback(sh, &why);
+            }
+            VideoEvent::InitFailed(msg) => {
+                self.set_placeholder(format!("Couldn't start video on this computer: {msg}"));
+                self.set_status("Video unavailable", Dot::Err);
+            }
+            _ => {}
+        }
+    }
+
+    // ---- timed work --------------------------------------------------------------
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        let tooltip = self.hover.filter(|_| self.hover_since.elapsed() < TOOLTIP_AFTER).map(|_| self.hover_since + TOOLTIP_AFTER);
+        [self.input.next_deadline(), self.toast.as_ref().map(|t| t.until), tooltip, self.live_retry, Some(self.stats_due)].into_iter().flatten().min()
+    }
+
+    pub fn tick(&mut self, sh: &Shared, now: Instant) {
+        self.input.online = sh.mac == Mac::Online;
+        let calls = self.input.tick(now);
+        self.run_calls(sh, calls);
+        if self.toast.as_ref().is_some_and(|t| t.until <= now) {
+            self.toast = None;
+            self.redraw();
+        }
+        if self.hover.is_some() && self.hover_since + TOOLTIP_AFTER <= now && self.hover_since + TOOLTIP_AFTER + Duration::from_millis(100) > now {
+            self.redraw();
+        }
+        if self.live_retry.is_some_and(|t| t <= now) {
+            self.live_retry = None;
+            if self.input.mode == Mode::Live && sh.mac == Mac::Online && self.live.is_none() {
+                self.start_live(sh);
+            }
+        }
+        if self.stats_due <= now {
+            self.stats_due = now + Duration::from_secs(1);
+            let fps = self.stats.presented.swap(0, Ordering::Relaxed);
+            let ms = self.stats.decode_us.load(Ordering::Relaxed) as f32 / 1000.0;
+            let label = if !self.input.has_picture || sh.mac != Mac::Online {
+                String::new()
+            } else if self.input.mode == Mode::Live {
+                format!("{fps} fps · {ms:.1} ms")
+            } else {
+                format!("{fps} fps")
+            };
+            if label != self.fps_label || self.recording.is_some() {
+                self.fps_label = label;
+                self.redraw();
+            }
+        }
+    }
+
+    // ---- input -------------------------------------------------------------------
+
+    fn run_calls(&mut self, sh: &Shared, calls: Vec<HostCall>) {
+        for c in calls {
+            match c {
+                HostCall::Live(v) => self.send_live(v),
+                HostCall::Input(v) => self.fallback_input(sh, v),
+                HostCall::Toast(t, err) => self.toast(t, err),
+                HostCall::Screenshot => self.screenshot(sh),
+                HostCall::Paste => self.paste(sh),
+                HostCall::PullPasteboard => self.pull_pasteboard(sh, true),
+            }
+        }
+        if self.input.touch.is_some() || self.on_video {
+            self.redraw();
+        }
+    }
+
+    fn feed(&mut self, sh: &Shared, ev: InputEvent) {
+        self.input.online = sh.mac == Mac::Online;
+        let calls = self.input.handle(ev);
+        self.run_calls(sh, calls);
+    }
+
+    fn fallback_input(&self, sh: &Shared, mut ev: Value) {
+        if let Some(u) = &self.udid {
+            ev["device"] = json!(u);
+            let _ = sh.input_tx.send(ev);
+        }
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        let (w, _) = self.size();
+        if self.ask.is_some() {
+            // The dialog's buttons, from the geometry last drawn (it needs text measuring).
+            return self.ask_rects.iter().find(|(_, r)| r.contains(x, y)).map(|(h, _)| *h);
+        }
+        let (picker, buttons) = chrome::toolbar(w, self.scale);
+        if picker.contains(x, y) {
+            return Some(Hit::Picker);
+        }
+        chrome::BUTTONS.iter().zip(buttons).find(|(_, r)| r.contains(x, y)).map(|(h, _)| *h)
+    }
+
+    fn activate(&mut self, sh: &Shared, hit: Hit) {
+        match hit {
+            Hit::Picker => {
+                self.menu = Some(Menu { scroll: 0, hover: None });
+                self.redraw();
+            }
+            Hit::Home => {
+                let mut out = Vec::new();
+                self.input.online = sh.mac == Mac::Online;
+                self.input.press_button("HOME", &mut out);
+                self.run_calls(sh, out);
+            }
+            Hit::Rotate => self.rotate(sh, "left"),
+            Hit::Dark => self.toggle_appearance(sh),
+            Hit::Shot => self.screenshot(sh),
+            Hit::Record => self.toggle_recording(sh),
+            Hit::MenuItem(i) => {
+                self.menu = None;
+                if let Some(d) = self.devices.get(i) {
+                    if self.udid.as_ref() != Some(&d.udid) {
+                        sh.out(Out::Choose { win: self.id, udid: d.udid.clone() });
+                    }
+                }
+                self.redraw();
+            }
+            Hit::AskThis => self.answer(sh, Choice::ThisWindow),
+            Hit::AskNew => self.answer(sh, Choice::NewWindow),
+            Hit::AskCancel => self.answer(sh, Choice::Cancel),
+        }
+    }
+
+    // Returns true when the window should close.
+    pub fn on_event(&mut self, sh: &Shared, gpu: &mut Gpu, ev: WindowEvent) -> bool {
+        match ev {
+            WindowEvent::Resized(size) => self.resized(gpu, size),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.scale = scale_factor as f32;
+                self.relayout();
+                self.redraw();
+            }
+            WindowEvent::ThemeChanged(_) => self.apply_theme(),
+            WindowEvent::Focused(true) => {
+                self.last_active = SystemTime::now();
+                sh.out(Out::Activated);
+            }
+            WindowEvent::Focused(false) => {
+                // Leaving for another app: bring along anything copied in iOS.
+                self.pull_pasteboard(sh, false);
+            }
+            WindowEvent::RedrawRequested => self.paint(gpu, sh),
+            WindowEvent::ModifiersChanged(m) => {
+                let st = m.state();
+                self.mods = Mods { shift: st.shift_key(), alt: st.alt_key(), primary: if cfg!(target_os = "macos") { st.super_key() } else { st.control_key() } };
+            }
+            WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => self.pointer_moved(sh, x as f32, y as f32),
+            WindowEvent::CursorLeft { .. } => {
+                if self.hover.take().is_some() {
+                    self.redraw();
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => self.mouse(sh, state, button),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let s = self.scale;
+                let (dx, dy) = match delta {
+                    // One notch is about 100 px of scrolling, as in the browser.
+                    MouseScrollDelta::LineDelta(x, y) => (-x * 100.0 * s, -y * 100.0 * s),
+                    MouseScrollDelta::PixelDelta(p) => (-p.x as f32, -p.y as f32),
+                };
+                if let Some(m) = &mut self.menu {
+                    let rows = self.devices.len();
+                    if dy > 0.0 && m.scroll + 1 < rows {
+                        m.scroll += 1;
+                    } else if dy < 0.0 && m.scroll > 0 {
+                        m.scroll -= 1;
+                    }
+                    self.redraw();
+                } else if self.ask.is_none() {
+                    let v = self.video_area();
+                    let (x, y) = (self.cursor.0 - v.left, self.cursor.1 - v.top);
+                    self.feed(sh, InputEvent::Wheel { x, y, dx, dy });
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => return self.key(sh, event),
+            _ => {}
+        }
+        false
+    }
+
+    fn pointer_moved(&mut self, sh: &Shared, x: f32, y: f32) {
+        self.cursor = (x, y);
+        if self.menu.is_some() {
+            let hover = self.menu_hit(x, y);
+            if let Some(m) = &mut self.menu {
+                if m.hover != hover {
+                    m.hover = hover;
+                    self.redraw();
+                }
+            }
+            return;
+        }
+        if self.on_video {
+            let v = self.video_area();
+            self.feed(sh, InputEvent::PointerMove { x: x - v.left, y: y - v.top });
+            return;
+        }
+        let hover = self.hit(x, y);
+        if hover != self.hover {
+            self.hover = hover;
+            self.hover_since = Instant::now();
+            self.redraw();
+        }
+    }
+
+    fn mouse(&mut self, sh: &Shared, state: ElementState, button: MouseButton) {
+        let (x, y) = self.cursor;
+        let down = state == ElementState::Pressed;
+        if self.menu.is_some() {
+            if button == MouseButton::Left && down {
+                match self.menu_hit(x, y) {
+                    Some(i) => self.activate(sh, Hit::MenuItem(i)),
+                    None => {
+                        self.menu = None;
+                        self.redraw();
+                    }
+                }
+            }
+            return;
+        }
+        if button == MouseButton::Right {
+            if down && self.ask.is_none() && self.hit(x, y) == Some(Hit::Rotate) {
+                self.rotate(sh, "right");
+            }
+            return;
+        }
+        if button != MouseButton::Left {
+            return;
+        }
+        if down {
+            let hit = self.hit(x, y);
+            if hit.is_some() || self.ask.is_some() {
+                self.pressed = hit;
+                self.redraw();
+                return;
+            }
+            let v = self.video_area();
+            if v.contains(x, y) {
+                self.on_video = true;
+                self.feed(sh, InputEvent::PointerDown { x: x - v.left, y: y - v.top });
+            } else if y < v.top {
+                // The empty part of the toolbar moves the window, like a title bar.
+                let _ = self.window.drag_window();
+            }
+        } else {
+            if let Some(p) = self.pressed.take() {
+                if self.hit(x, y) == Some(p) {
+                    self.activate(sh, p);
+                }
+                self.redraw();
+            }
+            if std::mem::take(&mut self.on_video) {
+                let v = self.video_area();
+                self.feed(sh, InputEvent::PointerUp { x: x - v.left, y: y - v.top });
+                self.redraw();
+            }
+        }
+    }
+
+    fn key(&mut self, sh: &Shared, ev: KeyEvent) -> bool {
+        let PhysicalKey::Code(code) = ev.physical_key else { return false };
+        let down = ev.state == ElementState::Pressed;
+        if self.ask.is_some() {
+            if down {
+                match code {
+                    KeyCode::Escape => self.answer(sh, Choice::Cancel),
+                    KeyCode::Enter | KeyCode::NumpadEnter => self.answer(sh, Choice::NewWindow),
+                    _ => {}
+                }
+            }
+            return false;
+        }
+        if self.menu.is_some() {
+            if down && code == KeyCode::Escape {
+                self.menu = None;
+                self.redraw();
+            }
+            return false;
+        }
+        // ⌘W closes the window on a Mac, as everywhere there (Windows has Alt+F4).
+        if cfg!(target_os = "macos") && down && self.mods.primary && !self.mods.shift && code == KeyCode::KeyW {
+            return true;
+        }
+        if let Some(hid) = crate::keys::hid_from_winit(code) {
+            self.feed(sh, InputEvent::Key { hid, down, mods: self.mods });
+        }
+        if down && !self.mods.primary && !self.mods.alt {
+            if let Some(t) = ev.text.filter(|t| !t.is_empty()) {
+                self.feed(sh, InputEvent::Text(t.to_string()));
+            }
+        }
+        false
+    }
+
+    // ---- actions on the Mac ------------------------------------------------------
+
+    fn toggle_appearance(&mut self, sh: &Shared) {
+        let Some(udid) = self.udid.clone() else { return };
+        self.sim_dark = !self.sim_dark;
+        let action = if self.sim_dark { "dark" } else { "light" };
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            match net::post_json(&client, &cfg, "/sim", json!({ "action": action, "device": udid })).await {
+                Ok(()) => ui.toast(Some(win), if action == "dark" { "Dark mode" } else { "Light mode" }, false),
+                Err(e) => ui.toast(Some(win), e, true),
+            }
+        });
+    }
+
+    fn screenshot(&mut self, sh: &Shared) {
+        let Some(udid) = self.udid.clone() else { return };
+        let file = platform::downloads_dir().join(format!("Simulator {}.png", platform::timestamp()));
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            let r = net::get_screenshot(&client, &cfg, &udid).await.and_then(|png| std::fs::write(&file, png).map_err(|e| e.to_string()));
+            match r {
+                Ok(()) => ui.toast(Some(win), "Screenshot saved to Downloads", false),
+                Err(e) => ui.toast(Some(win), format!("Screenshot failed: {e}"), true),
+            }
+        });
+    }
+
+    // Primary+V: puts this computer's clipboard on the simulator's pasteboard and
+    // presses ⌘V; in fallback mode, or against an old host, the text is typed.
+    fn paste(&mut self, sh: &Shared) {
+        let Some(text) = platform::clipboard().filter(|t| !t.is_empty()) else {
+            return self.toast("The clipboard has no text", false);
+        };
+        let live = self.live.as_ref().filter(|_| self.input.mode == Mode::Live).map(|l| l.tx.clone());
+        let (Some(udid), Some(tx)) = (self.udid.clone(), live) else {
+            let text: String = text.chars().take(2000).collect();
+            return self.fallback_input(sh, json!({ "kind": "text", "text": text }));
+        };
+        self.pasteboard_seen = Some(text.clone());
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            let msg = match net::set_pasteboard(&client, &cfg, &udid, &text).await {
+                Ok(()) => json!({ "t": "key", "code": 25, "shift": false, "meta": true, "alt": false }),
+                Err(e) if e == net::OLD_AGENT => json!({ "t": "text", "text": text.chars().take(2000).collect::<String>() }),
+                Err(e) => return ui.toast(Some(win), format!("Paste failed: {e}"), true),
+            };
+            let _ = tx.send(msg.to_string());
+        });
+    }
+
+    fn pull_pasteboard(&self, sh: &Shared, copied: bool) {
+        let Some(udid) = self.udid.clone().filter(|_| sh.mac == Mac::Online) else { return };
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            match net::get_pasteboard(&client, &cfg, &udid).await {
+                Ok(text) => ui.send(UiEvent::Pasteboard { win, text, copied }),
+                Err(e) if copied && e != net::OLD_AGENT => ui.toast(Some(win), format!("Couldn't read the iOS clipboard: {e}"), true),
+                Err(_) => {}
+            }
+        });
+    }
+
+    pub fn on_pasteboard(&mut self, text: String, copied: bool) {
+        let first = self.pasteboard_seen.is_none();
+        let changed = self.pasteboard_seen.as_deref() != Some(text.as_str());
+        self.pasteboard_seen = Some(text.clone());
+        if text.is_empty() || !(copied || (changed && !first)) {
+            return;
+        }
+        if platform::set_clipboard(&text) {
+            if copied {
+                self.toast("Copied to the clipboard", false);
+            }
+        } else {
+            self.toast("Couldn't put the iOS copy on the clipboard", true);
+        }
+    }
+
+    fn rotate(&mut self, sh: &Shared, dir: &'static str) {
+        let Some(udid) = self.udid.clone() else { return };
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": format!("rotate-{dir}"), "device": udid })).await {
+                let e = if e.starts_with("Unknown action") { net::OLD_AGENT.to_string() } else { e };
+                ui.toast(Some(win), e, true);
+            }
+        });
+    }
+
+    fn toggle_recording(&mut self, sh: &Shared) {
+        if self.recording.is_some() {
+            return self.finish_recording(sh);
+        }
+        let Some(udid) = self.udid.clone() else { return };
+        self.recording = Some(Instant::now());
+        self.redraw();
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        sh.rt.spawn(async move {
+            if let Err(e) = net::record(&client, &cfg, &udid, true).await {
+                ui.send(UiEvent::RecordingEnded { win });
+                ui.toast(Some(win), format!("Couldn't start recording: {e}"), true);
+            }
+        });
+    }
+
+    // Stops a running recording and saves it to Downloads (also when the window
+    // switches device or closes, and before the app quits).
+    pub fn finish_recording(&mut self, sh: &Shared) {
+        let (Some(_), Some(udid)) = (self.recording.take(), self.udid.clone()) else { return };
+        self.redraw();
+        self.toast("Saving the recording…", false);
+        let file = platform::downloads_dir().join(format!("Simulator Recording {}.mp4", platform::timestamp()));
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        let task = sh.rt.spawn(async move {
+            let r = net::record(&client, &cfg, &udid, false).await.and_then(|mp4| std::fs::write(&file, mp4.unwrap_or_default()).map_err(|e| e.to_string()));
+            match r {
+                Ok(()) => ui.toast(Some(win), "Recording saved to Downloads", false),
+                Err(e) => ui.toast(Some(win), format!("Recording failed: {e}"), true),
+            }
+        });
+        sh.saves.borrow_mut().push(task);
+    }
+
+    // Debug builds: DEVBRIDGE_VIEW_SCRIPT drives the same handlers the OS events
+    // do (coordinates in points from the window's top left), for checking the
+    // window where nothing can click it. Steps: move X Y, down, up, tap X Y,
+    // type TEXT, key HID [cmd] [shift] [alt].
+    #[cfg(debug_assertions)]
+    pub fn script(&mut self, sh: &Shared, step: &str) {
+        let w: Vec<&str> = step.split_whitespace().collect();
+        let n = |i: usize| w.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) * self.scale;
+        match w.first().copied() {
+            Some("move") => self.pointer_moved(sh, n(1), n(2)),
+            Some("down") => self.mouse(sh, ElementState::Pressed, MouseButton::Left),
+            Some("up") => self.mouse(sh, ElementState::Released, MouseButton::Left),
+            Some("tap") => {
+                self.pointer_moved(sh, n(1), n(2));
+                self.mouse(sh, ElementState::Pressed, MouseButton::Left);
+                self.mouse(sh, ElementState::Released, MouseButton::Left);
+            }
+            Some("type") => self.feed(sh, InputEvent::Text(w[1..].join(" "))),
+            Some("key") => {
+                let hid = w.get(1).and_then(|v| v.parse().ok()).unwrap_or(0);
+                let mods = Mods { primary: w.contains(&"cmd"), shift: w.contains(&"shift"), alt: w.contains(&"alt") };
+                self.feed(sh, InputEvent::Key { hid, down: true, mods });
+                self.feed(sh, InputEvent::Key { hid, down: false, mods });
+            }
+            _ => eprintln!("devbridge-view: unknown script step {step:?}"),
+        }
+    }
+
+    pub fn recording_ended(&mut self) {
+        self.recording = None;
+        self.redraw();
+    }
+}
+
+// New windows: 460 x 960 points, inside the screen, beside `near` if given.
+pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<&Window>) -> winit::window::WindowAttributes {
+    let mut size = LogicalSize::new(460.0f64, 960.0);
+    if let Some(m) = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next()) {
+        let logical = m.size().to_logical::<f64>(m.scale_factor());
+        size.height = size.height.min(logical.height * 0.9);
+    }
+    let mut a = Window::default_attributes().with_title("devbridge").with_inner_size(size).with_min_inner_size(LogicalSize::new(320.0, 520.0)).with_visible(true);
+    if let Some(other) = near {
+        if let (Ok(pos), Some(m)) = (other.outer_position(), other.current_monitor()) {
+            let w = other.outer_size().width as i32;
+            let step = (32.0 * other.scale_factor()) as i32;
+            let right = m.position().x + m.size().width as i32;
+            let x = if pos.x + 2 * w <= right { pos.x + w } else { pos.x + step };
+            a = a.with_position(PhysicalPosition::new(x, pos.y + if pos.x + 2 * w <= right { 0 } else { step }));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::WindowAttributesExtMacOS;
+        a = a.with_titlebar_transparent(true).with_fullsize_content_view(true);
+    }
+    a
+}

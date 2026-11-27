@@ -26,27 +26,33 @@ const SPEC: &[Opt] = &[
 /// How long to wait for `/devices` before leaving the question to the window.
 const DEVICES_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The window's file name, next to devbridge.exe.
-const VIEW_EXE: &str = "devbridge-view.exe";
+/// The window's file name, next to devbridge(.exe).
+fn view_exe_name() -> &'static str {
+    if cfg!(windows) {
+        "devbridge-view.exe"
+    } else {
+        "devbridge-view"
+    }
+}
 
 /// What to say for `--browser` / `--no-open` (decision Q1).
 const NO_BROWSER: &str = "The browser window was removed in devbridge 0.6. Use the simulator window instead: devbridge view [--device <name>]";
 
-const WINDOWS_ONLY: &str =
-    "The simulator window is Windows-only. Run \"devbridge view\" on your Windows PC.";
-
 /// Where the window was looked for and how to get it.
 fn missing_exe(looked: &[PathBuf]) -> Error {
-    let mut msg = String::from("The simulator window (devbridge-view.exe) isn't installed.");
+    let mut msg = format!("The simulator window ({}) isn't installed.", view_exe_name());
     for p in looked {
         msg.push_str(&format!("\n  Not found: {}", p.display()));
     }
-    msg.push_str(
+    msg.push_str(if cfg!(windows) {
         "\n  Install devbridge.exe and the window (PowerShell):\
          \n    irm https://github.com/adityaraja338/devbridge/releases/latest/download/install.ps1 | iex\
          \n  Or build it from the repo with: cargo build --release -p devbridge-view\
-         \n  and point DEVBRIDGE_VIEW_EXE at target\\release\\devbridge-view.exe",
-    );
+         \n  and point DEVBRIDGE_VIEW_EXE at target\\release\\devbridge-view.exe"
+    } else {
+        "\n  Build it from the repo with: cargo build --release -p devbridge-view\
+         \n  and point DEVBRIDGE_VIEW_EXE at target/release/devbridge-view"
+    });
     Error::Other(msg)
 }
 
@@ -79,14 +85,14 @@ struct Plan {
 }
 
 /// The candidates for the window exe, in order: `DEVBRIDGE_VIEW_EXE` (when set),
-/// then devbridge-view.exe next to devbridge.exe.
+/// then devbridge-view(.exe) next to devbridge(.exe).
 fn candidates(env: Option<OsString>, current_exe: Option<PathBuf>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(p) = env.filter(|p| !p.is_empty()) {
         out.push(PathBuf::from(p));
     }
     if let Some(dir) = current_exe.as_deref().and_then(Path::parent) {
-        out.push(dir.join(VIEW_EXE));
+        out.push(dir.join(view_exe_name()));
     }
     out
 }
@@ -204,8 +210,8 @@ fn viewer_args(plan: &Plan, quality: Option<&str>) -> Vec<String> {
 /// `--port <p>` (accepted and unused, as in Node). `--browser` / `--no-open` are
 /// recognised only to say the browser window is gone and to use the native window
 /// (decision Q1).
-/// 1. off Windows: say the window is Windows-only, exit 1
-/// 2. the exe: `DEVBRIDGE_VIEW_EXE`, else `devbridge-view.exe` next to `current_exe`;
+/// 1. (Since 0.8 the window runs on Windows, macOS and Linux.)
+/// 2. the exe: `DEVBRIDGE_VIEW_EXE`, else `devbridge-view(.exe)` next to `current_exe`;
 ///    missing: an error with install hints
 /// 3. with `--device` and open windows (`WindowsState::read` + `platform::pid_alive`):
 ///    `client.devices(false)` (5 s timeout; failure skips this step), `match_device`
@@ -218,9 +224,6 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     let p = args::parse(&args, SPEC, false)?;
     if p.flag("browser") || p.flag("no-open") {
         return Err(Error::Other(NO_BROWSER.into()));
-    }
-    if !cfg!(windows) {
-        return Err(Error::Other(WINDOWS_ONLY.into()));
     }
     let store = ConfigStore::from_env();
     let cfg = super::ready(&store).await?;
@@ -269,8 +272,18 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         }
     }
 
-    platform::spawn_detached(&exe, &viewer_args(&plan, p.value("quality")), None)
-        .map_err(|e| Error::Other(format!("Couldn't start {}: {e}", exe.display())))?;
+    let viewer = viewer_args(&plan, p.value("quality"));
+    let couldnt = |e: std::io::Error| Error::Other(format!("Couldn't start {}: {e}", exe.display()));
+    #[cfg(windows)]
+    platform::spawn_detached(&exe, &viewer, None).map_err(couldnt)?;
+    // Off Windows a window that can't start has nowhere to say so but stderr.
+    #[cfg(not(windows))]
+    {
+        let log = store.dir().join("view.log");
+        if let Some(why) = platform::spawn_watched(&exe, &viewer, &log, Duration::from_millis(1500)).map_err(couldnt)? {
+            return Err(Error::Other(format!("The simulator window couldn't start: {why}\n  Full output: {}", log.display())));
+        }
+    }
     match &plan.label {
         Some(l) => out::ok(format!("Opened the simulator window ({l}).")),
         None => out::ok("Opened the simulator window."),
@@ -428,6 +441,11 @@ mod tests {
     }
 
     #[test]
+    fn view_exe_name_per_os() {
+        assert_eq!(view_exe_name(), if cfg!(windows) { "devbridge-view.exe" } else { "devbridge-view" });
+    }
+
+    #[test]
     fn finding_the_exe() {
         let dir = tempfile::tempdir().unwrap();
         let next_to = dir.path().join("bin");
@@ -436,19 +454,19 @@ mod tests {
         let override_exe = dir.path().join("custom-view.exe");
 
         let c = candidates(Some(override_exe.clone().into()), Some(cli.clone()));
-        assert_eq!(c, [override_exe.clone(), next_to.join(VIEW_EXE)]);
+        assert_eq!(c, [override_exe.clone(), next_to.join(view_exe_name())]);
         assert_eq!(
             candidates(Some(OsString::new()), Some(cli.clone())),
-            [next_to.join(VIEW_EXE)]
+            [next_to.join(view_exe_name())]
         );
 
         let e = find_exe(&c).unwrap_err().to_string();
-        assert!(e.starts_with("The simulator window (devbridge-view.exe) isn't installed."));
-        assert!(e.contains("install.ps1 | iex"));
+        assert!(e.starts_with(&format!("The simulator window ({}) isn't installed.", view_exe_name())));
+        assert!(e.contains(if cfg!(windows) { "install.ps1 | iex" } else { "cargo build --release -p devbridge-view" }));
         assert!(e.contains(&override_exe.display().to_string()));
 
-        std::fs::write(next_to.join(VIEW_EXE), b"").unwrap();
-        assert_eq!(find_exe(&c).unwrap(), next_to.join(VIEW_EXE));
+        std::fs::write(next_to.join(view_exe_name()), b"").unwrap();
+        assert_eq!(find_exe(&c).unwrap(), next_to.join(view_exe_name()));
         std::fs::write(&override_exe, b"").unwrap();
         assert_eq!(find_exe(&c).unwrap(), override_exe);
     }

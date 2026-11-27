@@ -16,9 +16,9 @@ use futures_util::StreamExt;
 use serde_json::Value;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
-use crate::config::Config;
-use crate::ui::{UiEvent, UiSink};
-use crate::video::VideoCmd;
+use super::config::Config;
+use super::ui::{UiEvent, UiSink};
+use super::video::VideoCmd;
 
 pub use devbridge_core::client::OLD_AGENT;
 #[allow(unused_imports)]
