@@ -38,11 +38,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # shellcheck is part of the ubuntu-latest image; install it if an image ever drops it.
-      - name: shellcheck install.sh
+      - name: shellcheck the install scripts
         run: |
           command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
           shellcheck --version
-          shellcheck install.sh
+          shellcheck install-host.sh install-client.sh
 
   # Decides whether macos-agent runs: always on push and by hand, and on pull
   # requests only when they touch the agent or its packaging. A workflow-level
@@ -64,7 +64,7 @@ jobs:
             exit 0
           fi
           git diff --name-only HEAD^1 HEAD | tee changed.txt
-          if grep -Eq '^(packaging/|src/agent/|src/common\.js$|bin/|scripts/|install\.sh$|package(-lock)?\.json$|\.github/workflows/ci\.yml$)' changed.txt; then
+          if grep -Eq '^(packaging/|src/agent/|src/common\.js$|bin/|scripts/|install(-host)?\.sh$|package(-lock)?\.json$|\.github/workflows/ci\.yml$)' changed.txt; then
             echo "agent=true" >> "$GITHUB_OUTPUT"
           else
             echo "agent=false" >> "$GITHUB_OUTPUT"
@@ -143,8 +143,8 @@ jobs:
       - name: brew audit (advisory)
         run: brew audit --strict --formula "$FORMULA" 2>&1 | tee "$OUT/audit.txt" || true
 
-      # std_npm_args decides where the package lands; the service block and the
-      # bin symlink both depend on this exact path.
+      # std_npm_args decides where the package lands; the LaunchAgent's opt path
+      # and the bin symlink both depend on this exact path.
       - name: Installed layout and version
         run: |
           PREFIX="$(brew --prefix)"
@@ -189,14 +189,16 @@ jobs:
       - name: doctor --json (advisory)
         run: devbridge-host doctor --json | tee "$OUT/doctor.json" || true
 
-      # ---- brew services --------------------------------------------------------
+      # ---- the LaunchAgent ------------------------------------------------------
+      # Since 0.8 the formula has no service: `devbridge-host install` (which
+      # setup runs) writes the com.devbridge.agent LaunchAgent for every install.
       # continue-on-error on this group: whether a hosted runner's launchd GUI
-      # domain (gui/<uid>, which brew services uses) behaves like a logged-in
-      # Mac's is unproven. Failures show as warnings on the run; read them.
-      - name: brew services start, wait for /health
+      # domain (gui/<uid>) behaves like a logged-in Mac's is unproven. Failures
+      # show as warnings on the run; read them.
+      - name: install, wait for /health
         continue-on-error: true
         run: |
-          brew services start devbridge-host
+          devbridge-host install
           for i in $(seq 1 60); do
             if curl -fsS "$AGENT_URL/health"; then
               echo
@@ -205,9 +207,8 @@ jobs:
             fi
             sleep 1
           done
-          echo "::error::The brew service did not answer /health within 60s"
-          brew services list
-          launchctl print "gui/$(id -u)/homebrew.mxcl.devbridge-host" || true
+          echo "::error::The LaunchAgent did not answer /health within 60s"
+          launchctl print "gui/$(id -u)/com.devbridge.agent" || true
           tail -n 50 ~/Library/Logs/devbridge-agent.log || true
           exit 1
 
@@ -222,18 +223,20 @@ jobs:
             const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
             if (!s.running) throw new Error("status says the agent is not running");
             if (s.version.running !== process.env.VERSION) throw new Error(`running ${s.version.running}, expected ${process.env.VERSION}`);
-            // launchd sets XPC_SERVICE_NAME to the label, which is how serve knows brew started it.
-            if (s.manager !== "brew") throw new Error(`manager is ${s.manager}, expected brew`);
+            // launchd sets XPC_SERVICE_NAME to the label, which is how serve knows the LaunchAgent started it.
+            if (s.manager !== "launchd") throw new Error(`manager is ${s.manager}, expected launchd`);
           ' "$OUT/status.json"
 
-      - name: The service plist
+      - name: The LaunchAgent plist
         continue-on-error: true
         run: |
-          PLIST=~/Library/LaunchAgents/homebrew.mxcl.devbridge-host.plist
+          PLIST=~/Library/LaunchAgents/com.devbridge.agent.plist
           cat "$PLIST"
           cp "$PLIST" "$OUT/"
-          grep -q '<key>SuccessfulExit</key>' "$PLIST"
+          ! grep -q '<key>SuccessfulExit</key>' "$PLIST"
           grep -q "$HOME/Library/Logs/devbridge-agent.log" "$PLIST"
+          # The opt path, not a Cellar/<version> one, so brew upgrade keeps it valid.
+          grep -q '/opt/devbridge-host/' "$PLIST"
 
       # Not continue-on-error: one agent at a time is a hard rule. If the service
       # didn't come up, a foreground `serve` stands in as the first agent.
@@ -268,34 +271,41 @@ jobs:
             rm -f "$RUNNER_TEMP/foreground-agent.pid"
           fi
 
-      - name: brew services stop
+      - name: uninstall
         continue-on-error: true
         run: |
-          brew services stop devbridge-host
+          devbridge-host uninstall
           for i in $(seq 1 15); do
             curl -fsS "$AGENT_URL/health" >/dev/null 2>&1 || { echo "Stopped after ${i}s"; exit 0; }
             sleep 1
           done
-          echo "::error::/health still answers 15s after brew services stop"
+          echo "::error::/health still answers 15s after uninstall"
           exit 1
 
-      # The one-liner against the local tap: the formula is installed already, so
-      # this covers the rest (service start, waiting for the agent). Setup is
-      # skipped because `setup --check` ran above; with no terminal on the runner
-      # the script skips `pair`, which would wait for a PC.
-      - name: install.sh against the local tap (advisory)
+      # ---- the npm install, as install-host.sh does it -----------------------------
+      # The packed tgz stands in for the registry. Setup is skipped (setup --check
+      # ran above); with no terminal on the runner the script skips `pair`.
+      - name: install-host.sh with the packed tgz (advisory)
         continue-on-error: true
         env:
-          DEVBRIDGE_FORMULA: local/devbridge/devbridge-host
+          DEVBRIDGE_PACKAGE: ${{ github.workspace }}/${{ env.TGZ }}
           DEVBRIDGE_NO_SETUP: '1'
+          DEVBRIDGE_NO_BREW: '1'
         run: |
-          bash install.sh
-          devbridge-host status
+          brew uninstall --formula "$FORMULA"
+          bash install-host.sh
+          hash -r
+          command -v devbridge-host
+          test "$(devbridge-host --version)" = "$VERSION"
+          devbridge-host install
+          for i in $(seq 1 60); do curl -fsS "$AGENT_URL/health" && exit 0; sleep 1; done
+          echo "::error::The npm-installed host did not answer /health within 60s"
+          exit 1
 
       - name: Stop the agent
         if: always()
         run: |
-          brew services stop devbridge-host || true
+          devbridge-host uninstall || true
           if [ -f "$RUNNER_TEMP/foreground-agent.pid" ]; then kill "$(cat "$RUNNER_TEMP/foreground-agent.pid")" || true; fi
 
       - name: Collect logs
@@ -356,6 +366,7 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'devbridge-windows-x64'
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item target/release/devbridge.exe, target/release/devbridge-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
+          Copy-Item target/release/devbridge.exe (Join-Path $stage 'db.exe')
           & "$stage/devbridge.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "devbridge.exe --version exited $LASTEXITCODE" }
           Get-ChildItem $stage | Format-Table Name, Length
@@ -365,8 +376,7 @@ jobs:
           path: ${{ runner.temp }}/devbridge-windows-x64
           if-no-files-found: error
 
-  # The first build of the cfg(not(windows)) code: the core and the CLI have to
-  # compile and pass their tests off Windows too (the window is Windows only).
+  # The core, the CLI and the window off Windows; the e2e tests run here.
   rust-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -420,7 +430,7 @@ jobs:
               failed=1
               echo "::error::e2e $t failed (exit $code)"
               ps -eo pid,ppid,pgid,rss,etime,args --forest | grep -E 'node|devbridge|e2e-' | grep -v grep | tee "e2e-out/$t.ps"
-              pkill -9 -f 'devbridge-host.js|bin/devbridge.js|target/debug/devbridge|test/fakes/' || true
+              pkill -9 -f 'devbridge-host.js|target/debug/devbridge|test/fakes/' || true
             fi
           done
           left=$(ps -eo pid,pgid,etime,args | grep -E 'test/fakes/|devbridge-host.js' | grep -v grep || true)
@@ -432,6 +442,55 @@ jobs:
           name: e2e-linux-logs
           path: e2e-out/
           if-no-files-found: ignore
+      # The simulator window on Linux (winit + wgpu). libavcodec comes with
+      # ffmpeg; the ignored test decodes a real H.264 frame with it.
+      - name: devbridge-view
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          cargo clippy -p devbridge-view --all-targets --locked -- -D warnings
+          cargo test -p devbridge-view --locked
+          cargo test -p devbridge-view --locked -- --ignored
+      - name: Client tarball
+        run: |
+          cargo build --release --locked -p devbridge-cli -p devbridge-view
+          scripts/package-client.sh linux-x64 "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devbridge-linux-x64
+          path: ${{ runner.temp }}/devbridge-linux-x64.tar.gz
+          if-no-files-found: error
+
+  # The client and the window on macOS (a Mac can use another Mac's simulator).
+  rust-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: cargo clippy -p devbridge-core -p devbridge-cli -p devbridge-view --all-targets --locked -- -D warnings
+      - run: cargo test -p devbridge-cli --bins --locked
+      - run: cargo test -p devbridge-view --locked
+      - name: Client tarball
+        run: |
+          cargo build --release --locked -p devbridge-cli -p devbridge-view
+          scripts/package-client.sh macos-arm64 "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devbridge-macos-arm64
+          path: ${{ runner.temp }}/devbridge-macos-arm64.tar.gz
+          if-no-files-found: error
 
   # End to end on a real Mac: a fresh Expo app with expo-dev-client is synced,
   # prebuilt, compiled, installed and launched on a simulator. Slow, so only on
@@ -456,6 +515,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Mac tools
         run: |
@@ -488,16 +548,14 @@ jobs:
           cat app.json
           ls
 
+      - name: Build the devbridge client
+        run: |
+          cargo build -p devbridge-cli --locked
+          echo "DEVBRIDGE=$GITHUB_WORKSPACE/target/debug/devbridge" >> "$GITHUB_ENV"
+
       - name: Start the agent
         run: |
           mkdir -p "$RUNNER_TEMP/logs" "$DEVBRIDGE_HOME"
-          # Since 0.7 a fresh agent has no shared token (PCs pair with a code), and
-          # the Node CLI below pairs with one, so give the agent a token the way an
-          # upgraded Mac has it. It starts with a letter: a leading "-" would read
-          # as an option.
-          node -e "const fs = require('fs'), crypto = require('crypto');
-            fs.writeFileSync(process.env.DEVBRIDGE_HOME + '/agent.json', JSON.stringify({
-              token: 't' + crypto.randomBytes(24).toString('base64url'), port: Number(process.env.DEVBRIDGE_PORT) }));"
           nohup node bin/devbridge-host.js serve --port "$DEVBRIDGE_PORT" > "$RUNNER_TEMP/logs/agent.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/agent.pid"
           for i in $(seq 1 60); do
@@ -508,17 +566,21 @@ jobs:
           cat "$RUNNER_TEMP/logs/agent.log"
           exit 1
 
-      - name: Pair
+      # A pairing code from the Mac-local admin API (what devbridge-host pair
+      # shows), typed in with --code.
+      - name: Pair with a code
         run: |
-          TOKEN=$(node -p "require(process.env.DEVBRIDGE_HOME + '/agent.json').token")
-          node bin/devbridge.js pair 127.0.0.1 "$TOKEN" --port "$DEVBRIDGE_PORT"
-          node bin/devbridge.js doctor || true
+          ADMIN=$(node -p "require(process.env.DEVBRIDGE_HOME + '/agent.json').adminToken")
+          CODE=$(curl -sf -X POST -H "authorization: Bearer $ADMIN" -H 'content-type: application/json' -d '{}' \
+            "http://127.0.0.1:$DEVBRIDGE_PORT/admin/pairing" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).code")
+          "$DEVBRIDGE" pair 127.0.0.1 --port "$DEVBRIDGE_PORT" --code "$CODE"
+          "$DEVBRIDGE" doctor || true
 
       - name: devbridge run ios (build, install, launch)
         working-directory: ${{ env.APP_DIR }}
         run: |
           set -o pipefail
-          node "$GITHUB_WORKSPACE/bin/devbridge.js" run ios --metro-host 127.0.0.1 --verbose 2>&1 | tee "$RUNNER_TEMP/logs/run-1.txt"
+          "$DEVBRIDGE" run ios --metro-host 127.0.0.1 --verbose 2>&1 | tee "$RUNNER_TEMP/logs/run-1.txt"
 
       - name: The app is installed on the simulator
         run: xcrun simctl get_app_container booted dev.devbridge.ci app
@@ -527,13 +589,13 @@ jobs:
         working-directory: ${{ env.APP_DIR }}
         run: |
           set -o pipefail
-          node "$GITHUB_WORKSPACE/bin/devbridge.js" run ios --metro-host 127.0.0.1 2>&1 | tee "$RUNNER_TEMP/logs/run-2.txt"
+          "$DEVBRIDGE" run ios --metro-host 127.0.0.1 2>&1 | tee "$RUNNER_TEMP/logs/run-2.txt"
           grep -q "reusing the cached build" "$RUNNER_TEMP/logs/run-2.txt"
 
       - name: Screenshot
         if: always()
         working-directory: ${{ env.APP_DIR }}
-        run: node "$GITHUB_WORKSPACE/bin/devbridge.js" sim screenshot "$RUNNER_TEMP/logs/simulator.png" || true
+        run: '"$DEVBRIDGE" sim screenshot "$RUNNER_TEMP/logs/simulator.png" || true'
 
       - name: Stop the agent
         if: always()

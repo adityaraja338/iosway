@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "devbridge.exe: use a Mac's iOS Simulator from Windows (drop-in for the Node CLI)"
+description = "devbridge: use a Mac's iOS Simulator from Windows, macOS or Linux"
 
 [[bin]]
 name = "devbridge"

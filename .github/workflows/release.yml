@@ -1,10 +1,12 @@
 name: Release
 
 # Push a tag vX.Y.Z (matching package.json, VERSION in src/common.js and the
-# Cargo workspace version) to: build the Windows zip (devbridge.exe,
-# devbridge-view.exe) on Windows, then test, npm pack, create the GitHub release
-# with the tgz, install.sh, the zip, its .sha256 and install.ps1, and update
-# the devbridge-host formula in adityaraja338/homebrew-devbridge.
+# Cargo workspace version) to: build the Windows zip (devbridge.exe, db.exe,
+# devbridge-view.exe) and the macOS and Linux client tarballs, then test, npm
+# pack, publish devbridge-host to npm (with the NPM_TOKEN secret), create the
+# GitHub release with the tgz, the install scripts, the client archives and
+# their .sha256 files, and update the devbridge-host formula in
+# adityaraja338/homebrew-devbridge.
 #
 # The release job runs on Ubuntu: nothing there needs a Mac (tests use fake Mac
 # tools, npm pack and gh are platform independent, and the sha256 is computed
@@ -73,6 +75,7 @@ jobs:
           $dist = Join-Path $env:RUNNER_TEMP 'dist'
           New-Item -ItemType Directory -Path $stage, $dist -Force | Out-Null
           Copy-Item target/release/devbridge.exe, target/release/devbridge-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
+          Copy-Item target/release/devbridge.exe (Join-Path $stage 'db.exe')
           $got = & "$stage/devbridge.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "devbridge.exe --version exited $LASTEXITCODE" }
           Write-Host "devbridge.exe --version: $got"
@@ -93,20 +96,52 @@ jobs:
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
 
+  # devbridge, db and devbridge-view for macOS and Linux, as tarballs that
+  # install-client.sh unpacks into ~/.local/bin.
+  unix:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-14, target: macos-arm64 }
+          - { os: macos-13, target: macos-x64 }
+          - { os: ubuntu-latest, target: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p devbridge-cli -p devbridge-view
+      - name: Tarball and sha256
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          scripts/package-client.sh ${{ matrix.target }} "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          name=devbridge-${{ matrix.target }}.tar.gz
+          echo "$(shasum -a 256 "$name" | cut -d' ' -f1)  $name" > "$name.sha256"
+          cat "$name.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devbridge-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+
   release:
-    needs: windows
+    needs: [windows, unix]
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # Secrets can't be read in `if:`, so expose whether the tap token exists.
+      # Secrets can't be read in `if:`, so expose whether they exist.
       HAS_TAP_TOKEN: ${{ secrets.TAP_TOKEN != '' }}
+      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+          registry-url: https://registry.npmjs.org
 
       - name: The tag matches the version
         run: |
@@ -137,17 +172,33 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: devbridge-windows-x64
+          pattern: devbridge-*-*
           path: dist
+          merge-multiple: true
 
-      - name: Check the Windows zip
+      - name: Check the client archives
         run: |
           ls -l dist
-          (cd dist && sha256sum -c devbridge-windows-x64.zip.sha256)
+          (cd dist && sha256sum -c ./*.sha256)
+
+      - name: Publish devbridge-host to npm
+        if: env.HAS_NPM_TOKEN == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if npm view "devbridge-host@$VERSION" version >/dev/null 2>&1; then
+            echo "devbridge-host $VERSION is on npm already."
+          else
+            npm publish "$TGZ" --access public
+          fi
+
+      - name: No NPM_TOKEN, so npm isn't updated
+        if: env.HAS_NPM_TOKEN != 'true'
+        run: echo "::warning::The NPM_TOKEN secret isn't set, so devbridge-host $VERSION wasn't published. Run npm publish $TGZ by hand (the tgz is a release asset)."
 
       - name: GitHub release
         run: |
-          ASSETS=("$TGZ" install.sh dist/devbridge-windows-x64.zip dist/devbridge-windows-x64.zip.sha256 packaging/windows/install.ps1)
+          ASSETS=("$TGZ" install-host.sh install.sh install-client.sh packaging/windows/install.ps1 dist/*)
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG exists; replacing its assets."
             gh release upload "$TAG" "${ASSETS[@]}" --clobber

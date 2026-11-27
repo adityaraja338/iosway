@@ -6,7 +6,7 @@
 # Installs Node.js if it's missing (with Homebrew when you have it, else the
 # official installer from nodejs.org: one admin password prompt), then
 # `npm i -g devbridge-host`, runs `devbridge-host setup` (which also starts the
-# agent at every login) and shows a pairing code for your PC. Safe to run again.
+# agent at every login) and shows a pairing code for your computer. Safe to run again.
 # install.sh is the same file, for old links.
 #
 # Options:
@@ -15,9 +15,11 @@
 #   DEVBRIDGE_NODE_MAJOR  Node.js major to install when missing (default 24, an LTS)
 #   DEVBRIDGE_NO_SETUP    set to 1 to skip `devbridge-host setup`
 #   DEVBRIDGE_NO_BREW     set to 1 to ignore Homebrew (Node then comes from nodejs.org)
+#   DEVBRIDGE_PACKAGE     what npm installs (default devbridge-host; CI passes a packed .tgz)
 set -euo pipefail
 
 NODE_MAJOR="${DEVBRIDGE_NODE_MAJOR:-24}"
+PACKAGE="${DEVBRIDGE_PACKAGE:-devbridge-host}"
 MIN_NODE=20
 DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
@@ -115,9 +117,9 @@ main() {
     run brew upgrade "$formula" </dev/null || true
   # The .pkg's global folder (/usr/local) belongs to root; Homebrew's is yours.
   elif [ "$DRY_RUN" = 0 ] && [ ! -w "$(npm prefix -g)/lib" ]; then
-    run sudo npm i -g devbridge-host
+    run sudo npm i -g "$PACKAGE"
   else
-    run npm i -g devbridge-host
+    run npm i -g "$PACKAGE"
   fi
   [ "$DRY_RUN" = 1 ] || command -v devbridge-host >/dev/null 2>&1 || die "devbridge-host isn't on PATH after installing. Check: npm prefix -g"
 
