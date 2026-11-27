@@ -430,3 +430,64 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
   - `viewer.rs:1657`: plain-text paste is typed key by key, so iOS autocorrect rewrites it
   - `viewer.rs:322`: `keep_aspect` near the toolbar-stacking threshold
   - `chrome.rs:112`: duplicated measure code
+
+### 2026-11-27: Stream C (C1–C4): devbridge-view on macOS and Linux (branch claude/nervous-bohr-285c1f)
+
+- Commits: 13ddae4 (C1, OS-free core), a14bc03 + 585167e (C2, Decoder trait, VideoToolbox, winit + wgpu window), bfc9305 (C3, Linux decoders), 612472a (C4, the CLI opens the window on every OS).
+- What it does now:
+  - macOS and Linux: `devbridge-view` is a winit + wgpu window (`desktop/src/gpu/`). It keeps the gestures, keyboard, clipboard, record, screenshot, rotate, hardware buttons, quality presets, fallback JPEG mode and several windows on one connection.
+  - Decoders behind `decode::Decoder`:
+    - macOS uses VideoToolbox.
+    - Linux tries libavcodec.so.58–62 first, then Cisco openh264 2.7.0. openh264 is downloaded into `~/.local/share/devbridge/` and its pinned SHA-256 is checked. Both are loaded with dlopen.
+    - If neither works, the window uses JPEG fallback mode and shows why, e.g. "libavcodec not found; openh264 download failed: …".
+    - The Linux JPEG fallback needs libturbojpeg.
+  - `devbridge view` (Rust CLI) starts the window on every OS (`devbridge-view` on macOS/Linux, `.exe` on Windows). On Unix it detaches with `setsid`.
+  - Windows still uses the Win32/D3D11/D2D window, which is unchanged.
+- Verified on this Mac (debug build, against a temporary host on port 7979):
+  - Method: this shell has no screen-recording or Accessibility permission, so I drove the window with a debug-only `DEVBRIDGE_VIEW_SCRIPT` hook and checked it two ways:
+    - frames dumped with `DEVBRIDGE_VIEW_SNAPSHOT`
+    - simulator screenshots
+  - The hook calls the window's own pointer and key handlers.
+  - Results:
+    - Tap opened Settings, and drag scrolled it.
+    - Typing worked, including Shift. ⌘A arrived as Command (select-all), and the Home button worked.
+    - Screenshot and recording were both saved to ~/Downloads.
+    - Tooltips, the device menu and the "this window or a new one" question all appeared.
+    - Live video decoded in about 1.4 ms per frame.
+    - Single instance works: a second launch forwards its request and exits.
+    - `devbridge view` opens the window and forwards on a re-run.
+  - Tests:
+    - `cargo test -p devbridge-view`: 24 passed.
+    - CLI unit tests: 44 passed.
+    - `cargo check` (including `--tests`) for x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu is clean.
+- Not verified, needs a person:
+  - **macOS:**
+    - A real click and keypress through the OS (winit's part).
+    - Two windows with two booted simulators.
+  - **Linux** (only built, never run):
+    - The window itself on X11 and Wayland.
+    - libavcodec decode: `ffmpeg_decodes_sample` skips when libavcodec is missing.
+    - openh264 download and decode: run `cargo test -p devbridge-view -- --ignored`.
+    - libturbojpeg fallback.
+    - Clipboard via wl-copy, xclip or xsel.
+    - Detaching with `setsid`.
+  - **Windows:**
+    - Unchanged, so nothing new to verify. The Windows build still passes `cargo check`.
+- Pre-existing e2e failures, unrelated to this work (they fail the same way with `crates/cli/src` reverted):
+  - `node_and_rust_syncs_share_the_cache_and_the_mirror`
+  - `transcript_run_ios_and_logs`
+  - `transcript_run_ios_failing_build`
+- Rulings (full list in the Stream C report):
+  - No Rust JPEG crate, no sha2, no bzip2 and no bytemuck. The OS decoders are used, SHA-256 is hand-written, and the system's bunzip2 unpacks the download.
+  - The menu and the question are drawn inside the window.
+  - ⌘W closes a window on macOS.
+  - There is no live aspect lock while resizing.
+- Handoffs:
+  - **Windows:** move Windows onto `gpu/`: Media Foundation behind `Decoder`, the Windows clipboard and single instance. Then delete `win/` and D2D once the screenshots match. This needs a person on Windows.
+  - **Node:** `src/cli.js` `view` still refuses to run off Windows. `crates/cli/tests/e2e.rs` `transcript_basics` skips the unpaired `view` line off Windows until Node catches up; remove that gate after.
+  - **CI and packaging:**
+    - CI should build devbridge-view and run `cargo test -p devbridge-view` on macOS and Linux. The Linux job should install libavcodec and libturbojpeg and run the `--ignored` test.
+    - Package devbridge-view next to the CLI in the macOS and Linux installs (brew, install.sh).
+  - **Shared files:**
+    - Cargo.lock: this branch adds libloading for devbridge-view. Stream B adds crossterm and libc, so expect a lock-file merge.
+    - `crates/cli/tests/e2e.rs`: this branch adds `view_starts_the_window_off_windows` and the `transcript_basics` gate. Stream B's `stream-b-e2e.patch` also edits `transcript_basics`.
