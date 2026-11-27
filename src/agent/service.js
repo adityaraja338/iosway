@@ -85,8 +85,9 @@ async function stopBrewAgents() {
   for (const label of BREW_LABELS) {
     if (!(await isLoaded(label))) continue;
     console.log(`Stopping the agent brew services ran (${label}); the LaunchAgent takes over.`);
-    const r = await run('brew', ['services', 'stop', brewFormulaOf(label)]).catch(() => ({ code: 127 }));
-    if (r.code !== 0) await bootout(label);
+    await run('brew', ['services', 'stop', brewFormulaOf(label)]).catch(() => {});
+    // brew can exit 0 and leave it loaded (the formula resolves to another label).
+    if (await isLoaded(label)) await bootout(label);
   }
   for (let file = brewPlist(); file; file = brewPlist()) fs.rmSync(file, { force: true });
 }

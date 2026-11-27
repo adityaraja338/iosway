@@ -123,6 +123,16 @@ test('install no longer refuses under brew: it stops the brew service, then boot
   assert.deepEqual(Object.keys(box.loaded()), ['com.devbridge.agent']);
 });
 
+test('install boots out a brew agent that brew services stop left loaded', () => {
+  const box = sandbox();
+  // brew resolves the formula to sh.brew.devbridge-agent (not started: a warning, exit 0),
+  // while the 0.7 agent runs under homebrew.mxcl.devbridge-agent.
+  fs.writeFileSync(box.env.DEVBRIDGE_FAKE_STATE, JSON.stringify({ launchctl: { 'homebrew.mxcl.devbridge-agent': { domain: 'gui/501', plist: 'x', pid: 41000 } } }));
+  const r = box.run('install');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(Object.keys(box.loaded()), ['com.devbridge.agent']);
+});
+
 test('stablePath: a Homebrew Cellar path becomes its opt link, so upgrades keep the plist valid', async () => {
   const { stablePath } = await import('../src/agent/service.js');
   assert.equal(stablePath('/opt/homebrew/Cellar/node/25.1.0/bin/node'), '/opt/homebrew/opt/node/bin/node');

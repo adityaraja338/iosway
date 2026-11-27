@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from '../common.js';
 import { run } from './exec.js';
-import { readAgentConfigSafe, saveAgentConfig } from './state.js';
+import { loadAgentConfig, saveAgentConfig } from './state.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
 import { AGENT_LABEL, BREW_LABELS, HOST_BIN, HOST_NAMES, LOG_FILE, brewFormulaOf, brewPlist, isMac, uid } from './paths.js';
@@ -48,7 +48,9 @@ const NO_BREW_INTEL = 'idb_companion has no download for Intel Macs. Install Hom
 
 // Adds a folder to agent.json extraPath, which agentEnv() puts on every tool's PATH.
 function addExtraPath(dir) {
-  const cfg = readAgentConfigSafe();
+  // loadAgentConfig, not a bare read: on a fresh Mac setup runs before the agent
+  // ever has, and an agent.json without a port would leave it unable to listen.
+  const cfg = loadAgentConfig();
   const list = [].concat(cfg.extraPath || []);
   if (!list.includes(dir)) saveAgentConfig({ ...cfg, extraPath: [...list, dir] });
 }

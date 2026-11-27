@@ -348,7 +348,7 @@ function packageCopy() {
 
 test('restarts when idle after upgrade', { timeout: 30000 }, async (t) => {
   const pkg = packageCopy();
-  const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50' }, path.join(pkg, 'bin', 'devbridge-host.js'));
+  const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50', XPC_SERVICE_NAME: 'com.devbridge.agent' }, path.join(pkg, 'bin', 'devbridge-host.js'));
   t.after(() => agent.child.kill());
   // A sync upload whose body hasn't ended holds the agent busy.
   const upload = http.request({
@@ -370,6 +370,16 @@ test('restarts when idle after upgrade', { timeout: 30000 }, async (t) => {
   const [code] = await agent.exited;
   assert.equal(code, 0, agent.output());
   assert.match(agent.output(), /upgraded to 0\.8\.1, restarting/);
+});
+
+test('only the LaunchAgent restarts itself: a serve in a terminal keeps running after an upgrade', { timeout: 30000 }, async (t) => {
+  const pkg = packageCopy();
+  const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50' }, path.join(pkg, 'bin', 'devbridge-host.js'));
+  t.after(() => agent.stop());
+  const file = path.join(pkg, 'package.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), version: '0.8.1' }));
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(agent.child.exitCode, null, agent.output());
 });
 
 // Windows has no signals between processes: child.kill('SIGTERM') ends the

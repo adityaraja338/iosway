@@ -205,9 +205,11 @@ async function serveCmd(args) {
   };
   if (server.listening) listening();
   else server.once('listening', listening);
-  // Restart into a newer install, never during a sync or build or while a screen is watched.
+  // Restart into a newer install, never during a sync or build or while a screen is
+  // watched. Only as the LaunchAgent: its KeepAlive starts the new version, while
+  // a terminal's serve or brew's old plist (KeepAlive only on failure) would stay down.
   const { liveStatus } = await import('./live.js');
-  watchForUpgrade({
+  if (process.env.XPC_SERVICE_NAME === LEGACY_LABEL) watchForUpgrade({
     isBusy: () => Boolean(readStatus()?.busy) || liveStatus().some((l) => l.viewers > 0),
     exit: (code) => process.exit(code),
     intervalMs: Number(process.env.DEVBRIDGE_UPGRADE_CHECK_MS) || undefined,

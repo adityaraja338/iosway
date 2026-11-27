@@ -55,13 +55,13 @@ after(async () => {
 let n = 0;
 // A fake Mac: fake state (merged over the fakes' fully set-up default), an
 // agent.json with the port, and a home folder. agent: false = no agent running.
-function mac(state = {}, { agent = true } = {}) {
+function mac(state = {}, { agent = true, agentJson = true } = {}) {
   const dir = path.join(tmpRoot, String(++n));
   const home = path.join(dir, 'home');
   const agentHome = path.join(dir, 'agent');
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(agentHome, { recursive: true });
-  fs.writeFileSync(path.join(agentHome, 'agent.json'), JSON.stringify({ token: 't', port: agent ? agentPort : deadPort }));
+  if (agentJson) fs.writeFileSync(path.join(agentHome, 'agent.json'), JSON.stringify({ token: 't', port: agent ? agentPort : deadPort }));
   const stateFile = path.join(dir, 'state.json');
   const logFile = path.join(dir, 'calls.jsonl');
   fs.writeFileSync(stateFile, JSON.stringify({ launchctl: agent ? AGENT_JOB : {}, ...state }));
@@ -429,6 +429,15 @@ test('cocoapods with gem --user-install when brew is missing', async () => {
   assert.ok(calls.some((c) => c.cmd === 'gem' && c.args.join(' ') === 'install --user-install cocoapods'), calls.map((c) => c.cmd).join(' '));
   assert.deepEqual(sudoCalls(calls), [], 'no admin password');
   assert.ok(extraPath(m).includes('/Users/adi/.gem/ruby/2.6.0/bin'), 'the gem bin folder is on the agent\'s PATH');
+});
+
+test('setup on a fresh Mac (no agent.json yet) leaves agent.json with a port', async () => {
+  const m = mac({ ...NO_BREW, podInstalled: false }, { agentJson: false });
+  const res = await m.run('setup', ['--yes', '--only', 'cocoapods']);
+  assert.equal(res.code, 0, show(res));
+  const cfg = JSON.parse(fs.readFileSync(path.join(m.agentHome, 'agent.json'), 'utf8'));
+  assert.ok(Number.isInteger(cfg.port), JSON.stringify(cfg));
+  assert.ok(cfg.extraPath.length);
 });
 
 // ---- install-host.sh ------------------------------------------------------------

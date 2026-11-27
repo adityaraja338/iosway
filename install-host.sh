@@ -102,8 +102,19 @@ main() {
   fi
 
   step "devbridge-host"
+  # Installed with Homebrew by the old install.sh: npm would clash with brew's
+  # bin link and make a second install, so upgrade the formula instead.
+  local formula=""
+  if [ "${DEVBRIDGE_NO_BREW:-}" != "1" ] && command -v brew >/dev/null 2>&1; then
+    for f in devbridge-host devbridge-agent; do
+      if brew list --formula "$f" >/dev/null 2>&1; then formula="$f"; break; fi
+    done
+  fi
+  if [ -n "$formula" ]; then
+    echo "devbridge-host came from Homebrew ($formula), so Homebrew updates it."
+    run brew upgrade "$formula" </dev/null || true
   # The .pkg's global folder (/usr/local) belongs to root; Homebrew's is yours.
-  if [ "$DRY_RUN" = 0 ] && [ ! -w "$(npm prefix -g)/lib" ]; then
+  elif [ "$DRY_RUN" = 0 ] && [ ! -w "$(npm prefix -g)/lib" ]; then
     run sudo npm i -g devbridge-host
   else
     run npm i -g devbridge-host
