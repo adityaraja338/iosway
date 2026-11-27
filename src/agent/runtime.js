@@ -152,9 +152,12 @@ export function installedVersion() {
 // old. Every intervalMs, once the installed version differs and the agent is
 // idle, it logs and exits 0; the LaunchAgent (KeepAlive) starts the new one.
 export function watchForUpgrade({ isBusy, exit, intervalMs = 60000 }) {
+  // What was installed at start, so a package.json that disagrees with VERSION
+  // can't restart the agent every minute.
+  const started = installedVersion() || VERSION;
   const timer = setInterval(() => {
     const v = installedVersion();
-    if (!v || v === VERSION || isBusy()) return;
+    if (!v || v === started || isBusy()) return;
     clearInterval(timer);
     console.log(`upgraded to ${v}, restarting`);
     exit(0);

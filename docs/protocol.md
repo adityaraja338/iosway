@@ -470,7 +470,7 @@ user opens a new one. The odds of guessing are 3 in 10⁶ per window.
 
 **The PC side** (`pairing::pair_with_code`): `GET /health` first (with
 `x-devbridge-protocol`). A protocol-1 agent can't pair by code: the client says
-`The Mac runs devbridge <v>, which pairs with a token. Update it on the Mac (npm i -g devbridge-host@latest), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).`
+`The Mac runs devbridge <v>, which pairs with a token. Update it on the Mac (curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).`
 After `POST /pair/code` it saves config.json with `host`, `port`, `token`,
 `tokenKind: "pc"`, `tokenIssuedAt`, `agentId`, `macName` and `wake` (from
 `GET /info`), keeping `clientId`. On `in-use` it asks whether to take the Mac
@@ -739,7 +739,7 @@ with the shared token in 0.8.
     from it (`Features`): code pairing, own tokens, the tunnel and `reverse`
     need protocol 2; **(0.8)** `GET /doctor` comes from `/health` `features`;
   - below (including 0 or missing: agents from 0.4.0 and older, dropped in
-    0.7): `The Mac runs devbridge <X> (protocol <N>). Update it on the Mac: npm i -g devbridge-host@latest`;
+    0.7): `The Mac runs devbridge <X> (protocol <N>). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash`;
   - above: `This PC runs devbridge <X> but the Mac expects protocol <N>. Update devbridge on this PC.`
 - Where it's checked: `devbridge pair` (from `/health`, before pairing),
   `devbridge doctor` (reports both protocols), every command through

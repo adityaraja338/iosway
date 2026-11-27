@@ -544,7 +544,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Mismatch("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install".into())
+        Hello::Mismatch("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash".into())
     );
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
@@ -557,7 +557,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Mismatch("The Mac runs devbridge 9.9.9 (protocol -1). Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install".into())
+        Hello::Mismatch("The Mac runs devbridge 9.9.9 (protocol -1). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash".into())
     );
 }
 
@@ -633,7 +633,7 @@ async fn upgrade_404_is_an_older_agent() {
     assert!(matches!(&e, Error::Refused(m) if m == OLDER_AGENT), "{e:?}");
     assert_eq!(
         e.to_string(),
-        "The Mac runs an older devbridge agent. Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install"
+        "The Mac runs an older devbridge agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash"
     );
 }
 

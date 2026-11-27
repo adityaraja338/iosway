@@ -168,9 +168,9 @@ fn apply_rotation(cfg: &mut Config, r: &RotateResponse, health: &Health) {
     }
 }
 
-/// "The Mac runs devbridge {v}, which pairs with a token. Update it on the Mac (npm i -g devbridge-host@latest && devbridge-host install), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it)."
+/// "The Mac runs devbridge {v}, which pairs with a token. Update it on the Mac (curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it)."
 pub fn pairs_with_a_token(version: &str) -> String {
-    format!("The Mac runs devbridge {version}, which pairs with a token. Update it on the Mac (npm i -g devbridge-host@latest && devbridge-host install), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).")
+    format!("The Mac runs devbridge {version}, which pairs with a token. Update it on the Mac (curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).")
 }
 
 /// Pairs with a code:

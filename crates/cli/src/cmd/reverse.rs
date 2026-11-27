@@ -18,7 +18,7 @@ const SPEC: &[Opt] = &[flag("list"), value("remove"), flag("remove-all")];
 const USAGE: &str =
     "Usage: devbridge reverse <port>[:<pc-port>] | --list | --remove <port> | --remove-all";
 
-const OLD_AGENT: &str = "devbridge reverse needs devbridge-host 0.7 on the Mac. Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install";
+const OLD_AGENT: &str = "devbridge reverse needs devbridge-host 0.7 on the Mac. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash";
 
 /// What the command line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]

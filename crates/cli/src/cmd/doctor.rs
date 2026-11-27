@@ -66,7 +66,7 @@ async fn report(
     emit(Item::Head(out::bold(format!("The Mac ({name})"))));
     if !Features::of(&health).host_doctor {
         emit(Item::Head(out::dim(format!(
-            "The Mac runs devbridge-host {}, which can't report its checks. Update it: npm i -g devbridge-host@latest",
+            "The Mac runs devbridge-host {}, which can't report its checks. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash",
             out::js_opt(&health.version).replace("null", "(an older version)")
         ))));
         return Ok(());
@@ -208,7 +208,7 @@ mod tests {
         let mac = text.find("The Mac (Studio)").expect(&text);
         assert_eq!(
             text[mac..].lines().nth(1),
-            Some("The Mac runs devbridge-host 0.7.2, which can't report its checks. Update it: npm i -g devbridge-host@latest"),
+            Some("The Mac runs devbridge-host 0.7.2, which can't report its checks. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash"),
             "{text}"
         );
         assert_eq!(text[mac..].lines().count(), 2, "{text}");

@@ -37,9 +37,20 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 4. (done) The M3 checklist passed and CI is green on 20b3acc (PR #2); M3 is ticked in TODO.md.
 5. (done) PR #2 merged into `main` (3127a36).
 6. Release 0.7.1 (the stall log, the formula audit fixes, the idb_companion trust fix; see the entries below), then push its formula to the tap, when the maintainer says so. Then plan M4. (Superseded by 0.8.)
-7. 0.8: run the same-Mac host+client test (Task 2.3), then tag 0.8.0 once `NPM_TOKEN` is set and the tap has `formula_renames`.
+7. 0.8: (done) the same-Mac test. Tag 0.8.0 once `NPM_TOKEN` is set and the tap has `formula_renames`.
 
 ## Log
+
+### 2026-11-27: 0.8 Task 2.3 — this Mac as host and client
+
+The 0.7 `brew services` agent was stopped (maintainer's OK; brew's install is untouched). 0.8.0 from `npm pack` went into a separate prefix (`~/.devbridge-host-test`), `DEVBRIDGE_TUNNEL_PORT_OFFSET=10000 devbridge-host setup --yes` installed the LaunchAgent; the release `devbridge` paired over Bonjour with a code.
+
+- **Worked:** pair (Bonjour + code), `devices`, `doctor` (both blocks), `run ios` on the expo-cng fixture with real deps (first build 152 s, then 3 s with the cached build, tunnel `localhost:18081` → Metro 8081), the interactive keys i, r, v, d, ?, q, the window (`v`) streaming H.264 and staying after `q`, `sim screenshot`.
+- **Host loss:** killing the host, launchd restarted it in 1 s; the window rejoined and its stream and tunnel came back by themselves.
+- **Upgrade:** a faked package.json version waited while the window was open (busy) and restarted 20 s after it closed. A real `npm i -g` of a 0.8.1 build restarted the host into 0.8.1 in 52 s; reinstalling 0.8.0 brought it back in 35 s.
+- **Fixed:** (1) old-Mac update hints said `npm i -g devbridge-host@latest`, which fails with EEXIST on every brew-installed 0.6/0.7 Mac (brew owns `devbridge-agent`); they now give the `install-host.sh` one-liner, which upgrades through brew when brew installed it. (2) `watchForUpgrade` compared package.json with `VERSION`, so a mismatch restarted the agent every minute; it now compares with the version installed at start.
+- **Found, in TODO.md:** iOS 26.5's "Open in <app>?" alert on the first launch after an install; the first `devbridge pair` from a new macOS binary found nothing (likely the Local Network prompt); doctor's "This PC"/Wake-on-LAN wording on a Mac client; setup gating installed runtimes behind Xcode's first-launch step.
+- **Not covered:** Xcode's first-launch components are missing on this Mac (`sudo xcodebuild -runFirstLaunch`, needs the maintainer's password); builds worked anyway.
 
 ### 2026-11-27: 0.8 Phase 2 — streams merged, Node client and shared token removed
 
@@ -51,7 +62,7 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 - **e2e:** `crates/cli/tests/e2e.rs` is Rust-only and pairs with a code from the admin API.
 - **CI/release:** shellcheck covers the install scripts; `macos-agent` tests `devbridge-host install` (launchd); new `rust-macos` job; `macos-simulator` drives the Rust client; release builds macos-arm64, macos-x64 and linux-x64 tarballs (+ `.sha256`) for `install-client.sh`, and publishes to npm when the `NPM_TOKEN` secret is set.
 - **Fixed:** `crates/core/tests/protocol.rs` used a fixed `ISSUED_AT` that aged past 30 days, so the client rotated twice (now `SystemTime::now()`).
-- **Left:** the same-Mac host+client run (Task 2.3) needs the 0.7 brew agent on port 7878 stopped (maintainer's OK). The tap needs `formula_renames` (devbridge-agent → devbridge-host). Set `NPM_TOKEN` before tagging 0.8.0.
+- **Left:** the tap needs `formula_renames` (devbridge-agent → devbridge-host). Set `NPM_TOKEN` before tagging 0.8.0.
 
 ### 2026-11-27: 0.8 Stream A — host without Homebrew (branch `claude/charming-burnell-1fbee3`)
 
