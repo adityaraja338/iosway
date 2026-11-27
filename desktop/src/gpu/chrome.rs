@@ -1,8 +1,7 @@
 // What a window looks like: the same toolbar, footer, phone frame, toasts and
 // colours as the Win32 window (win/viewer.rs, win/video.rs), plus the device
 // menu, the "this window or a new one" question and tooltips, which Windows
-// draws itself there. Icons are drawn from shapes rather than an icon font, so
-// every OS shows the same ones. All sizes are points times `s`.
+// draws itself there. Icons are Lucide's, from a font cut to the ones used. All sizes are points times `s`.
 
 use crate::core::layout::{Layout, RectF, Rgb, Theme};
 
@@ -69,93 +68,30 @@ pub fn video_area(w: f32, h: f32, s: f32) -> RectF {
 
 // ---- icons -------------------------------------------------------------------
 
-struct Pen<'a> {
-    sc: &'a mut Scene,
-    cx: f32,
-    cy: f32,
-    s: f32,
-    c: [f32; 4],
-}
+// Lucide codepoints (desktop/assets/lucide-subset.ttf holds just these).
+const HOUSE: &str = "\u{E0F5}";
+const ROTATE: &str = "\u{E5D0}"; // rotate-ccw-square
+const SUN_MOON: &str = "\u{E2B2}";
+const CAMERA: &str = "\u{E064}";
+const PHONE: &str = "\u{E163}"; // smartphone
+const CHEVRON_DOWN: &str = "\u{E06D}";
+const CHECK: &str = "\u{E06C}";
 
-impl Pen<'_> {
-    fn p(&self, x: f32, y: f32) -> (f32, f32) {
-        (self.cx + x * self.s, self.cy + y * self.s)
-    }
-    fn r(&self, x: f32, y: f32, w: f32, h: f32) -> RectF {
-        RectF::new(self.cx + x * self.s, self.cy + y * self.s, w * self.s, h * self.s)
-    }
-    fn line(&mut self, a: (f32, f32), b: (f32, f32), w: f32) {
-        let (a, b) = (self.p(a.0, a.1), self.p(b.0, b.1));
-        self.sc.line(a, b, w * self.s, self.c);
-    }
+// One icon centred on (cx, cy).
+fn glyph(sc: &mut Scene, g: &str, font: Font, cx: f32, cy: f32, size: f32, c: [f32; 4]) {
+    let k = size * 1.5;
+    sc.text(g, font, RectF::new(cx - k / 2.0, cy - k / 2.0, k, k), c, Align::Center);
 }
 
 pub fn icon(sc: &mut Scene, h: Hit, r: RectF, s: f32, c: [f32; 4]) {
-    let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
-    let mut p = Pen { sc, cx, cy, s, c };
-    let w = 1.6;
-    match h {
-        Hit::Home => {
-            p.line((-7.5, -0.5), (0.0, -7.5), w);
-            p.line((0.0, -7.5), (7.5, -0.5), w);
-            let body = p.r(-5.2, -2.6, 10.4, 9.6);
-            p.sc.stroke(body, 1.6 * s, w * s, c);
-            let door = p.r(-1.6, 2.2, 3.2, 4.8);
-            p.sc.round(door, 0.8 * s, c);
-        }
-        Hit::Rotate => {
-            // An arc turning anticlockwise, with its arrowhead.
-            let rad = 6.5;
-            let at = |deg: f32| {
-                let a = deg.to_radians();
-                (rad * a.cos(), -rad * a.sin())
-            };
-            let (from, to) = (-50.0f32, 220.0f32);
-            let n = 14;
-            for i in 0..n {
-                let a = from + (to - from) * i as f32 / n as f32;
-                let b = from + (to - from) * (i + 1) as f32 / n as f32;
-                p.line(at(a), at(b), w);
-            }
-            let tip = at(to);
-            // Tangent at the end of an anticlockwise arc points this way.
-            let t = (to + 90.0).to_radians();
-            let dir = (t.cos(), -t.sin());
-            let back = |k: f32, side: f32| (tip.0 - dir.0 * k + dir.1 * side, tip.1 - dir.1 * k - dir.0 * side);
-            p.line(tip, back(3.6, 2.8), w);
-            p.line(tip, back(3.6, -2.8), w);
-        }
-        Hit::Dark => {
-            let disc = p.r(-7.0, -7.0, 14.0, 14.0);
-            let bite = p.r(-3.0, -10.0, 14.0, 14.0);
-            p.sc.ring(disc, 7.0 * s, bite, 7.0 * s, c);
-        }
-        Hit::Shot => {
-            let body = p.r(-8.5, -4.5, 17.0, 11.5);
-            let lens = p.r(-3.4, -2.2, 6.8, 6.8);
-            p.sc.ring(body, 2.6 * s, lens, 3.4 * s, c);
-            let bump = p.r(-3.6, -7.0, 7.2, 3.4);
-            p.sc.round(bump, 1.2 * s, c);
-        }
-        _ => {}
-    }
-}
-
-fn phone_glyph(sc: &mut Scene, cx: f32, cy: f32, k: f32, c: [f32; 4]) {
-    // `k` is the glyph's height.
-    let (w, h) = (k * 0.62, k);
-    sc.stroke(RectF::new(cx - w / 2.0, cy - h / 2.0, w, h), w * 0.24, (k * 0.09).max(1.0), c);
-    sc.line((cx - w * 0.15, cy - h * 0.36), (cx + w * 0.15, cy - h * 0.36), (k * 0.08).max(1.0), c);
-}
-
-fn chevron(sc: &mut Scene, cx: f32, cy: f32, s: f32, c: [f32; 4]) {
-    sc.line((cx - 3.5 * s, cy - 1.6 * s), (cx, cy + 1.9 * s), 1.5 * s, c);
-    sc.line((cx, cy + 1.9 * s), (cx + 3.5 * s, cy - 1.6 * s), 1.5 * s, c);
-}
-
-fn check(sc: &mut Scene, cx: f32, cy: f32, s: f32, c: [f32; 4]) {
-    sc.line((cx - 4.0 * s, cy), (cx - 1.2 * s, cy + 3.0 * s), 1.7 * s, c);
-    sc.line((cx - 1.2 * s, cy + 3.0 * s), (cx + 4.2 * s, cy - 3.6 * s), 1.7 * s, c);
+    let g = match h {
+        Hit::Home => HOUSE,
+        Hit::Rotate => ROTATE,
+        Hit::Dark => SUN_MOON,
+        Hit::Shot => CAMERA,
+        _ => return,
+    };
+    glyph(sc, g, Font::Icon, (r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0, 18.0 * s, c);
 }
 
 // A floating card: soft shadow, fill and hairline border.
@@ -205,8 +141,8 @@ pub fn bars(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, w: f32, h: f32, b:
     }
     let pad = 12.0 * s;
     let mid = (picker.top + picker.bottom) / 2.0;
-    phone_glyph(sc, picker.left + pad + 9.0 * s, mid, 15.0 * s, rgba(t.accent, 1.0));
-    chevron(sc, picker.right - pad - 6.0 * s, mid, s, rgba(t.muted, 1.0));
+    glyph(sc, PHONE, Font::Icon, picker.left + pad + 9.0 * s, mid, 18.0 * s, rgba(t.accent, 1.0));
+    glyph(sc, CHEVRON_DOWN, Font::IconSmall, picker.right - pad - 6.0 * s, mid, 13.0 * s, rgba(t.muted, 1.0));
     let left = picker.left + pad + 26.0 * s;
     let right = picker.right - pad - 20.0 * s;
     let (name, runtime) = b.picker;
@@ -317,7 +253,7 @@ pub fn picture(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, v: RectF, l: &L
         let (_, th) = f.wrapped(text, Font::Body, box_w);
         let (icon, gap) = (44.0 * s, 14.0 * s);
         let top = v.top + ((h - icon - gap - th) / 2.0).round();
-        phone_glyph(sc, v.left + w / 2.0, top + icon / 2.0, icon, rgba(t.muted, 0.55));
+        glyph(sc, PHONE, Font::IconLarge, v.left + w / 2.0, top + icon / 2.0, icon, rgba(t.muted, 0.55));
         sc.para(text, Font::Body, RectF::new(v.left + (w - box_w) / 2.0, top + icon + gap, box_w, th + 4.0), rgba(t.muted, 1.0), Align::Center);
     }
     if let Some(text) = p.banner {
@@ -385,7 +321,7 @@ pub fn menu(sc: &mut Scene, t: &Theme, s: f32, picker: RectF, items: &[MenuItem]
         let (fg, muted) = if hover == Some(i) { ([1.0; 4], [1.0, 1.0, 1.0, 0.8]) } else { (rgba(t.text, 1.0), rgba(t.muted, 1.0)) };
         let mid = (r.top + r.bottom) / 2.0;
         if it.current {
-            check(sc, r.left + 13.0 * s, mid, s, fg);
+            glyph(sc, CHECK, Font::IconSmall, r.left + 13.0 * s, mid, 13.0 * s, fg);
         }
         let left = r.left + 28.0 * s;
         let rw = 90.0 * s;

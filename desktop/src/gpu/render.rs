@@ -23,6 +23,10 @@ pub enum Font {
     Small,
     Badge,
     Title,
+    // Lucide icons (desktop/assets/lucide-subset.ttf), by size.
+    Icon,
+    IconSmall,
+    IconLarge,
 }
 
 impl Font {
@@ -32,11 +36,14 @@ impl Font {
             Font::Small => 12.0,
             Font::Badge => 10.0,
             Font::Title => 15.0,
+            Font::Icon => 18.0,
+            Font::IconSmall => 13.0,
+            Font::IconLarge => 44.0,
         }
     }
     fn weight(self) -> Weight {
         match self {
-            Font::Body | Font::Small => Weight::NORMAL,
+            Font::Body | Font::Small | Font::Icon | Font::IconSmall | Font::IconLarge => Weight::NORMAL,
             Font::Strong | Font::Badge | Font::Title => Weight::SEMIBOLD,
         }
     }
@@ -129,11 +136,6 @@ impl Scene {
         self.push(Shape { rect: [r.left, r.top, r.right, r.bottom], hole: h, color: c, params: [radius, hr, 0.0, blur], kind: 0 });
     }
 
-    // A line with round ends, `width` thick.
-    pub fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, c: [f32; 4]) {
-        self.push(Shape { rect: [a.0, a.1, b.0, b.1], hole: [0.0; 4], color: c, params: [width / 2.0, 0.0, 0.0, 0.0], kind: 1 });
-    }
-
     // One line, centred vertically in `r`, ending in "…" if it doesn't fit.
     pub fn text(&mut self, s: &str, font: Font, r: RectF, c: [f32; 4], align: Align) {
         if !s.is_empty() && r.width() > 0.0 {
@@ -159,7 +161,10 @@ pub struct Fonts {
 
 impl Fonts {
     fn new() -> Fonts {
-        let system = FontSystem::new();
+        let mut system = FontSystem::new();
+        // Lucide (ISC, desktop/assets/LICENSE-lucide.txt), cut to the glyphs in
+        // gpu/chrome.rs; add a codepoint there and to the subset together.
+        system.db_mut().load_font_data(include_bytes!("../../assets/lucide-subset.ttf").to_vec());
         // The platform's UI font, if fontdb finds it by name.
         let wanted = ["SF Pro Text", "SF Pro", ".SF NS", "System Font", "Segoe UI Variable Text", "Segoe UI", "Cantarell", "Ubuntu", "Noto Sans", "DejaVu Sans"];
         let family = wanted
@@ -171,7 +176,13 @@ impl Fonts {
     }
 
     fn attrs(&self, font: Font) -> Attrs<'_> {
-        let family = if self.family.is_empty() { Family::SansSerif } else { Family::Name(&self.family) };
+        let family = if matches!(font, Font::Icon | Font::IconSmall | Font::IconLarge) {
+            Family::Name("lucide")
+        } else if self.family.is_empty() {
+            Family::SansSerif
+        } else {
+            Family::Name(&self.family)
+        };
         Attrs::new().family(family).weight(font.weight())
     }
 
