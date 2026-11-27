@@ -5,6 +5,10 @@
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
 pub mod jpeg;
+#[cfg(target_os = "linux")]
+pub mod ffmpeg;
+#[cfg(any(target_os = "linux", test))]
+pub mod openh264;
 
 // One image plane: rows of `stride` bytes.
 pub struct Plane {
@@ -40,8 +44,19 @@ pub trait Decoder: Send {
 pub fn pick() -> Result<Box<dyn Decoder>, String> {
     #[cfg(target_os = "macos")]
     return Ok(Box::new(videotoolbox::VideoToolbox::new()));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return pick_soft(ffmpeg::load, || openh264::load(&openh264::dir(), openh264::fetch));
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Err("no H.264 decoder on this platform yet".into())
+}
+
+// Linux: libavcodec if the system has it, else Cisco's openh264.
+#[cfg(any(target_os = "linux", test))]
+fn pick_soft(ffmpeg: impl FnOnce() -> Option<Box<dyn Decoder>>, openh264: impl FnOnce() -> Result<Box<dyn Decoder>, String>) -> Result<Box<dyn Decoder>, String> {
+    match ffmpeg() {
+        Some(d) => Ok(d),
+        None => openh264().map_err(|e| format!("libavcodec not found; {e}")),
+    }
 }
 
 pub fn nal_units(data: &[u8]) -> Vec<&[u8]> {
@@ -109,5 +124,46 @@ mod tests {
         let aus = access_units(&data);
         assert_eq!(aus.len(), 2);
         assert!(aus[0].1 && !aus[1].1);
+    }
+
+    #[test]
+    fn pick_falls_back_to_jpeg() {
+        let dir = std::env::temp_dir().join(format!("devbridge-pick-test-{}", std::process::id()));
+        let err = pick_soft(|| None, || openh264::load(&dir, |_| Err("no network".into()))).err().expect("no decoder");
+        assert_eq!(err, "libavcodec not found; openh264 download failed: no network");
+    }
+
+    // Linux: the recorded sample through a software decoder gives 4:2:0 pictures.
+    #[cfg(target_os = "linux")]
+    fn decodes_sample(mut d: Box<dyn Decoder>) {
+        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/sample.h264")).unwrap();
+        let mut frames = Vec::new();
+        for (au, key) in access_units(&data) {
+            frames.extend(d.decode(&au, key).unwrap());
+        }
+        assert_eq!(frames.len(), 5);
+        for f in &frames {
+            assert_eq!((f.width, f.height), (604, 1312));
+            let FrameData::I420 { y, u, .. } = &f.data else { panic!("not I420") };
+            assert!(y.stride >= 604 && u.stride >= 302);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ffmpeg_decodes_sample() {
+        match ffmpeg::load() {
+            Some(d) => decodes_sample(d),
+            None => eprintln!("skipped: no libavcodec on this machine"),
+        }
+    }
+
+    // Downloads Cisco's library: `cargo test -p devbridge-view -- --ignored`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn openh264_decodes_sample() {
+        let dir = std::env::temp_dir().join("devbridge-openh264-test");
+        decodes_sample(openh264::load(&dir, openh264::fetch).unwrap());
     }
 }

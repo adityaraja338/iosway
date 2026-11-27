@@ -1,4 +1,5 @@
-// Fallback mode's JPEG pictures, decoded by the OS: ImageIO on macOS.
+// Fallback mode's JPEG pictures: ImageIO on macOS, the system's libturbojpeg
+// (loaded at runtime) on Linux.
 
 use super::Frame;
 
@@ -68,24 +69,86 @@ pub fn decode_jpeg(data: &[u8]) -> Result<Frame, String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn decode_jpeg(data: &[u8]) -> Result<Frame, String> {
+    turbo::decode(&["libturbojpeg.so.0", "libturbojpeg.so"], data)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn decode_jpeg(_data: &[u8]) -> Result<Frame, String> {
     Err("no JPEG decoder on this platform yet".into())
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(any(target_os = "linux", test))]
+mod turbo {
+    use std::ffi::{c_int, c_ulong, c_void};
+    use std::sync::OnceLock;
+
+    use crate::decode::{Frame, FrameData, Plane};
+
+    const TJPF_BGRX: c_int = 3;
+    static LIB: OnceLock<Option<libloading::Library>> = OnceLock::new();
+
+    pub fn decode(names: &[&str], data: &[u8]) -> Result<Frame, String> {
+        let lib = LIB
+            .get_or_init(|| names.iter().find_map(|n| unsafe { libloading::Library::new(n) }.ok()))
+            .as_ref()
+            .ok_or("the fallback view needs libturbojpeg (package libturbojpeg0 or libjpeg-turbo)")?;
+        unsafe {
+            let sym = |e: libloading::Error| e.to_string();
+            let init: libloading::Symbol<unsafe extern "C" fn() -> *mut c_void> = lib.get(b"tjInitDecompress").map_err(sym)?;
+            let header: libloading::Symbol<unsafe extern "C" fn(*mut c_void, *const u8, c_ulong, *mut c_int, *mut c_int, *mut c_int, *mut c_int) -> c_int> =
+                lib.get(b"tjDecompressHeader3").map_err(sym)?;
+            let decompress: libloading::Symbol<unsafe extern "C" fn(*mut c_void, *const u8, c_ulong, *mut u8, c_int, c_int, c_int, c_int, c_int) -> c_int> =
+                lib.get(b"tjDecompress2").map_err(sym)?;
+            let destroy: libloading::Symbol<unsafe extern "C" fn(*mut c_void) -> c_int> = lib.get(b"tjDestroy").map_err(sym)?;
+            let h = init();
+            if h.is_null() {
+                return Err("libturbojpeg couldn't start".into());
+            }
+            let (mut w, mut ht, mut sub, mut cs) = (0, 0, 0, 0);
+            let mut r = header(h, data.as_ptr(), data.len() as c_ulong, &mut w, &mut ht, &mut sub, &mut cs);
+            let stride = w.max(0) as usize * 4;
+            let mut out = vec![0u8; stride * ht.max(0) as usize];
+            if r == 0 {
+                r = decompress(h, data.as_ptr(), data.len() as c_ulong, out.as_mut_ptr(), w, stride as c_int, ht, TJPF_BGRX, 0);
+            }
+            destroy(h);
+            if r != 0 || w <= 0 || ht <= 0 {
+                return Err("couldn't decode a fallback picture".into());
+            }
+            Ok(Frame { width: w as u32, height: ht as u32, data: FrameData::Bgra(Plane { data: out, stride }) })
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use crate::decode::FrameData;
 
-    // A 16x8 JPEG, red on the left and blue on the right.
-    #[test]
-    fn decodes_a_tiny_jpeg() {
-        let f = super::decode_jpeg(include_bytes!("../../tests/data/tiny.jpg")).unwrap();
+    fn red_left_blue_right(f: &crate::decode::Frame) {
         assert_eq!((f.width, f.height), (16, 8));
         let FrameData::Bgra(p) = &f.data else { panic!() };
         // Left half red, right half blue (BGRX), allowing for JPEG loss.
         let px = |x: usize| &p.data[4 * x..4 * x + 3];
         assert!(px(2)[2] > 200 && px(2)[0] < 60, "{:?}", px(2));
         assert!(px(13)[0] > 200 && px(13)[2] < 60, "{:?}", px(13));
+    }
+
+    // The Linux path's code, run wherever a libturbojpeg is found (Homebrew's on a Mac).
+    #[test]
+    fn turbojpeg_decodes_a_tiny_jpeg() {
+        let names = ["libturbojpeg.so.0", "/opt/homebrew/lib/libturbojpeg.dylib", "/usr/local/lib/libturbojpeg.dylib"];
+        match super::turbo::decode(&names, include_bytes!("../../tests/data/tiny.jpg")) {
+            Ok(f) => red_left_blue_right(&f),
+            Err(e) => eprintln!("skipped: {e}"),
+        }
+    }
+
+    // A 16x8 JPEG, red on the left and blue on the right.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn decodes_a_tiny_jpeg() {
+        red_left_blue_right(&super::decode_jpeg(include_bytes!("../../tests/data/tiny.jpg")).unwrap());
     }
 }

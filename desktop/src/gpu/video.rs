@@ -26,6 +26,7 @@ pub fn spawn(win: u32, window: Arc<Window>, slot: Slot, stats: Arc<Stats>, ui: U
             let mut errors = 0;
             let mut size = (0, 0);
             let mut shown_first = false;
+            let mut jpeg_failed = false;
             let event = |ev| ui.send(UiEvent::Video { win, ev });
             while let Ok(cmd) = rx.recv() {
                 let t0 = Instant::now();
@@ -38,6 +39,7 @@ pub fn spawn(win: u32, window: Arc<Window>, slot: Slot, stats: Arc<Stats>, ui: U
                         errors = 0;
                         size = (0, 0);
                         shown_first = false;
+                        jpeg_failed = false;
                         *slot.lock().unwrap() = None;
                         window.request_redraw();
                         continue;
@@ -76,7 +78,16 @@ pub fn spawn(win: u32, window: Arc<Window>, slot: Slot, stats: Arc<Stats>, ui: U
                             }
                         }
                     }
-                    VideoCmd::Jpeg { gen: g, data } if g == gen => decode::jpeg::decode_jpeg(&data).ok(),
+                    VideoCmd::Jpeg { gen: g, data } if g == gen => match decode::jpeg::decode_jpeg(&data) {
+                        Ok(f) => Some(f),
+                        // Said once per stream, in the window.
+                        Err(msg) => {
+                            if !std::mem::replace(&mut jpeg_failed, true) {
+                                event(VideoEvent::InitFailed(msg));
+                            }
+                            None
+                        }
+                    },
                     _ => continue,
                 };
                 let Some(frame) = got else { continue };
