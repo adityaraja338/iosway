@@ -161,18 +161,31 @@ async fn check_mac(host: &str, port: u16) -> Result<()> {
     Ok(())
 }
 
+/// What `pair` says when Bonjour finds no Mac: most often the host isn't
+/// installed yet, so the first thing it offers is the one-line install.
+fn no_host_found_lines() -> Vec<String> {
+    [
+        "✗ No Mac found on this network.",
+        "  On the Mac, install devbridge-host with one line:",
+        "    curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash",
+        "  Already installed? Check it runs (devbridge-host status) and that both machines are on the same network.",
+        "  Or pair by address: devbridge pair <mac-ip>",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 /// Discovery, then the Mac to pair with: the one found, or the user's pick.
 /// None (after saying why) when there's none to pair with.
 async fn pick_mac(store: &ConfigStore) -> Result<Option<FoundMac>> {
     println!("Looking for Macs on this network…");
     let mut found = discovery::browse(discovery::DEFAULT_TIMEOUT).await?;
     if found.is_empty() {
-        eprintln!("{}", out::red("✗ No Mac found on this network."));
-        eprintln!("{}", out::dim("  Check that the agent runs on the Mac (devbridge-host status) and that both are on the same network."));
-        eprintln!(
-            "{}",
-            out::dim("  Or pair by address: devbridge pair <mac-ip>")
-        );
+        let lines = no_host_found_lines();
+        eprintln!("{}", out::red(&lines[0]));
+        for line in &lines[1..] {
+            eprintln!("{}", out::dim(line));
+        }
         return Ok(None);
     }
     let mac = if found.len() == 1 {
@@ -405,6 +418,20 @@ mod tests {
 
     fn plan_of(args: &[&str]) -> Result<Plan> {
         plan(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn no_host_found_points_at_the_host_installer() {
+        assert_eq!(
+            no_host_found_lines(),
+            vec![
+                "✗ No Mac found on this network.",
+                "  On the Mac, install devbridge-host with one line:",
+                "    curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash",
+                "  Already installed? Check it runs (devbridge-host status) and that both machines are on the same network.",
+                "  Or pair by address: devbridge pair <mac-ip>",
+            ]
+        );
     }
 
     #[test]
