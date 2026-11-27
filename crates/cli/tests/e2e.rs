@@ -824,11 +824,13 @@ impl World {
             s = s.replace(&tmp, "<TMP>");
             s = s.replace(&tmp.replace('\\', "/"), "<TMP>");
         }
+        s = slash_tmp_paths(&s);
         for id in ids {
             s = s.replace(&id, "<ID>");
         }
         s = replace_number(&s, self.agent.port, "<PORT>");
         s = mask_run_logs(&s);
+        s = mask_machine(&s);
         mask_timings(&s)
     }
 }
@@ -1053,6 +1055,34 @@ fn mask_timings(s: &str) -> String {
         }
         rest = after;
     }
+}
+
+/// `<TMP>\\a\\b` (a Windows path) as `<TMP>/a/b`, up to the next space.
+fn slash_tmp_paths(s: &str) -> String {
+    let mut parts = s.split("<TMP>");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        let end = p.find(char::is_whitespace).unwrap_or(p.len());
+        out.push_str("<TMP>");
+        out.push_str(&p[..end].replace('\\', "/"));
+        out.push_str(&p[end..]);
+    }
+    out
+}
+
+/// The test agent reports the real machine's architecture and memory.
+fn mask_machine(s: &str) -> String {
+    let s = s
+        .replace(" (arm64)\n", " (<ARCH>)\n")
+        .replace(" (x64)\n", " (<ARCH>)\n");
+    let mut parts: Vec<&str> = s.split(" GB RAM").collect();
+    let last = parts.pop().unwrap_or_default();
+    let mut out = String::new();
+    for p in parts {
+        out.push_str(p.trim_end_matches(|c: char| c.is_ascii_digit() || c == '#'));
+        out.push_str("# GB RAM");
+    }
+    out + last
 }
 
 /// On lines containing `needle`, every number (`12`, `7.5`) becomes `#`
@@ -1445,7 +1475,7 @@ fn transcript_pair() {
     }) else {
         return;
     };
-    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.8.0).\nout|   macOS 26.0, Xcode 26.0, 17 GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
+    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.8.0).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
     assert_has(
         "pair",
         &t,
@@ -1806,9 +1836,10 @@ fn transcript_doctor() {
             run,
             &[
                 "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
-                 out| ✓ Agent 0.8.0 on macOS 26.0 (arm64)\n\
+                 out| ✓ Agent 0.8.0 on macOS 26.0 (<ARCH>)\n\
                  out| ✓ Protocol 2 on the Mac and on this PC\n",
-                "out| ✓ # GB RAM, # GB free right now\n",
+                // ✓ or ! (little memory) depending on the machine.
+                " # GB RAM, # GB free right now",
                 "out| ✓ This PC has its own token\n\
                  out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\
                  out| ✓ Network: direct (DEVBRIDGE_NETWORK=direct)\n\
@@ -2767,6 +2798,14 @@ fn normalisers() {
     assert_eq!(
         mask_timings("in 1.3s. (12.0s) in 45 ms, 4.5 fps, 10 files, v1.2s, 3sx"),
         "in <T>s. (<T>s) in <T> ms, <T> fps, 10 files, v1.2s, 3sx"
+    );
+    assert_eq!(
+        slash_tmp_paths("at <TMP>\\a\\b.png and C:\\x <TMP>/c\n"),
+        "at <TMP>/a/b.png and C:\\x <TMP>/c\n"
+    );
+    assert_eq!(
+        mask_machine("macOS 26.0, Xcode 26.0, 17 GB RAM\n✓ Agent on macOS (x64)\n"),
+        "macOS 26.0, Xcode 26.0, # GB RAM\n✓ Agent on macOS (<ARCH>)\n"
     );
     assert_eq!(
         replace_number("a:7878 17878 7878", 7878, "<P>"),

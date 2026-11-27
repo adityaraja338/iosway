@@ -78,6 +78,8 @@ install_node_pkg() {
   curl -fsSL -o "$tmp/$file" "$base/$file" || die "Couldn't download $base/$file."
   [ "$(shasum -a 256 "$tmp/$file" | cut -d' ' -f1)" = "$sum" ] || die "The Node.js download's checksum doesn't match nodejs.org's; nothing was installed."
   echo "The Node.js installer needs your admin password once."
+  # The redirect is for sudo's password prompt (stdin is curl's pipe), not for installer.
+  # shellcheck disable=SC2024
   sudo installer -pkg "$tmp/$file" -target / </dev/tty
   rm -rf "$tmp"
   export PATH="/usr/local/bin:$PATH"
