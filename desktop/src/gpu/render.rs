@@ -257,7 +257,7 @@ impl Gpu {
         let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
         let size = window.inner_size();
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | (caps.usages & wgpu::TextureUsages::COPY_SRC),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | (caps.usages & snapshot_usage()),
             format,
             width: size.width.max(1),
             height: size.height.max(1),
@@ -542,7 +542,7 @@ impl Gpu {
                 let _ = s.text[i].render(&s.atlas, &s.viewport, &mut pass);
             }
         }
-        let snap = std::env::var_os("DEVBRIDGE_VIEW_SNAPSHOT").filter(|_| s.config.usage.contains(wgpu::TextureUsages::COPY_SRC)).map(|p| {
+        let snap = snapshot_path().filter(|_| s.config.usage.contains(wgpu::TextureUsages::COPY_SRC)).map(|p| {
             let row = (w * 4).div_ceil(256) * 256;
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
             enc.copy_texture_to_buffer(
@@ -560,6 +560,19 @@ impl Gpu {
         self.queue.present(frame);
         s.atlas.trim();
     }
+}
+
+// DEVBRIDGE_VIEW_SNAPSHOT=file.bmp, debug builds only (release never reads it
+// or asks for a copyable surface).
+fn snapshot_path() -> Option<std::ffi::OsString> {
+    #[cfg(debug_assertions)]
+    return std::env::var_os("DEVBRIDGE_VIEW_SNAPSHOT");
+    #[cfg(not(debug_assertions))]
+    None
+}
+
+fn snapshot_usage() -> wgpu::TextureUsages {
+    if cfg!(debug_assertions) { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() }
 }
 
 impl Gpu {
@@ -616,4 +629,15 @@ pub struct Surface {
 fn bytes<T: Copy>(v: &[T]) -> &[u8] {
     // SAFETY: only used with padding-free #[repr(C)] types made of 4-byte fields.
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    // The frame dump is a debug-build tool only.
+    #[test]
+    fn snapshot_hook_is_debug_only() {
+        std::env::set_var("DEVBRIDGE_VIEW_SNAPSHOT", "/dev/null");
+        assert_eq!(super::snapshot_path().is_some(), cfg!(debug_assertions));
+        assert_eq!(super::snapshot_usage().is_empty(), !cfg!(debug_assertions));
+    }
 }
