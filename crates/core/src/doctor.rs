@@ -377,7 +377,11 @@ pub fn host_lines(checks: &[HostCheck]) -> Vec<DoctorLine> {
                 (Level::Ok, _) | (_, None) => vec![],
                 (_, Some(h)) => vec![format!("  {h}")],
             };
-            Some(DoctorLine { level, text, details })
+            Some(DoctorLine {
+                level,
+                text,
+                details,
+            })
         })
         .collect()
 }
@@ -385,7 +389,11 @@ pub fn host_lines(checks: &[HostCheck]) -> Vec<DoctorLine> {
 /// "Fix: cmd args && cmd args" (with "sudo " when the fix needs it), None
 /// without commands.
 fn fix_text(fix: &serde_json::Value) -> Option<String> {
-    let sudo = if fix["sudo"].as_bool() == Some(true) { "sudo " } else { "" };
+    let sudo = if fix["sudo"].as_bool() == Some(true) {
+        "sudo "
+    } else {
+        ""
+    };
     let cmds: Vec<String> = fix["commands"]
         .as_array()?
         .iter()
@@ -529,9 +537,21 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                DoctorLine { level: Level::Ok, text: "Xcode: Xcode 26.1".into(), details: vec![] },
-                DoctorLine { level: Level::Bad, text: "CocoaPods: Not found".into(), details: vec!["  Fix: gem install cocoapods".into()] },
-                DoctorLine { level: Level::Warn, text: "idb_companion: Missing".into(), details: vec!["  Install it by hand.".into()] },
+                DoctorLine {
+                    level: Level::Ok,
+                    text: "Xcode: Xcode 26.1".into(),
+                    details: vec![]
+                },
+                DoctorLine {
+                    level: Level::Bad,
+                    text: "CocoaPods: Not found".into(),
+                    details: vec!["  Fix: gem install cocoapods".into()]
+                },
+                DoctorLine {
+                    level: Level::Warn,
+                    text: "idb_companion: Missing".into(),
+                    details: vec!["  Install it by hand.".into()]
+                },
             ]
         );
     }

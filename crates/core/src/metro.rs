@@ -214,10 +214,11 @@ pub async fn reload(port: u16) -> Result<()> {
         ))
     };
     let url = format!("ws://127.0.0.1:{port}/message");
-    let (mut ws, _) = tokio::time::timeout(METRO_STATUS_TIMEOUT, tokio_tungstenite::connect_async(url))
-        .await
-        .map_err(|_| not_running())?
-        .map_err(|_| not_running())?;
+    let (mut ws, _) =
+        tokio::time::timeout(METRO_STATUS_TIMEOUT, tokio_tungstenite::connect_async(url))
+            .await
+            .map_err(|_| not_running())?
+            .map_err(|_| not_running())?;
     ws.send(Message::text(r#"{"version":2,"method":"reload"}"#))
         .await
         .map_err(|_| not_running())?;
@@ -230,6 +231,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[allow(clippy::result_large_err)] // tungstenite's handshake callback type
     async fn reload_sends_metros_reload_message() {
         use futures_util::StreamExt;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -237,8 +239,7 @@ mod tests {
         let server = tokio::spawn(async move {
             let (sock, _) = listener.accept().await.unwrap();
             let mut path = String::new();
-            let cb = |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
-                      res| {
+            let cb = |req: &tokio_tungstenite::tungstenite::handshake::server::Request, res| {
                 path = req.uri().path().to_string();
                 Ok(res)
             };

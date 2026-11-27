@@ -54,7 +54,8 @@ pub fn key_for(c: char) -> Option<Key> {
 }
 
 /// The line under the session's output.
-pub const HINT: &str = " i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit";
+pub const HINT: &str =
+    " i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit";
 
 /// What `?` prints.
 pub const KEYS: &str = "  i  Run the app on the iOS Simulator (devbridge run ios)
@@ -268,9 +269,7 @@ pub async fn run() -> Result<i32> {
     });
     // A Ctrl+C while a child has the terminal goes to the child; this keeps it
     // from also ending the session.
-    tokio::spawn(async {
-        while tokio::signal::ctrl_c().await.is_ok() {}
-    });
+    tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
 
     let mac = cfg
         .mac_name
@@ -281,7 +280,10 @@ pub async fn run() -> Result<i32> {
         || root.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    println!("{}", out::bold(format!("devbridge {VERSION} · {project} · {mac}")));
+    println!(
+        "{}",
+        out::bold(format!("devbridge {VERSION} · {project} · {mac}"))
+    );
 
     let reader = Arc::new(Reader::default());
     install_panic_hook();
@@ -394,7 +396,10 @@ pub async fn session_loop<T: Term>(
                 say(out, out::dim("Stopped following the app's logs."));
             }
             Key::Logs => {
-                say(out, out::dim("Following the app's native logs. Press l to stop."));
+                say(
+                    out,
+                    out::dim("Following the app's native logs. Press l to stop."),
+                );
                 logs = Some(actions.logs());
             }
             Key::Help => {
@@ -427,9 +432,20 @@ fn conn_changed(conn: &mut Conn, state: &SessionState, out: &mut dyn Write) {
     let (next, msg) = match state {
         SessionState::Connecting => return,
         SessionState::Online { .. } if *conn == Conn::Unknown => (Conn::Online, None),
-        SessionState::Online { .. } => (Conn::Online, Some(out::green("✓ Connected to the Mac again."))),
-        SessionState::Offline(Offline::Lost) => (Conn::Offline, Some(out::yellow("! The Mac stopped answering. Reconnecting…"))),
-        SessionState::Offline(Offline::Unreachable(why)) => (Conn::Offline, Some(out::yellow(format!("! Can't reach the Mac ({why}). Retrying…")))),
+        SessionState::Online { .. } => (
+            Conn::Online,
+            Some(out::green("✓ Connected to the Mac again.")),
+        ),
+        SessionState::Offline(Offline::Lost) => (
+            Conn::Offline,
+            Some(out::yellow("! The Mac stopped answering. Reconnecting…")),
+        ),
+        SessionState::Offline(Offline::Unreachable(why)) => (
+            Conn::Offline,
+            Some(out::yellow(format!(
+                "! Can't reach the Mac ({why}). Retrying…"
+            ))),
+        ),
         SessionState::Refused(msg) => (Conn::Refused, Some(out::red(format!("✗ {msg}")))),
     };
     if next != *conn {
@@ -509,7 +525,10 @@ mod tests {
             assert!(r.is_err());
             assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable"]);
         }
-        assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable", "disable"]);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["enable", "disable", "enable", "disable"]
+        );
     }
 
     /// Output shared by the loop and the fake actions.
@@ -529,7 +548,9 @@ mod tests {
             String::from_utf8_lossy(&self.0.borrow()).into_owned()
         }
         fn say(&self, s: &str) {
-            self.0.borrow_mut().extend_from_slice(format!("{s}\n").as_bytes());
+            self.0
+                .borrow_mut()
+                .extend_from_slice(format!("{s}\n").as_bytes());
         }
     }
 
@@ -581,25 +602,38 @@ mod tests {
     }
 
     fn fake(out: &Buf) -> Fake {
-        Fake { out: out.clone(), ios_done: None, android_code: 0 }
+        Fake {
+            out: out.clone(),
+            ios_done: None,
+            android_code: 0,
+        }
     }
 
     #[tokio::test]
     async fn lost_host_keeps_session() {
         let out = Buf::default();
         let (done_tx, done_rx) = oneshot::channel();
-        let mut actions = Fake { ios_done: Some(done_rx), ..fake(&out) };
+        let mut actions = Fake {
+            ios_done: Some(done_rx),
+            ..fake(&out)
+        };
         let mut raw = RawGuard::new(FakeTerm::default());
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let online = SessionState::Online { version: Some("0.8.0".into()), protocol: 2 };
+        let online = SessionState::Online {
+            version: Some("0.8.0".into()),
+            protocol: 2,
+        };
         tx.send(Input::Conn(online)).unwrap();
         tx.send(Input::Key(Key::RunIos)).unwrap();
         // The Mac drops mid-build: the session says so, and the run ends.
-        tx.send(Input::Conn(SessionState::Offline(Offline::Lost))).unwrap();
+        tx.send(Input::Conn(SessionState::Offline(Offline::Lost)))
+            .unwrap();
         done_tx.send(()).unwrap();
         tx.send(Input::Key(Key::Doctor)).unwrap();
         tx.send(Input::Key(Key::Quit)).unwrap();
-        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone()).await.unwrap();
+        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone())
+            .await
+            .unwrap();
         assert_eq!(code, 0);
         let text = out.text();
         let lost = text.find("The Mac stopped answering").expect(&text);
@@ -617,7 +651,9 @@ mod tests {
         for k in [Key::RunIos, Key::Doctor, Key::Quit] {
             tx.send(Input::Key(k)).unwrap();
         }
-        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone()).await.unwrap();
+        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone())
+            .await
+            .unwrap();
         assert_eq!(code, 0);
         let text = out.text();
         assert!(text.contains("Busy: iOS run in progress"), "{text}");
@@ -627,18 +663,26 @@ mod tests {
     #[tokio::test]
     async fn android_gets_the_terminal_and_gives_it_back_after_a_failure() {
         let out = Buf::default();
-        let mut actions = Fake { android_code: 3, ..fake(&out) };
+        let mut actions = Fake {
+            android_code: 3,
+            ..fake(&out)
+        };
         let term = FakeTerm::default();
         let calls = term.0.clone();
         let mut raw = RawGuard::new(term);
         let (tx, mut rx) = mpsc::unbounded_channel();
         tx.send(Input::Key(Key::RunAndroid)).unwrap();
         tx.send(Input::Interrupt).unwrap();
-        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone()).await.unwrap();
+        let code = session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone())
+            .await
+            .unwrap();
         assert_eq!(code, 0);
         assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable"]);
         drop(raw);
-        assert_eq!(*calls.lock().unwrap(), ["enable", "disable", "enable", "disable"]);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["enable", "disable", "enable", "disable"]
+        );
         assert!(out.text().contains("npx expo run:android"));
     }
 }
