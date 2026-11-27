@@ -8,20 +8,20 @@ import { parseArgs } from 'node:util';
 import { DEFAULT_PORT, VERSION, color } from '../common.js';
 import { LEGACY_LABEL, LOG_FILE, isBrewLabel, isMac } from './paths.js';
 import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, watchForUpgrade, writeStatus } from './runtime.js';
-import { loadAgentConfig, pairCommand, readAgentConfigSafe, removeSharedToken } from './state.js';
+import { loadAgentConfig, readAgentConfigSafe } from './state.js';
 
 // Exit codes (sysexits where one fits).
 const USAGE = 64;
 const UNAVAILABLE = 70;
 
-const HELP = `devbridge-host ${VERSION}: the Mac side of devbridge (use this Mac's iOS Simulator from a Windows PC)
+const HELP = `devbridge-host ${VERSION}: the Mac side of devbridge (use this Mac's iOS Simulator from a Windows, Linux or Mac computer)
 
 Usage: devbridge-host <command> [options]
 
 Getting started:
   setup [--check] [--yes]    Check this Mac and fix what's missing (Xcode, simulators, CocoaPods)
         [--download]         With --yes, also download the iOS Simulator runtime (about 8 GB)
-  pair [--seconds N]         Show a pairing code to type into devbridge pair on your Windows PC
+  pair [--seconds N]         Show a pairing code to type into devbridge pair on your computer
   status                     Is the agent running? Version, port, active PC
   doctor                     Check everything, change nothing
 
@@ -37,10 +37,9 @@ Housekeeping:
 Paired PCs:
   pcs                        List the paired PCs (the Mac works with one at a time)
   unpair <name|id> | --all   Unpair a PC: it has to pair again to use this Mac
-  token [--revoke]           Print the shared token for devbridge 0.6 PCs, or delete it
 
 Options:
-  --json                     Machine-readable output (pair, pcs, unpair, status, token, setup, doctor, clean)
+  --json                     Machine-readable output (pair, pcs, unpair, status, setup, doctor, clean)
   --help                     Show this help
   --version                  Print the version
 
@@ -66,7 +65,7 @@ export async function main(argv = []) {
     return USAGE;
   }
   if (!isMac()) {
-    console.error(`devbridge-host ${cmd} runs on the Mac. On your Windows PC, use the devbridge command.`);
+    console.error(`devbridge-host ${cmd} runs on the Mac. On your computer, use the devbridge command.`);
     return 1;
   }
   try {
@@ -162,7 +161,8 @@ async function serveCmd(args) {
   const prev = readStatus();
   if (prev && prev.pid !== process.pid && pidAlive(prev.pid) && prev.port && await runningAgent(prev.port)) {
     const how = { brew: 'by brew services', launchd: 'by the LaunchAgent', foreground: 'in a terminal' }[prev.manager] || 'elsewhere';
-    console.log(`Another devbridge agent is already running ${how} (pid ${prev.pid}, port ${prev.port}).`);
+    console.log(`Another devbridge-host is already running ${how} (pid ${prev.pid}, port ${prev.port}).`);
+    console.log('  Use the running one, or stop it first: devbridge-host uninstall.');
     return 0;
   }
 
@@ -209,8 +209,9 @@ async function serveCmd(args) {
   // watched. Only as the LaunchAgent: its KeepAlive starts the new version, while
   // a terminal's serve or brew's old plist (KeepAlive only on failure) would stay down.
   const { liveStatus } = await import('./live.js');
+  const { fallbackViewers } = await import('./screen.js');
   if (process.env.XPC_SERVICE_NAME === LEGACY_LABEL) watchForUpgrade({
-    isBusy: () => Boolean(readStatus()?.busy) || liveStatus().some((l) => l.viewers > 0),
+    isBusy: () => Boolean(readStatus()?.busy) || liveStatus().some((l) => l.viewers > 0) || fallbackViewers() > 0,
     exit: (code) => process.exit(code),
     intervalMs: Number(process.env.DEVBRIDGE_UPGRADE_CHECK_MS) || undefined,
   });
@@ -271,58 +272,13 @@ async function unpairOffline(ids) {
   writeDb(db);
 }
 
-const tokenKind = (pc) => (pc.ownToken ? 'own token' : 'shared token');
+const tokenKind = (pc) => (pc.ownToken ? 'own token' : 'no token');
 
-// ---- token / pair ----------------------------------------------------------
+// ---- token -------------------------------------------------------------------
 
-async function pairingInfo() {
-  const cfg = readAgentConfigSafe(); // never creates a token
-  const port = agentPort();
-  const addrs = addresses();
-  return { token: cfg.token || null, port, addresses: addrs, pairedPC: await pairedPC() };
-}
-
-function printPairCommands(info) {
-  for (const a of info.addresses.length ? info.addresses : ['<mac-ip>']) {
-    console.log(color.cyan(`  ${pairCommand(a, info.token, info.port)}`));
-  }
-}
-
-async function tokenCmd(args) {
-  const { values } = parseArgs({ args, options: { json: { type: 'boolean' }, revoke: { type: 'boolean' } } });
-  if (values.revoke) {
-    const port = agentPort();
-    let revoked;
-    let live = false;
-    if (pairsWithCode(await runningAgent(port))) {
-      const r = await adminCall(port, 'POST', '/admin/token/revoke');
-      if (r?.status === 200) { revoked = Boolean(r.body.revoked); live = true; }
-    }
-    if (!live) revoked = removeSharedToken();
-    if (values.json) printJson({ revoked, live });
-    else if (revoked) {
-      console.log(color.green('Revoked the shared token.'));
-      console.log('PCs that still use it must pair again with a code: devbridge-host pair on this Mac, then devbridge pair on the PC.');
-    } else {
-      console.log('There is no shared token, so there was nothing to revoke.');
-    }
-    return 0;
-  }
-  const info = await pairingInfo();
-  if (values.json) {
-    printJson({ ...info, shared: Boolean(info.token) });
-    return 0;
-  }
-  if (!info.token) {
-    console.log(`No shared token: this Mac pairs with a code. Run ${color.cyan('devbridge-host pair')}.`);
-    return 0;
-  }
-  console.log(`Shared token (for devbridge 0.6 PCs; removed in 0.8): ${info.token}`);
-  console.log('\nA devbridge 0.6 PC pairs with:');
-  printPairCommands(info);
-  console.log(`\nPCs with devbridge 0.7 pair with a code instead: ${color.cyan('devbridge-host pair')}.`);
-  console.log(`To stop accepting the shared token: ${color.cyan('devbridge-host token --revoke')}`);
-  return 0;
+function tokenCmd() {
+  console.error('The shared token was removed in 0.8. Pair PCs with a code: devbridge-host pair on this Mac, then devbridge pair on the PC.');
+  return 1;
 }
 
 const prettyCode = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
@@ -390,7 +346,7 @@ async function pairCmd(args) {
   const show = (w) => {
     const mins = Math.max(1, Math.round((Date.parse(w.expiresAt) - Date.now()) / 60000));
     console.log(`\nPairing code: ${color.bold(prettyCode(w.code))}`);
-    console.log(`On your Windows PC, run ${color.cyan('devbridge pair')} and type this code.`);
+    console.log(`On your computer, run ${color.cyan('devbridge pair')} and type this code.`);
     console.log(color.dim(`  It works once, for ${mins} minute${mins === 1 ? '' : 's'}. Pick ${health.macName || 'this Mac'} if the PC lists several Macs.`));
     console.log(color.dim(`  Or, if the PC doesn't find this Mac: devbridge pair ${info.addresses[0] || '<mac-ip>'}${port !== DEFAULT_PORT ? ` --port ${port}` : ''}`));
   };

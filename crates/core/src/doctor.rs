@@ -59,7 +59,7 @@ pub struct DoctorReport {
 ///    else Ok `Protocol {theirs} on the Mac and on this PC`.
 /// 4. Xcode: Ok `{xcode}` + `, Device Hub present` if deviceHub, else Bad
 ///    `Xcode not found. Install it and run: sudo xcode-select -s /Applications/Xcode.app`.
-/// 5. CocoaPods: Ok `CocoaPods {v}`, else Bad `CocoaPods not found on the Mac. Install it with: brew install cocoapods`.
+/// 5. CocoaPods: Ok `CocoaPods {v}`, else Bad `CocoaPods not found on the Mac. Install it there with: devbridge-host setup`.
 /// 6. Ok `idb_companion found (real-time video and live touch)`, else Warn
 ///    `idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-host setup --only idb-companion`.
 /// 7. hostApp: Warn `{hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`
@@ -156,7 +156,9 @@ pub async fn doctor(
     }
     match truthy(&info.cocoapods) {
         Some(v) => out.ok(format!("CocoaPods {v}")),
-        None => out.bad("CocoaPods not found on the Mac. Install it with: brew install cocoapods"),
+        None => {
+            out.bad("CocoaPods not found on the Mac. Install it there with: devbridge-host setup")
+        }
     }
     if truthy(&info.idb_companion).is_some() {
         out.ok("idb_companion found (real-time video and live touch)");

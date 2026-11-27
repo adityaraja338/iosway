@@ -12,7 +12,7 @@ let agent;
 let clients;
 let admin;
 before(async () => {
-  agent = await startTestAgent({ sharedToken: false });
+  agent = await startTestAgent();
   clients = await import('../src/agent/clients.js');
   admin = await import('../src/agent/admin.js');
 });
@@ -51,7 +51,7 @@ test('/health reports the agent id, the Mac name and whether pairing is open', a
 test('a 0.6 client is told to pair with a code; a 0.7 one that it isn\'t paired', async () => {
   const old = await api(agent.port, 'GET', '/devices', { headers: { authorization: 'Bearer x', 'x-devbridge-client': 'pc-0000-old' } });
   assert.equal(old.status, 401);
-  assert.equal(old.body.error, 'This Mac pairs with a code now. Install devbridge 0.7 on this PC and run devbridge pair.');
+  assert.equal(old.body.error, 'This Mac pairs with a code now. Install devbridge 0.8 on this PC and run devbridge pair.');
   const now = await api(agent.port, 'GET', '/devices', { headers: { authorization: 'Bearer x', 'x-devbridge-client': 'pc-0000-new', 'x-devbridge-protocol': '2' } });
   assert.equal(now.status, 401);
   assert.equal(now.body.error, 'This PC isn\'t paired with this Mac. Pair again: devbridge pair');

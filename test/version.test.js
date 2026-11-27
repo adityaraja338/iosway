@@ -46,11 +46,6 @@ test('MIN_CLIENT_PROTOCOL is the same in both copies, and the Rust client keeps 
   assert.ok(MIN_CLIENT_PROTOCOL <= PROTOCOL - 1);
 });
 
-test('the Node CLI says it goes in 0.8', () => {
-  const cli = fs.readFileSync(path.join(root, 'src', 'cli.js'), 'utf8');
-  assert.match(cli, /will be removed in 0\.8 \(M4\)/);
-});
-
 test('the package.json files whitelist leaves out the Rust and Windows packaging folders', () => {
   for (const entry of pkg.files) {
     assert.doesNotMatch(entry, /^(\.\/)?(crates|target|desktop|packaging|\.cargo)(\/|$)|^Cargo\./, `files lists ${entry}`);

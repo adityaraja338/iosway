@@ -8,15 +8,16 @@ use devbridge_core::VERSION;
 /// `console.log(HELP)` adds a second).
 pub fn help() -> String {
     format!(
-        "devbridge {VERSION} — use your Mac's iOS Simulator from Windows
+        "devbridge {VERSION} — use your Mac's iOS Simulator from Windows, macOS or Linux
 
-On the Mac, install the agent with: brew install adityaraja338/devbridge/devbridge-host (see README)
+On the Mac, install the host with:
+  curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash
 
 In your project, run devbridge with no command for a session driven by keys:
  i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit
 Metro keeps running in its own terminal.
 
-On Windows (inside your Expo project):
+On this computer (inside your project):
   devbridge pair                    Find the Mac on this network and pair with the code that
                                     \"devbridge-host pair\" shows on the Mac
   devbridge pair <mac-ip>           The same, for the Mac at this address

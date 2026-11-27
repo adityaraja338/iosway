@@ -170,10 +170,10 @@ describe('the Metro warning: tunnel, no tunnel, direct', () => {
     assert.deepEqual(await launchWarnings(`http://localhost:${port}`), want);
   });
 
-  test('direct mode keeps the Windows Firewall wording', async () => {
+  test('direct mode names the firewall', async () => {
     const port = new URL(metro.url).port;
     assert.deepEqual(await launchWarnings(metro.url, listeningOn(-1)), [
-      `The Mac can't reach Metro at ${metro.url} (HTTP 503). Is "npx expo start" running, and is port ${port} allowed in Windows Firewall?`,
+      `The Mac can't reach Metro at ${metro.url} (HTTP 503). Is "npx expo start" running, and is port ${port} allowed through your computer's firewall?`,
     ]);
     assert.match(expo.metroWarning('http://192.168.1.5:8081', 'EHOSTUNREACH', listeningOn(8081)), /Local Network/);
   });

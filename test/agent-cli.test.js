@@ -138,7 +138,7 @@ test('--version prints only the version', () => {
 test('--help lists the commands', () => {
   const r = sandbox().run('--help');
   assert.equal(r.status, 0);
-  for (const cmd of ['setup', 'pair', 'status', 'doctor', 'serve', 'install', 'uninstall', 'logs', 'clean', 'pcs', 'unpair', 'token']) {
+  for (const cmd of ['setup', 'pair', 'status', 'doctor', 'serve', 'install', 'uninstall', 'logs', 'clean', 'pcs', 'unpair']) {
     assert.match(r.stdout, new RegExp(`^  ${cmd}\\b`, 'm'), cmd);
   }
   assert.ok(r.stdout.indexOf('  setup') < r.stdout.indexOf('  serve'), 'setup comes first');
@@ -149,7 +149,7 @@ test('an unknown command or option is a usage error (64)', () => {
   const r = box.run('frobnicate');
   assert.equal(r.status, 64);
   assert.match(r.stderr, /Unknown command "frobnicate"/);
-  assert.equal(box.run('token', '--bogus').status, 64);
+  assert.equal(box.run('pcs', '--bogus').status, 64);
 });
 
 test('commands refuse to run off macOS without the fakes', { skip: process.platform === 'darwin' && 'this is a Mac' }, () => {
@@ -160,43 +160,10 @@ test('commands refuse to run off macOS without the fakes', { skip: process.platf
   assert.match(r.stderr, /runs on the Mac/);
 });
 
-test('token: the shared token on an upgraded Mac, none on a fresh one, and --revoke without an agent', async () => {
-  // Fresh: no agent.json at all. token creates nothing.
-  const fresh = sandbox();
-  let r = fresh.run('token', '--json');
-  assert.equal(r.status, 0, r.stderr);
-  let out = JSON.parse(r.stdout);
-  assert.equal(out.token, null);
-  assert.equal(out.shared, false);
-  assert.ok(Array.isArray(out.addresses));
-  assert.equal(out.pairedPC, null);
-  assert.equal(fs.existsSync(path.join(fresh.env.DEVBRIDGE_HOME, 'agent.json')), false, 'token must not create agent.json');
-  r = fresh.run('token');
-  assert.match(r.stdout, /No shared token: this Mac pairs with a code. Run devbridge-host pair./);
-
-  // Upgraded from 0.6: the token is shown, marked for 0.6 PCs.
-  const box = sandbox();
-  const port = await freePort();
-  fs.mkdirSync(box.env.DEVBRIDGE_HOME, { recursive: true });
-  const agentJson = path.join(box.env.DEVBRIDGE_HOME, 'agent.json');
-  fs.writeFileSync(agentJson, JSON.stringify({ token: 'old-shared-token', port }));
-  out = JSON.parse(box.run('token', '--json').stdout);
-  assert.equal(out.token, 'old-shared-token');
-  assert.equal(out.shared, true);
-  assert.equal(out.port, port);
-  r = box.run('token');
-  assert.match(r.stdout, /Shared token \(for devbridge 0\.6 PCs; removed in 0\.8\): old-shared-token/);
-  assert.match(r.stdout, new RegExp(`devbridge pair \\S+ old-shared-token --port ${port}`));
-
-  // --revoke with no agent running edits agent.json, and keeps the other keys.
-  r = box.run('token', '--revoke');
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /Revoked the shared token/);
-  const cfg = JSON.parse(fs.readFileSync(agentJson, 'utf8'));
-  assert.equal(cfg.token, undefined);
-  assert.equal(cfg.port, port);
-  r = box.run('token', '--revoke', '--json');
-  assert.deepEqual(JSON.parse(r.stdout), { revoked: false, live: false });
+test('token says the shared token is gone and how to pair instead', () => {
+  const r = sandbox().run('token');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /The shared token was removed in 0\.8\. Pair PCs with a code: devbridge-host pair/);
 });
 
 test('pcs and unpair without a running agent edit clients.json (migrated from client.json)', async () => {
@@ -214,7 +181,7 @@ test('pcs and unpair without a running agent edit clients.json (migrated from cl
   assert.equal(out.pcs[0].active, true);
   assert.equal(out.pcs[0].ownToken, false);
   r = box.run('pcs');
-  assert.match(r.stdout, /Paired PCs \(1\):\n {2}\* OLD-PC {2}shared token/);
+  assert.match(r.stdout, /Paired PCs \(1\):\n {2}\* OLD-PC {2}no token/);
 
   assert.equal(box.run('unpair').status, 64, 'no name and no --all');
   r = box.run('unpair', 'nobody');
@@ -299,7 +266,7 @@ test('with serve running: pair, status, and a second serve', async (t) => {
 
   const second = agent.run('serve');
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, new RegExp(`Another devbridge agent is already running in a terminal \\(pid ${agent.child.pid}, port ${agent.port}\\)`));
+  assert.match(second.stdout, new RegExp(`Another devbridge-host is already running in a terminal \\(pid ${agent.child.pid}, port ${agent.port}\\)`));
   assert.ok(fs.existsSync(agent.statusFile), 'the second serve leaves the first one\'s status alone');
 });
 
@@ -313,7 +280,7 @@ test('a second serve that loses the port leaves the running agent\'s status file
   const before = fs.readFileSync(agent.statusFile, 'utf8');
   const second = agent.run('serve');
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, new RegExp(`Another devbridge agent is already running on port ${agent.port}`));
+  assert.match(second.stdout, new RegExp(`Another devbridge-host is already running on port ${agent.port}`));
   assert.ok(fs.existsSync(agent.statusFile), 'the losing serve must not delete the status file');
   assert.equal(fs.readFileSync(agent.statusFile, 'utf8'), before);
   assert.equal(JSON.parse(before).pid, agent.child.pid);
@@ -329,7 +296,7 @@ test('the com.devbridge.agent job steps aside but never retires itself, even nex
   fs.writeFileSync(path.join(launchAgents, 'sh.brew.devbridge-host.plist'), '<plist/>');
   const r = spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: { ...agent.env, XPC_SERVICE_NAME: 'com.devbridge.agent' }, timeout: 30000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /Another devbridge agent is already running/);
+  assert.match(r.stdout, /Another devbridge-host is already running/);
   assert.equal(fs.readFileSync(ours, 'utf8'), '<plist/>', 'our LaunchAgent stays');
   let calls = [];
   try { calls = fs.readFileSync(agent.env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { /* none */ }
@@ -350,10 +317,14 @@ test('restarts when idle after upgrade', { timeout: 30000 }, async (t) => {
   const pkg = packageCopy();
   const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50', XPC_SERVICE_NAME: 'com.devbridge.agent' }, path.join(pkg, 'bin', 'devbridge-host.js'));
   t.after(() => agent.child.kill());
+  // Pair a PC with a code (through the Mac-local admin API).
+  const { adminToken } = JSON.parse(fs.readFileSync(path.join(agent.env.DEVBRIDGE_HOME, 'agent.json'), 'utf8'));
+  const pairing = JSON.parse((await request(agent.port, 'POST', '/admin/pairing', { headers: { authorization: `Bearer ${adminToken}` }, json: {} })).body);
+  const { token } = JSON.parse((await sendCode(agent.port, pairing.code)).body);
   // A sync upload whose body hasn't ended holds the agent busy.
   const upload = http.request({
     host: '127.0.0.1', port: agent.port, method: 'POST', path: '/sync/upload?project=upgrade-test',
-    headers: { authorization: 'Bearer test-token-123', 'x-devbridge-client': 'pc-test-0001', 'content-type': 'application/x-tar' },
+    headers: { authorization: `Bearer ${token}`, 'x-devbridge-client': 'pc-code-0001', 'x-devbridge-protocol': '2', 'content-type': 'application/x-tar' },
   });
   upload.on('error', () => {});
   const answered = new Promise((resolve) => upload.on('response', (res) => { res.resume(); resolve(res.statusCode); }));
@@ -465,7 +436,7 @@ test('pair without a terminal shows the code and exits when it expires, without 
   assert.equal(JSON.parse((await get(agent.port, '/health')).body).pairing, false, 'no window left open');
 });
 
-test('pair shows a code, waits, and says which PC paired; pcs, unpair and token --revoke go through the agent', async (t) => {
+test('pair shows a code, waits, and says which PC paired; pcs and unpair go through the agent', async (t) => {
   const agent = await serving();
   t.after(() => agent.stop());
 
@@ -478,7 +449,7 @@ test('pair shows a code, waits, and says which PC paired; pcs, unpair and token 
   const exited = once(child, 'exit');
   // The code and the instruction are two writes, which can arrive apart.
   await waitFor(() => /Pairing code: \d{3} \d{3}/.test(out) && /type this code\./.test(out), 15000);
-  assert.match(out, /On your Windows PC, run devbridge pair and type this code\./);
+  assert.match(out, /On your computer, run devbridge pair and type this code\./);
   const code = /Pairing code: (\d{3}) (\d{3})/.exec(out).slice(1).join('');
   // Spaces and dashes are allowed in what the PC sends.
   const res = await sendCode(agent.port, `${code.slice(0, 3)}-${code.slice(3)}`);
@@ -511,16 +482,6 @@ test('pair shows a code, waits, and says which PC paired; pcs, unpair and token 
   assert.deepEqual(JSON.parse(r.stdout), { unpaired: [{ id: 'pc-code-0001', name: 'CODE-PC' }], live: true });
   const after = await request(agent.port, 'GET', '/devices', { headers: { authorization: `Bearer ${paired.token}`, 'x-devbridge-client': 'pc-code-0001', 'x-devbridge-protocol': '2' } });
   assert.equal(after.status, 401, 'its token is gone');
-
-  // The shared token still works until it is revoked through the agent.
-  const shared = { authorization: 'Bearer test-token-123', 'x-devbridge-client': 'pc-test-0001' };
-  assert.equal((await request(agent.port, 'GET', '/devices', { headers: shared })).status, 200);
-  r = agent.run('token', '--revoke', '--json');
-  assert.deepEqual(JSON.parse(r.stdout), { revoked: true, live: true });
-  const refused = await request(agent.port, 'GET', '/devices', { headers: shared });
-  assert.equal(refused.status, 401);
-  assert.match(JSON.parse(refused.body).error, /This Mac pairs with a code now/);
-  assert.match(agent.run('token').stdout, /No shared token/);
 
   r = agent.run('unpair', '--all');
   assert.equal(r.status, 0, r.stderr);

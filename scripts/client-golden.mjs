@@ -17,7 +17,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import * as tar from 'tar';
 import { PROTOCOL, VERSION, globToRegExp, mapLimit, sha1File } from '../src/common.js';
-import { detectCng, findProjectRoot, listFiles, makeIgnore, projectId } from '../src/client/sync.js';
+import { detectCng, findProjectRoot, listFiles, makeIgnore, projectId } from '../test/client/sync.js';
 
 const args = process.argv.slice(2);
 const flag = (name) => {

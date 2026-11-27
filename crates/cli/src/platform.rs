@@ -164,7 +164,12 @@ fn reap(mut child: std::process::Child) {
 /// reported instead of silently gone. Unix only (Windows' window shows its
 /// own error box).
 #[cfg(not(windows))]
-pub fn spawn_watched(exe: &Path, args: &[impl AsRef<OsStr>], log: &Path, wait: std::time::Duration) -> io::Result<Option<String>> {
+pub fn spawn_watched(
+    exe: &Path,
+    args: &[impl AsRef<OsStr>],
+    log: &Path,
+    wait: std::time::Duration,
+) -> io::Result<Option<String>> {
     let mut cmd = Command::new(exe);
     cmd.args(args);
     quiet(&mut cmd);
@@ -179,8 +184,14 @@ pub fn spawn_watched(exe: &Path, args: &[impl AsRef<OsStr>], log: &Path, wait: s
                 return Ok(None);
             }
             let text = std::fs::read_to_string(log).unwrap_or_default();
-            let last = text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string());
-            return Ok(Some(last.unwrap_or_else(|| format!("it exited ({status})"))));
+            let last = text
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.trim().to_string());
+            return Ok(Some(
+                last.unwrap_or_else(|| format!("it exited ({status})")),
+            ));
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -288,9 +299,21 @@ mod tests {
         let wait = std::time::Duration::from_secs(2);
         let failed = spawn_watched(sh, &["-c", "echo no display >&2; exit 1"], &log, wait).unwrap();
         assert_eq!(failed.as_deref(), Some("no display"));
-        assert_eq!(spawn_watched(sh, &["-c", "exit 0"], &log, wait).unwrap(), None);
+        assert_eq!(
+            spawn_watched(sh, &["-c", "exit 0"], &log, wait).unwrap(),
+            None
+        );
         let t = std::time::Instant::now();
-        assert_eq!(spawn_watched(sh, &["-c", "sleep 5"], &log, std::time::Duration::from_millis(300)).unwrap(), None);
+        assert_eq!(
+            spawn_watched(
+                sh,
+                &["-c", "sleep 5"],
+                &log,
+                std::time::Duration::from_millis(300)
+            )
+            .unwrap(),
+            None
+        );
         assert!(t.elapsed() < std::time::Duration::from_secs(2));
         let _ = std::fs::remove_dir_all(&dir);
     }

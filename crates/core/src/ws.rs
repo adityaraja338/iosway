@@ -25,9 +25,9 @@ pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(3000);
 /// For the TCP connect, the WebSocket handshake and the hello.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000);
 
-/// "The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host"
+/// "The Mac runs an older devbridge agent. Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install"
 /// (a 404 on the upgrade: an agent from before WebSockets).
-pub const OLDER_AGENT: &str = "The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host";
+pub const OLDER_AGENT: &str = "The Mac runs an older devbridge agent. Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install";
 
 /// Close code: this PC was unpaired on the Mac, or its token was revoked. Final:
 /// stop and show the reason (default [`UNPAIRED_REASON`]).

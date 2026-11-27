@@ -45,15 +45,7 @@ test('a new agent token never starts with "-", so `devbridge pair <ip> <token>` 
   }
 });
 
-test('the pair command puts an old token that starts with "-" after "--"', async () => {
-  const { pairCommand } = await import('../src/agent/state.js');
-  assert.equal(pairCommand('10.0.0.5', 'abc', 7878), 'devbridge pair 10.0.0.5 abc');
-  assert.equal(pairCommand('10.0.0.5', 'abc', 7979), 'devbridge pair 10.0.0.5 abc --port 7979');
-  assert.equal(pairCommand('10.0.0.5', '-abc', 7878), 'devbridge pair 10.0.0.5 -- -abc');
-  assert.equal(pairCommand('10.0.0.5', '-abc', 7979), 'devbridge pair 10.0.0.5 --port 7979 -- -abc');
-});
-
-// ---- M3: own tokens, the active PC, unpairing, rotation, the shared token ----
+// ---- M3: own tokens, the active PC, unpairing, rotation ----
 
 async function session(cfg, { protocol = '2' } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${agent.port}/session`, { headers: pcHeaders(cfg, protocol) });
@@ -84,7 +76,7 @@ test('negotiation: no header gets protocol 1, 2 gets 2, 9 gets 2 (in /health and
   await agent.admin('DELETE', `/admin/pcs/${pc.cfg.clientId}`);
 });
 
-test('an own token works, the shared token still works, and another PC\'s token is refused', async () => {
+test('an own token works, and another PC\'s token is refused', async () => {
   const a = (await agent.pairWithCode({ name: 'PC-A' })).cfg;
   assert.equal((await agent.as(a, 'GET', '/devices')).status, 200);
   // The Node client (no protocol header) with an own token in config.json.
@@ -98,13 +90,10 @@ test('an own token works, the shared token still works, and another PC\'s token 
   const noId = await api(agent.port, 'GET', '/devices', { headers: { authorization: `Bearer ${a.token}` } });
   assert.equal(noId.status, 403);
   assert.equal(noId.body.code, 'other-client');
-  // The shared token still pairs a 0.6 PC (POST /pair), which takes over (A is idle).
-  const old = await agent.pair();
-  assert.equal((await agent.as(old, 'GET', '/devices', { protocol: null })).status, 200);
-  const info = (await agent.as(old, 'GET', '/info', { protocol: null })).body;
+  const info = (await agent.as(a, 'GET', '/info', { protocol: null })).body;
   assert.equal(info.agentId, agent.agentId);
   assert.ok(info.macName);
-  assert.ok(info.pcs >= 2);
+  assert.ok(info.pcs >= 1);
   assert.deepEqual(info.tunnel, { connected: false, ports: [] });
   assert.ok('wake' in info && 'bonjour' in info);
 });
@@ -136,30 +125,7 @@ test('the Mac switches to an idle paired PC by itself, and says in-use while the
   assert.equal(forced.body.previous, 'SWITCH-A');
   assert.equal((await s.closed).code, 4003);
   assert.equal(pairedClient().id, b.clientId);
-  // A PC on the shared token follows the same rule (plan 2.3, step 8): while
-  // B is connected it's told the Mac is in use; once B is idle, a stranger
-  // gets a record (via "shared") and is switched to, and so is A with the
-  // shared token.
-  const sb = await session(b);
-  const stranger = { token: agent.token, clientId: 'pc-stranger-01', name: 'STRANGER' };
-  let r = await agent.as(stranger, 'GET', '/devices', { protocol: null });
-  assert.equal(r.status, 403);
-  assert.equal(r.body.code, 'in-use');
-  assert.equal(pairedClient().id, b.clientId);
-  await close(sb);
-  // The agent sees the close a moment after the client does.
-  const { isConnected } = await import('../src/agent/clients.js');
-  for (let i = 0; i < 100 && isConnected(b.clientId); i++) await new Promise((res) => setTimeout(res, 20));
-  r = await agent.as(stranger, 'GET', '/devices', { protocol: null });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(pairedClient().id, 'pc-stranger-01');
-  assert.equal(pairedClient().via, 'shared');
-  const sharedA = { ...a, token: agent.token };
-  r = await agent.as(sharedA, 'GET', '/devices', { protocol: null });
-  assert.equal(r.status, 200, 'A has a record and came with the shared token');
-  assert.equal(pairedClient().id, a.clientId);
 });
-
 test('unpairing closes the PC\'s session with 4001, and its token gives 401 afterwards', async () => {
   const a = (await agent.pairWithCode({ name: 'UNPAIR-A' })).cfg;
   const s = await session(a);
@@ -180,20 +146,14 @@ test('unpairing closes the PC\'s session with 4001, and its token gives 401 afte
   assert.ok(!(await agent.admin('GET', '/admin/pcs')).body.pcs.some((pc) => pc.id === b.clientId));
 });
 
-test('rotation: the shared token gets a PC its own token; an own token is replaced, the old one valid for 7 days', async () => {
+test('rotation: an own token is replaced, the old one valid for 7 days', async () => {
   const clients = await import('../src/agent/clients.js');
-  // Through the shared token.
-  const old = await agent.pair();
-  let r = await agent.as(old, 'POST', '/token/rotate');
+  const own = await agent.pair();
+  const old = own;
+  const r = await agent.as(own, 'POST', '/token/rotate');
   assert.equal(r.status, 200);
   assert.equal(r.body.agentId, agent.agentId);
   assert.ok(r.body.macName && r.body.issuedAt);
-  const own = { ...old, token: r.body.token };
-  assert.equal((await agent.as(own, 'GET', '/devices')).status, 200);
-  assert.ok(clients.list().find((pc) => pc.id === old.clientId).ownToken);
-
-  // Through the own token: a new one, and the previous one keeps working for 7 days.
-  r = await agent.as(own, 'POST', '/token/rotate');
   const newer = { ...old, token: r.body.token };
   assert.notEqual(newer.token, own.token);
   assert.equal((await agent.as(newer, 'GET', '/devices')).status, 200);
@@ -209,32 +169,8 @@ test('rotation: the shared token gets a PC its own token; an own token is replac
   }
 });
 
-test('the shared token can\'t replace the own token of a PC that has one (a second client claiming its id)', async () => {
-  const pc = await agent.pair();
-  const own = { ...pc, token: (await agent.as(pc, 'POST', '/token/rotate')).body.token };
-  // Someone else with the shared token, sending this PC's client id.
-  const r = await agent.as(pc, 'POST', '/token/rotate');
-  assert.equal(r.status, 409);
-  assert.equal(r.body.code, 'has-own-token');
-  assert.equal(r.body.token, undefined, 'no token handed out');
-  assert.equal((await agent.as(own, 'GET', '/devices')).status, 200, 'the PC keeps working with its own token');
-});
-
-test('token --revoke (POST /admin/token/revoke): shared-token PCs get 401, and 4001 on open sessions', async () => {
-  const old = await agent.pair();
-  const s = await session(old, { protocol: null });
-  assert.ok(s.hello);
-  const res = await agent.admin('POST', '/admin/token/revoke');
-  assert.deepEqual(res.body, { ok: true, revoked: true });
-  assert.equal((await s.closed).code, 4001);
-  assert.equal(agent.agentJson().token, undefined, 'gone from agent.json');
-  assert.ok(agent.agentJson().adminToken, 'the rest of agent.json stays');
-  const r = await agent.as(old, 'GET', '/devices', { protocol: null });
+test('a request with no protocol header and no token is told to pair with a code', async () => {
+  const r = await agent.as({ token: 'old-shared-token', clientId: 'pc-old-06' }, 'GET', '/devices', { protocol: null });
   assert.equal(r.status, 401);
-  assert.equal(r.body.error, 'This Mac pairs with a code now. Install devbridge 0.7 on this PC and run devbridge pair.');
-  assert.equal((await agent.as(old, 'GET', '/devices')).body.error, 'This PC isn\'t paired with this Mac. Pair again: devbridge pair');
-  assert.deepEqual((await agent.admin('POST', '/admin/token/revoke')).body, { ok: true, revoked: false });
-  // PCs with their own token are not affected.
-  const pc = (await agent.pairWithCode({ name: 'AFTER-REVOKE' })).cfg;
-  assert.equal((await agent.as(pc, 'GET', '/devices')).status, 200);
+  assert.equal(r.body.error, 'This Mac pairs with a code now. Install devbridge 0.8 on this PC and run devbridge pair.');
 });

@@ -369,6 +369,7 @@ pub fn menu_geometry(picker: RectF, rows: usize, w: f32, h: f32, s: f32) -> (Rec
     (card, RectF::new(card.left + pad, card.top + pad, width - 2.0 * pad, row), shown)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn menu(sc: &mut Scene, t: &Theme, s: f32, picker: RectF, items: &[MenuItem], scroll: usize, hover: Option<usize>, w: f32, h: f32) {
     sc.layer = 1;
     let (cardr, first, shown) = menu_geometry(picker, items.len(), w, h, s);

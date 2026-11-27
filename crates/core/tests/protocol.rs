@@ -544,7 +544,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Mismatch("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host".into())
+        Hello::Mismatch("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install".into())
     );
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
@@ -557,7 +557,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Mismatch("The Mac runs devbridge 9.9.9 (protocol -1). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host".into())
+        Hello::Mismatch("The Mac runs devbridge 9.9.9 (protocol -1). Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install".into())
     );
 }
 
@@ -633,7 +633,7 @@ async fn upgrade_404_is_an_older_agent() {
     assert!(matches!(&e, Error::Refused(m) if m == OLDER_AGENT), "{e:?}");
     assert_eq!(
         e.to_string(),
-        "The Mac runs an older devbridge agent. Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host"
+        "The Mac runs an older devbridge agent. Update it on the Mac: npm i -g devbridge-host@latest && devbridge-host install"
     );
 }
 
@@ -818,7 +818,10 @@ use devbridge_core::{tunnel_files, Features};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-const ISSUED_AT: &str = "2026-10-21T08:00:00.000Z";
+// When the mock Mac issued its tokens: now, so a fresh token is never already
+// due for rotation (a fixed date turned this into a time bomb after 30 days).
+static ISSUED_AT: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| devbridge_core::time::iso_string(std::time::SystemTime::now()));
 
 fn wake_info() -> WakeInfo {
     WakeInfo {
@@ -883,7 +886,7 @@ fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::
                 let n = rotations.fetch_add(1, Ordering::SeqCst) + 1;
                 Reply::json(
                     200,
-                    json!({ "token": format!("own-{n}"), "agentId": "mac-1", "macName": "Studio", "issuedAt": ISSUED_AT }),
+                    json!({ "token": format!("own-{n}"), "agentId": "mac-1", "macName": "Studio", "issuedAt": *ISSUED_AT }),
                 )
             }
             ("GET", "/info") => {
@@ -1105,7 +1108,7 @@ async fn pair_with_the_shared_token_swaps_it_on_protocol_2_only() {
     let v = saved(&store);
     assert_eq!(v["token"], "own-1");
     assert_eq!(v["tokenKind"], "pc");
-    assert_eq!(v["tokenIssuedAt"], ISSUED_AT);
+    assert_eq!(v["tokenIssuedAt"], *ISSUED_AT);
     assert_eq!(v["agentId"], "mac-1");
     assert_eq!(v["wake"]["mac"], "aa:bb:cc:dd:ee:ff");
 
@@ -1207,7 +1210,7 @@ async fn ensure_ready_rotates_an_own_token_after_30_days_silently() {
     let rotated = ensure_ready(&store, |n| notes.push(n)).await.unwrap();
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(rotated.token, "own-1");
-    assert_eq!(rotated.token_issued_at.as_deref(), Some(ISSUED_AT));
+    assert_eq!(rotated.token_issued_at.as_deref(), Some(ISSUED_AT.as_str()));
     assert_eq!(store.load().unwrap().token, "own-1");
     // The id, name and wake were there already: no /info.
     assert!(requests_to(&agent, "GET", "/info").is_empty());
@@ -1512,7 +1515,7 @@ async fn direct_host_uses_the_address_the_mac_reaches() {
         (json!({ "ok": true, "status": 200, "body": "packager-status:running" }), None),
         (
             json!({ "ok": false, "error": "connect EHOSTUNREACH 127.0.0.1:8099" }),
-            Some("The Mac can't reach Metro at http://127.0.0.1:8099 (connect EHOSTUNREACH 127.0.0.1:8099).\n  macOS keeps the agent off your network. On the Mac, turn on node in\n  System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-host"),
+            Some("The Mac can't reach Metro at http://127.0.0.1:8099 (connect EHOSTUNREACH 127.0.0.1:8099).\n  macOS keeps the agent off your network. On the Mac, turn on node in\n  System Settings › Privacy & Security › Local Network, then run: devbridge-host install"),
         ),
         (
             json!({ "ok": false, "error": "connect ETIMEDOUT 127.0.0.1:8099" }),

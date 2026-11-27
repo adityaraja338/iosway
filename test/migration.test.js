@@ -1,6 +1,6 @@
 // Upgrading a 0.6 Mac: client.json becomes clients.json (with the client.json
-// mirror kept for downgrades), and agent.json keeps its token while a fresh
-// install gets none.
+// mirror kept for downgrades), and the 0.6 shared token in agent.json is
+// deleted when the 0.8 agent starts.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -14,7 +14,7 @@ const OLD_PC = { id: 'pc-upgraded-001', name: 'OLD-PC', pairedAt: '2026-09-01T10
 
 let agent;
 before(async () => {
-  agent = await startTestAgent({ files: { 'client.json': OLD_PC } });
+  agent = await startTestAgent({ sharedToken: true, files: { 'client.json': OLD_PC } });
 });
 after(() => agent?.stop());
 
@@ -38,52 +38,29 @@ test('client.json becomes one PC in clients.json: via the shared token, no token
   }
 });
 
-test('the upgraded agent.json keeps its shared token and gains an agent id and an admin token', () => {
+test('the 0.6 shared token is deleted at start; agent.json gains an agent id and an admin token', () => {
   const cfg = agent.agentJson();
-  assert.equal(cfg.token, agent.token);
+  assert.equal(cfg.token, undefined);
   assert.equal(cfg.port, 7878);
   assert.match(cfg.agentId, /^[A-Za-z0-9_-]{22}$/);
   assert.ok(cfg.adminToken);
   assert.equal(cfg.bonjour, true);
 });
 
-test('the migrated PC keeps working with the shared token; another PC on it is switched to while the first is idle', async () => {
-  const cfg = { host: '127.0.0.1', port: agent.port, token: agent.token, clientId: OLD_PC.id };
-  const { devices } = await agent.client.http.requestJson(cfg, 'GET', '/devices');
-  assert.ok(devices.length > 0);
-  // The name follows what the PC sends (its hostname, for the Node client).
-  const name = readJson('clients.json').pcs[0].name;
-  assert.equal(name, os.hostname().replace(/[^ -~]/g, '') || 'PC');
-  // The plan's rule (2.3, step 8): a PC on the shared token without a record
-  // gets one and becomes the active PC, since the first one isn't connected.
-  const other = await agent.as({ token: agent.token, clientId: 'pc-someone-else' }, 'GET', '/devices', { protocol: null });
-  assert.equal(other.status, 200, JSON.stringify(other.body));
-  let db = readJson('clients.json');
-  assert.equal(db.active, 'pc-someone-else');
-  assert.equal(db.pcs.find((pc) => pc.id === 'pc-someone-else').via, 'shared');
-  assert.equal(readJson('client.json').id, 'pc-someone-else');
-  // And back, the same way.
-  await agent.client.http.requestJson(cfg, 'GET', '/devices');
-  db = readJson('clients.json');
-  assert.equal(db.active, OLD_PC.id);
-  assert.equal(db.pcs.length, 2);
+test('the migrated PC has to pair again with a code', async () => {
+  const r = await agent.as({ token: 'the-old-shared-token', clientId: OLD_PC.id }, 'GET', '/devices', { protocol: null });
+  assert.equal(r.status, 401);
+  assert.match(r.body.error, /pairs with a code/);
 });
 
 test('the mirror follows the active PC', async () => {
   const res = await agent.pairWithCode({ clientId: 'pc-new-code-01', name: 'NEW-PC' });
   assert.equal(res.status, 200);
-  assert.equal(res.body.previous, readJson('clients.json').pcs[0].name);
+  assert.equal(res.body.previous, 'OLD-PC');
   const mirror = readJson('client.json');
   assert.equal(mirror.id, 'pc-new-code-01');
   assert.equal(mirror.name, 'NEW-PC');
-  assert.equal(readJson('clients.json').pcs.length, 3);
-  // NEW-PC isn't connected, so the old PC (on the shared token) is switched
-  // back to by its next request, and the mirror follows.
-  const cfg = { host: '127.0.0.1', port: agent.port, token: agent.token, clientId: OLD_PC.id };
-  await agent.client.http.requestJson(cfg, 'GET', '/devices');
-  assert.equal(readJson('client.json').id, OLD_PC.id);
-  await agent.client.http.requestJson(cfg, 'POST', '/pair', { json: { force: false } });
-  assert.equal(readJson('client.json').id, OLD_PC.id);
+  assert.equal(readJson('clients.json').pcs.length, 2);
 });
 
 // loadAgentConfig in a separate process, with its own DEVBRIDGE_HOME.

@@ -207,7 +207,7 @@ impl Decoder for VideoToolbox {
         }
         // The picture's units as 4-byte length-prefixed (AVCC) data.
         let mut avcc = Vec::with_capacity(au.len() + 16);
-        for n in nals.iter().filter(|n| !matches!(n[0] & 0x1f, 7 | 8 | 9)) {
+        for n in nals.iter().filter(|n| !matches!(n[0] & 0x1f, 7..=9)) {
             avcc.extend_from_slice(&(n.len() as u32).to_be_bytes());
             avcc.extend_from_slice(n);
         }

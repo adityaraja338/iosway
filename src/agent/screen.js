@@ -156,6 +156,9 @@ export async function subscribe(udid, fps, onFrame) {
   };
 }
 
+// How many fallback (JPEG) viewers are watching, over every device.
+export const fallbackViewers = () => [...hubs.values()].reduce((n, hub) => n + hub.clients.size, 0);
+
 export function hubInfo(udid) {
   const hub = hubs.get(udid);
   return hub ? { mode: hub.mode, size: hub.size, frames: hub.frames, viewers: hub.clients.size, lastError: hub.lastError } : null;

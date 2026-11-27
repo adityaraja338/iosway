@@ -1,18 +1,16 @@
 // The protocol range and its negotiation (docs/protocol.md, "Versioning"):
 // the agent serves clients of [MIN_CLIENT_PROTOCOL, PROTOCOL] and reports the
-// protocol it agrees on with each; the Node client is protocol 1 and sends no header.
+// protocol it agrees on with each. A client that sends no header (0.6) counts as 1.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { after, before, describe, test } from 'node:test';
 import { WebSocket } from 'ws';
 import { MIN_CLIENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER, negotiateProtocol } from '../src/common.js';
-import { CLIENT_PROTOCOL, agentHeaders, agentProtocol, protocolProblem } from '../src/client/http.js';
 import { rawRequest, startTestAgent } from './helpers/agent.js';
 
-test('the constants: the agent speaks 1 to 2, the Node client 1', () => {
+test('the constants: the agent speaks 1 to 2', () => {
   assert.equal(PROTOCOL, 2);
   assert.equal(MIN_CLIENT_PROTOCOL, 1);
-  assert.equal(CLIENT_PROTOCOL, 1);
   assert.equal(PROTOCOL_HEADER, 'x-devbridge-protocol');
 });
 
@@ -39,24 +37,6 @@ test('negotiation: no header is 1, otherwise min(header, PROTOCOL), below the ra
   // 0.8, when protocol 1 is dropped: a header-less (0.6) client hears 3 and is told to update.
   assert.equal(negotiateProtocol(undefined, { min: 2, max: 3 }), 3);
   assert.equal(negotiateProtocol('2', { min: 2, max: 3 }), 2);
-});
-
-test('the Node client sends no protocol header', () => {
-  const h = agentHeaders({ token: 't', clientId: 'abcdefgh' });
-  assert.equal(h[PROTOCOL_HEADER], undefined);
-});
-
-test('the Node client: an agent without a protocol counts as 0 and is still accepted', () => {
-  assert.equal(agentProtocol({ version: '0.3.0' }), 0);
-  assert.equal(protocolProblem({ version: '0.3.0' }), null);
-});
-
-test('the Node client accepts protocol 1, which is what a 0.7 agent tells it', () => {
-  assert.equal(protocolProblem({ version: '0.7.0', protocol: CLIENT_PROTOCOL }), null);
-});
-
-test('the Node client: a newer protocol asks to update this PC', () => {
-  assert.match(protocolProblem({ version: '9.9.9', protocol: CLIENT_PROTOCOL + 1 }), /Update devbridge on this PC/);
 });
 
 describe('against a real agent', () => {

@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import { heartbeat } from '../common.js';
+import { heartbeat } from '../../src/common.js';
 import { agentHeaders, protocolProblem, withPairHint } from './http.js';
 
 const UNPAIRED = 'This PC was unpaired on the Mac. Pair again: devbridge pair';

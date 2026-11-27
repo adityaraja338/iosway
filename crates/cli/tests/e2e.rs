@@ -1,45 +1,36 @@
-//! End to end: `devbridge.exe` and the Node CLI (`bin/devbridge.js`) against a
-//! real agent (`node bin/devbridge-host.js serve --port 0`) that runs the fake
-//! Mac tools in `test/fakes/`.
+//! End to end: `devbridge` (this crate's binary) against a real 0.8 host
+//! (`node bin/devbridge-host.js serve --port 0`) that runs the fake Mac tools
+//! in `test/fakes/`. Every PC pairs with a code: [`World::pair`] opens a
+//! pairing window through the host's admin API and runs `devbridge pair
+//! 127.0.0.1 --port <p> --code <code>`.
 //!
-//! - **Config compatibility:** pair with either CLI, use it with the other.
-//! - **Manifest parity:** the two share the hash cache and the Mac's mirror, so a
-//!   sync by one after the other uploads nothing, and what the Rust tar sends
-//!   (long, Unicode, empty and big files) lands on the Mac byte for byte.
-//! - **Transcripts:** the same commands, run once with each CLI, each against
-//!   its own fresh agent ("twin worlds"), must print the same thing once the
-//!   parts that have to differ are normalised: timings, temp paths, ports,
-//!   tokens, project ids and colour codes.
-//! - **Loss and refusal**, `sim screenshot`, `logs` and `stream-test`.
+//! - **Transcripts** (`transcript_*`): a script of commands in a fresh world,
+//!   recorded (`$ devbridge …`, `[exit N]`, `out| ` / `err| ` lines) and
+//!   normalised (temp paths, the host's port, project ids, timings), then
+//!   checked for key lines and exit codes ([`assert_has`]). Host wording that
+//!   may change is matched by stable prefixes only.
+//! - **doctor:** "This PC" and its checks, then the Mac's own block ("The Mac
+//!   (Test Mac)", from `GET /doctor`) when the Mac answers.
+//! - **Sync:** what the Rust tar sends (long, Unicode, empty and big files)
+//!   lands on the Mac byte for byte.
+//! - **Loss and refusal**, `sim screenshot`, `logs`, `stream-test`, and `view`
+//!   starting its window off Windows.
+//! - **M3** (`m3_*`, docs/plans/m3-connect.md section 7): pairing with a code
+//!   through discovery, wrong codes, the tunnel, `reverse`, unpairing on the
+//!   Mac, two PCs and a protocol-1 host.
 //!
-//! The differences PROGRESS.md lists as intentional are kept out of the
-//! comparisons, or asserted on their own: `logs` exits 0 when the stream ends
-//! (Node hangs), a non-numeric `--port` / `--metro-port` / `--seconds` is a
-//! usage error, `sim push` file errors are clearer, `run android` passes every
-//! argument through, and the Node CLI's deprecation notice (Windows, `--help`
-//! and `doctor`, on stderr) has no Rust counterpart.
-//!
-//! M3 (docs/plans/m3-connect.md section 7):
-//! - devbridge.exe always runs with `DEVBRIDGE_MDNS_TARGET=off` and
-//!   `DEVBRIDGE_WAKE_TARGET=off` (e2e never browses or wakes the real
-//!   network) and `DEVBRIDGE_NETWORK=direct`, so the twins stay comparable;
-//!   a test can override them (`World::run_env`).
-//! - Each agent gets `DEVBRIDGE_TUNNEL_PORT_OFFSET`, so a tunnel port P listens
-//!   on another free port on this machine (the "Mac") rather than P itself.
-//! - The intended M3 differences are listed, not hidden: [`M3_HELP`], the
-//!   not-paired messages and the Node CLI's own pairing hint ([`node_as_m3`]),
-//!   and doctor's Rust-only lines ([`M3_DOCTOR`], checked on their own).
-//! - Dropping a [`World`] stops every tunnel helper its PCs started.
-//! - `m3_*` are devbridge.exe-only tests of pairing with a code, the tunnel,
-//!   `reverse`, unpairing, two PCs and a protocol-1 agent;
-//!   `config_migrates_to_an_own_token_and_works_with_either_cli` is the
-//!   migration from the shared token.
+//! devbridge always runs with `DEVBRIDGE_MDNS_TARGET=off`,
+//! `DEVBRIDGE_WAKE_TARGET=off` (e2e never browses or wakes the real network)
+//! and `DEVBRIDGE_NETWORK=direct`; a test can override them
+//! (`World::run_env`). Each host gets `DEVBRIDGE_TUNNEL_PORT_OFFSET`, so a
+//! tunnel port P listens on another free port on this machine (the "Mac")
+//! rather than P itself. Dropping a [`World`] stops every tunnel helper its PCs
+//! started.
 //!
 //! `DEVBRIDGE_E2E_DUMP=<folder>` writes every transcript there, to read them.
 //!
-//! Not covered here: `devbridge view` (its 1/2 prompt and the detached window
-//! start need a real window; `cmd/view.rs` has unit tests) and `run android`
-//! (it starts Expo on this PC).
+//! Not covered here: `devbridge view`'s 1/2 prompt (it needs a terminal;
+//! `cmd/view.rs` has unit tests) and `run android` (it starts Expo on this PC).
 //!
 //! Needs `node` and the repo's `node_modules` (`npm ci`). Without them the tests
 //! skip with a message, unless `DEVBRIDGE_E2E=1`, when they fail.
@@ -313,18 +304,40 @@ impl Drop for Proc {
 // HTTP helpers and fake Metro servers
 // ---------------------------------------------------------------------------
 
-/// A plain GET; the status code, or None when nothing answers.
-fn http_status(port: u16, path: &str) -> Option<u16> {
+/// A plain GET (HTTP/1.0, so never chunked); the whole response, or None when
+/// nothing answers.
+fn http_get(port: u16, path: &str) -> Option<String> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    write!(s, "GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").ok()?;
+    let mut res = String::new();
+    s.read_to_string(&mut res).ok()?;
+    Some(res)
+}
+
+/// A plain GET; the status code, or None when nothing answers.
+fn http_status(port: u16, path: &str) -> Option<u16> {
+    http_get(port, path)?.get(9..12)?.parse().ok()
+}
+
+/// A POST (HTTP/1.0, so never chunked) with a JSON body and one more header
+/// (`name: value`); the status and the JSON that came back (null when it
+/// isn't JSON).
+fn post_json(port: u16, path: &str, header: &str, body: &Value) -> (u16, Value) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let body = body.to_string();
     write!(
         s,
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        "POST {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n{header}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
     )
-    .ok()?;
-    let mut head = [0u8; 12];
-    s.read_exact(&mut head).ok()?;
-    std::str::from_utf8(&head[9..12]).ok()?.parse().ok()
+    .unwrap();
+    let mut res = String::new();
+    s.read_to_string(&mut res).unwrap();
+    let status = res[9..12].parse().unwrap();
+    let json = res.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+    (status, serde_json::from_str(json).unwrap_or(Value::Null))
 }
 
 /// A tiny HTTP server on 127.0.0.1 that answers every request with `status` and
@@ -392,7 +405,6 @@ struct TestAgent {
     repo: PathBuf,
     tmp: PathBuf,
     port: u16,
-    token: String,
     /// `DEVBRIDGE_TUNNEL_PORT_OFFSET`: a tunnel port P listens on P + offset on
     /// the "Mac" (this machine), so it doesn't collide with P itself.
     offset: i32,
@@ -499,22 +511,6 @@ impl TestAgent {
             .keep();
         let home = tmp.join("home");
         fs::create_dir_all(&home).unwrap();
-        // The agent's own tokens are random base64url, and 1 in 64 starts with
-        // "-", which `devbridge pair <ip> <token>` then takes for an option (in
-        // both CLIs). So each agent here gets a random token that can't.
-        let token = format!(
-            "e2e{:016x}{:08x}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos() as u64,
-            std::process::id()
-        );
-        write(
-            &tmp.join("agent"),
-            "agent.json",
-            serde_json::json!({ "token": token, "port": 7878 }).to_string(),
-        );
         let mut cmd = agent_command(repo, &tmp, &["serve", "--port", "0"]);
         let offset = match env
             .iter()
@@ -544,7 +540,6 @@ impl TestAgent {
             repo: repo.to_path_buf(),
             tmp,
             port: 0,
-            token: String::new(),
             offset,
         };
         let at = out.find("listening on port ").unwrap() + "listening on port ".len();
@@ -554,13 +549,13 @@ impl TestAgent {
             .collect::<String>()
             .parse()
             .unwrap();
-        let cfg: Value =
-            serde_json::from_slice(&fs::read(agent.tmp.join("agent").join("agent.json")).unwrap())
-                .unwrap();
-        agent.token = cfg["token"].as_str().unwrap().to_string();
         let end = Instant::now() + Duration::from_secs(20);
-        while http_status(agent.port, "/health") != Some(200) {
-            assert!(Instant::now() < end, "/health never answered");
+        // Until the fake scutil answers, the agent calls itself by this
+        // machine's host name; wait for "Test Mac".
+        while !http_get(agent.port, "/health")
+            .is_some_and(|r| r.contains("\"macName\":\"Test Mac\""))
+        {
+            assert!(Instant::now() < end, "/health never said Test Mac");
             thread::sleep(Duration::from_millis(50));
         }
         agent
@@ -573,12 +568,17 @@ impl TestAgent {
         Proc::spawn(cmd, format!("devbridge-host {}", args.join(" "))).wait(COMMAND_TIMEOUT)
     }
 
-    /// Opens a pairing window (`devbridge-host pair --json`) and gives its code.
+    /// Opens a pairing window through the admin API (`POST /admin/pairing`
+    /// with agent.json's admin token, as `devbridge-host pair` does) and gives
+    /// its code.
     fn pairing_code(&self) -> String {
-        let out = self.cli(&["pair", "--json"]);
-        assert_eq!(out.code, 0, "devbridge-host pair --json:\n{}", out.all());
-        let v: Value = serde_json::from_str(out.stdout.trim())
-            .unwrap_or_else(|e| panic!("{e}: {}", out.stdout));
+        let cfg = read_json(&self.tmp.join("agent").join("agent.json"));
+        let admin = format!(
+            "authorization: Bearer {}",
+            cfg["adminToken"].as_str().unwrap()
+        );
+        let (status, v) = post_json(self.port, "/admin/pairing", &admin, &serde_json::json!({}));
+        assert_eq!(status, 200, "POST /admin/pairing: {v}");
         v["code"]
             .as_str()
             .unwrap_or_else(|| panic!("no code in {v}"))
@@ -635,12 +635,6 @@ impl Drop for TestAgent {
 // Worlds: an agent, client homes and projects
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cli {
-    Node,
-    Rust,
-}
-
 /// An agent with a temp folder for PCs (client homes) and project copies.
 struct World {
     repo: PathBuf,
@@ -694,79 +688,56 @@ impl World {
         dest
     }
 
-    /// A CLI command for the PC whose config folder is `pc`. devbridge.exe gets
+    /// A devbridge command for the PC whose config folder is `pc`, with
     /// `DEVBRIDGE_MDNS_TARGET=off` (e2e never browses the real network),
     /// `DEVBRIDGE_WAKE_TARGET=off` (nor sends Wake-on-LAN to it) and
-    /// `DEVBRIDGE_NETWORK=direct`, so its `run ios` and `doctor` stay comparable
-    /// with Node's; `env` adds to or overrides those.
-    fn command(
-        &self,
-        cli: Cli,
-        pc: &Path,
-        cwd: &Path,
-        args: &[&str],
-        env: &[(&str, &str)],
-    ) -> Command {
-        let mut cmd = match cli {
-            Cli::Node => {
-                let mut c = Command::new("node");
-                c.arg(self.repo.join("bin/devbridge.js"));
-                c
-            }
-            Cli::Rust => Command::new(env!("CARGO_BIN_EXE_devbridge")),
-        };
+    /// `DEVBRIDGE_NETWORK=direct` (no tunnel unless a test asks); `env` adds
+    /// to or overrides those.
+    fn command(&self, pc: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_devbridge"));
         cmd.args(args).current_dir(cwd);
         clean_env(&mut cmd);
-        cmd.env("DEVBRIDGE_CLIENT_HOME", pc);
-        if cli == Cli::Rust {
-            cmd.env("DEVBRIDGE_MDNS_TARGET", "off")
-                .env("DEVBRIDGE_WAKE_TARGET", "off")
-                .env("DEVBRIDGE_NETWORK", "direct");
-        }
+        cmd.env("DEVBRIDGE_CLIENT_HOME", pc)
+            .env("DEVBRIDGE_MDNS_TARGET", "off")
+            .env("DEVBRIDGE_WAKE_TARGET", "off")
+            .env("DEVBRIDGE_NETWORK", "direct");
         for (k, v) in env {
             cmd.env(k, v);
         }
         cmd
     }
 
-    /// Runs one CLI command to the end.
-    fn run(&self, cli: Cli, pc: &Path, cwd: &Path, args: &[&str]) -> Out {
-        self.run_env(cli, pc, cwd, args, &[])
+    /// Runs one command to the end.
+    fn run(&self, pc: &Path, cwd: &Path, args: &[&str]) -> Out {
+        self.run_env(pc, cwd, args, &[])
     }
 
     /// [`World::run`] with more environment (see [`World::command`]).
-    fn run_env(&self, cli: Cli, pc: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
-        self.spawn_env(cli, pc, cwd, args, env)
-            .wait(COMMAND_TIMEOUT)
+    fn run_env(&self, pc: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
+        self.spawn_env(pc, cwd, args, env).wait(COMMAND_TIMEOUT)
     }
 
-    /// Starts a CLI command (for the long-running ones).
-    fn spawn(&self, cli: Cli, pc: &Path, cwd: &Path, args: &[&str]) -> Proc {
-        self.spawn_env(cli, pc, cwd, args, &[])
+    /// Starts a command (for the long-running ones).
+    fn spawn(&self, pc: &Path, cwd: &Path, args: &[&str]) -> Proc {
+        self.spawn_env(pc, cwd, args, &[])
     }
 
-    fn spawn_env(
-        &self,
-        cli: Cli,
-        pc: &Path,
-        cwd: &Path,
-        args: &[&str],
-        env: &[(&str, &str)],
-    ) -> Proc {
+    fn spawn_env(&self, pc: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Proc {
         Proc::spawn(
-            self.command(cli, pc, cwd, args, env),
-            format!("{cli:?} devbridge {}", args.join(" ")),
+            self.command(pc, cwd, args, env),
+            format!("devbridge {}", args.join(" ")),
         )
     }
 
-    /// Pairs `pc` with a code (devbridge.exe): opens a window on the agent, then
-    /// `devbridge pair 127.0.0.1 --port <p> --code <code> <extra>`.
-    fn pair_code(&self, pc: &Path, extra: &[&str]) -> Out {
+    /// Pairs `pc` with a code: opens a window on the agent (the admin API, as
+    /// `devbridge-host pair` does), then `devbridge pair 127.0.0.1 --port <p>
+    /// --code <code> <extra>`. Panics if that fails.
+    fn pair(&self, pc: &Path, extra: &[&str]) -> Out {
         let code = self.agent.pairing_code();
         let port = self.agent.port.to_string();
         let mut args = vec!["pair", "127.0.0.1", "--port", &port, "--code", &code];
         args.extend_from_slice(extra);
-        let out = self.run(Cli::Rust, pc, &self.outside(), &args);
+        let out = self.run(pc, &self.outside(), &args);
         assert_eq!(
             out.code,
             0,
@@ -800,7 +771,7 @@ impl World {
             if !files.iter().any(|f| pc.join(f).exists()) {
                 continue;
             }
-            let mut cmd = self.command(Cli::Rust, &pc, self.tmp(), &["tunnel", "stop"], &[]);
+            let mut cmd = self.command(&pc, self.tmp(), &["tunnel", "stop"], &[]);
             run_quietly(&mut cmd, Duration::from_secs(20));
             let mut pids = Vec::new();
             if let Ok(text) = fs::read_to_string(pc.join("tunnel-state.json")) {
@@ -829,30 +800,9 @@ impl World {
         }
     }
 
-    /// The words of `devbridge pair` for this agent.
-    fn pair_args(&self) -> Vec<String> {
-        vec![
-            "pair".into(),
-            "127.0.0.1".into(),
-            self.agent.token.clone(),
-            "--port".into(),
-            self.agent.port.to_string(),
-        ]
-    }
-
-    /// Pairs `pc` with `cli`; panics if that fails.
-    fn pair(&self, cli: Cli, pc: &Path, extra: &[&str]) -> Out {
-        let mut args = self.pair_args();
-        args.extend(extra.iter().map(|s| s.to_string()));
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = self.run(cli, pc, &self.outside(), &args);
-        assert_eq!(out.code, 0, "{cli:?} pair failed:\n{}", out.all());
-        out
-    }
-
     /// Runs a command and adds it to a transcript.
-    fn step(&self, t: &mut String, cli: Cli, pc: &Path, cwd: &Path, args: &[&str]) -> Out {
-        let out = self.run(cli, pc, cwd, args);
+    fn step(&self, t: &mut String, pc: &Path, cwd: &Path, args: &[&str]) -> Out {
+        let out = self.run(pc, cwd, args);
         record(t, args, &out);
         out
     }
@@ -860,21 +810,23 @@ impl World {
     /// Takes out what has to differ between two worlds or two runs.
     fn normalise(&self, text: &str) -> String {
         let mut s = strip_ansi(text);
-        let mut ids: Vec<(String, &str)> = self
-            .projects
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|p| (project_id(p), "<ID>"))
-            .collect();
-        ids.sort_by_key(|(id, _)| std::cmp::Reverse(id.len()));
-        let tmp = self.tmp().to_string_lossy().into_owned();
-        s = s.replace(&tmp, "<TMP>");
-        s = s.replace(&tmp.replace('\\', "/"), "<TMP>");
-        for (id, with) in ids {
-            s = s.replace(&id, with);
+        // The CLI sees the real path (on macOS the temp folder is under a
+        // symlink, /var -> /private/var), so that one goes first.
+        let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut ids: Vec<String> = Vec::new();
+        for p in self.projects.lock().unwrap().iter() {
+            ids.push(project_id(&real(p)));
+            ids.push(project_id(p));
         }
-        s = s.replace(&self.agent.token, "<TOKEN>");
+        ids.sort_by_key(|id| std::cmp::Reverse(id.len()));
+        for tmp in [real(self.tmp()), self.tmp().to_path_buf()] {
+            let tmp = tmp.to_string_lossy().into_owned();
+            s = s.replace(&tmp, "<TMP>");
+            s = s.replace(&tmp.replace('\\', "/"), "<TMP>");
+        }
+        for id in ids {
+            s = s.replace(&id, "<ID>");
+        }
         s = replace_number(&s, self.agent.port, "<PORT>");
         s = mask_run_logs(&s);
         mask_timings(&s)
@@ -992,22 +944,6 @@ fn eventually(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// The Node CLI's deprecation notice (on Windows, on stderr, for `--help` and
-/// `doctor`) has no Rust counterpart: checks it's there and takes it out.
-fn drop_deprecation(cli: Cli, out: &mut Out) {
-    const NOTICE: &str = "! The Node CLI is deprecated and will be removed in 0.8 (M4).";
-    if cli == Cli::Node && cfg!(windows) {
-        let line = out
-            .stderr
-            .lines()
-            .find(|l| strip_ansi(l).starts_with(NOTICE))
-            .unwrap_or_else(|| panic!("no deprecation notice in:\n{}", out.stderr))
-            .to_string();
-        out.stderr = out.stderr.replacen(&format!("{line}\n"), "", 1);
-    }
-    assert!(!out.all().contains("deprecated"), "{cli:?}: {}", out.all());
-}
-
 /// `$ devbridge <args>`, the exit code, then stdout and stderr, prefixed.
 fn record(t: &mut String, args: &[&str], out: &Out) {
     t.push_str(&format!(
@@ -1021,186 +957,6 @@ fn record(t: &mut String, args: &[&str], out: &Out) {
     for l in out.stderr.lines() {
         t.push_str(&format!("err| {l}\n"));
     }
-}
-
-/// Runs `script` twice in parallel: with the Node CLI in one fresh world and with
-/// the Rust CLI in another, then asserts the normalised transcripts are equal.
-/// Returns them (Node's, Rust's) for further checks.
-fn twins<F>(name: &str, env: &[(&str, &str)], script: F) -> (String, String)
-where
-    F: Fn(&World, Cli) -> String + Sync,
-{
-    let (node, rust) = twin_transcripts(name, env, script);
-    assert_transcripts_eq(name, &node, &rust);
-    (node, rust)
-}
-
-/// [`twins`] without the comparison.
-fn twin_transcripts<F>(name: &str, env: &[(&str, &str)], script: F) -> (String, String)
-where
-    F: Fn(&World, Cli) -> String + Sync,
-{
-    let Some(repo) = ready() else {
-        return (String::new(), String::new());
-    };
-    let run = |cli: Cli| {
-        let w = World::with_env(&repo, env);
-        let t = script(&w, cli);
-        let t = w.normalise(&t);
-        match cli {
-            Cli::Node => node_as_m3(&t),
-            Cli::Rust => t,
-        }
-    };
-    let (node, rust) = thread::scope(|s| {
-        let node = s.spawn(|| run(Cli::Node));
-        let rust = s.spawn(|| run(Cli::Rust));
-        let join = |h: thread::ScopedJoinHandle<'_, String>| {
-            h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
-        };
-        (join(node), join(rust))
-    });
-    // DEVBRIDGE_E2E_DUMP=<folder> keeps the transcripts, to read them.
-    if let Some(dir) = std::env::var_os("DEVBRIDGE_E2E_DUMP") {
-        let dir = PathBuf::from(dir);
-        fs::create_dir_all(&dir).unwrap();
-        let file = name.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
-        fs::write(dir.join(format!("{file}.node.txt")), &node).unwrap();
-        fs::write(dir.join(format!("{file}.rust.txt")), &rust).unwrap();
-    }
-    (node, rust)
-}
-
-fn assert_transcripts_eq(name: &str, node: &str, rust: &str) {
-    if node == rust {
-        return;
-    }
-    let (n, r): (Vec<&str>, Vec<&str>) = (node.lines().collect(), rust.lines().collect());
-    let first = (0..n.len().max(r.len()))
-        .find(|&i| n.get(i) != r.get(i))
-        .unwrap_or(0);
-    panic!(
-        "{name}: the Node and Rust transcripts differ at line {}:\n  node: {:?}\n  rust: {:?}\n\n--- node\n{node}\n--- rust\n{rust}",
-        first + 1,
-        n.get(first),
-        r.get(first)
-    );
-}
-
-// ---------------------------------------------------------------------------
-// The intended M3 differences (docs/plans/m3-connect.md section 5)
-// ---------------------------------------------------------------------------
-
-/// devbridge.exe's help lines for M3, each after the Node line it follows (or
-/// replaces): `(node line, rust lines)`. The Node CLI keeps 0.6's help.
-const M3_HELP: &[(&str, &[&str])] = &[
-    (
-        "  devbridge pair <mac-ip> <token>   Connect this PC to the Mac (the Mac works with one PC)",
-        &[
-            "  devbridge pair                    Find the Mac on this network and pair with the code that",
-            "                                    \"devbridge-host pair\" shows on the Mac",
-            "  devbridge pair <mac-ip>           The same, for the Mac at this address",
-            "      --code <digits>               Give the code here instead of typing it",
-        ],
-    ),
-    (
-        "      --force                       Take the Mac over even if another PC is using it",
-        &[
-            "      --force                       Take the Mac over even if another PC is using it",
-            "  devbridge pair <mac-ip> <token>   Pair with the Mac's shared token (devbridge 0.6 Macs)",
-            "  devbridge unpair                  Forget the Mac, on this PC and on the Mac",
-        ],
-    ),
-    (
-        "      --metro-host <ip>             Override the IP the Mac uses to reach Metro",
-        &[
-            "      --direct                      The Mac reaches Metro on this PC's address, not through the tunnel",
-            "      --metro-host <ip>             Override the IP the Mac uses to reach Metro (implies --direct)",
-        ],
-    ),
-    (
-        "  devbridge run android             Run \"npx expo run:android\" on this PC",
-        &[
-            "  devbridge run android             Run \"npx expo run:android\" on this PC",
-            "  devbridge reverse <port>          Make localhost:<port> on the Mac reach this PC (your backend)",
-            "      --list | --remove <port> | --remove-all",
-            "  devbridge tunnel [stop]           Show the background tunnel to the Mac, or stop it",
-            "  devbridge wake                    Wake the Mac with Wake-on-LAN",
-        ],
-    ),
-];
-
-/// The not-paired message: devbridge.exe says "devbridge pair" (code pairing),
-/// the Node CLI keeps 0.6's `devbridge pair <mac-ip> <token>`.
-const NODE_NOT_PAIRED: &str = "✗ Not paired with a Mac yet. Run: devbridge pair <mac-ip> <token>";
-const NOT_PAIRED: &str = "✗ Not paired with a Mac yet. Run: devbridge pair";
-/// doctor's not-paired line, in Node and in devbridge.exe.
-const NODE_DOCTOR_NOT_PAIRED: &str =
-    "✗ Not paired. Run \"devbridge pair <mac-ip> <token>\" (the Mac prints this command).";
-
-/// A Node transcript as devbridge.exe prints it in M3: the help lines of
-/// [`M3_HELP`], the not-paired messages, and without the Node CLI's own hint
-/// under the agent's "devbridge pair" refusals ("  With this Node CLI: …",
-/// which Node adds because it can't pair with a code).
-fn node_as_m3(t: &str) -> String {
-    let mut out = String::new();
-    for line in t.lines() {
-        let (prefix, body) = match line.split_at_checked(5) {
-            Some((p, b)) if p == "out| " || p == "err| " => (p, b),
-            _ => ("", line),
-        };
-        if prefix == "err| " && body.starts_with("  With this Node CLI: ") {
-            continue;
-        }
-        if let Some((_, rust)) = M3_HELP.iter().find(|(node, _)| *node == body) {
-            for l in rust.iter() {
-                out.push_str(&format!("{prefix}{l}\n"));
-            }
-            continue;
-        }
-        let body = if body == NODE_NOT_PAIRED || body == NODE_DOCTOR_NOT_PAIRED {
-            NOT_PAIRED
-        } else {
-            body
-        };
-        out.push_str(&format!("{prefix}{body}\n"));
-    }
-    out
-}
-
-/// The lines doctor prints only in devbridge.exe (M3: the token, Bonjour, the
-/// network mode and the tunnel, Wake-on-LAN), by how they start.
-const M3_DOCTOR: &[&str] = &[
-    "✓ This PC has its own token",
-    "! This PC still uses the Mac's shared token",
-    "✓ Bonjour: ",
-    "! Bonjour: ",
-    "✓ Network: ",
-    "✓ Tunnel: ",
-    "✗ Tunnel port ",
-    "✓ The Mac reaches Metro through the tunnel",
-    "✗ The Mac can't reach Metro through the tunnel",
-    "! Metro (port ",
-    "! The tunnel isn't running",
-    "! Couldn't read the tunnel's state",
-    "✓ Wake-on-LAN: ",
-    "! No Wake-on-LAN address saved",
-];
-
-/// Takes devbridge.exe's M3 doctor lines out of `out` and returns them.
-fn take_m3_doctor_lines(out: &mut Out) -> Vec<String> {
-    let mut taken = Vec::new();
-    let mut kept = String::new();
-    for l in out.stdout.lines() {
-        if M3_DOCTOR.iter().any(|p| strip_ansi(l).starts_with(p)) {
-            taken.push(strip_ansi(l));
-        } else {
-            kept.push_str(l);
-            kept.push('\n');
-        }
-    }
-    out.stdout = kept;
-    taken
 }
 
 // ---------------------------------------------------------------------------
@@ -1451,31 +1207,6 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
-// ---------------------------------------------------------------------------
-// Config compatibility and manifest parity (one world, both CLIs)
-// ---------------------------------------------------------------------------
-
-/// The keys Node writes come first, in Node's order.
-fn assert_node_key_order(pc: &Path) {
-    let text = fs::read_to_string(pc.join("config.json")).unwrap();
-    let at: Vec<usize> = ["\"host\"", "\"port\"", "\"token\"", "\"clientId\""]
-        .iter()
-        .map(|k| text.find(k).unwrap_or_else(|| panic!("{k} in {text}")))
-        .collect();
-    assert!(at.windows(2).all(|w| w[0] < w[1]), "{text}");
-}
-
-/// Sets a key devbridge doesn't know in config.json.
-fn add_future_key(pc: &Path) {
-    let mut cfg = read_json(&pc.join("config.json"));
-    cfg["futureKey"] = serde_json::json!({ "x": [1, 2] });
-    fs::write(
-        pc.join("config.json"),
-        serde_json::to_string_pretty(&cfg).unwrap(),
-    )
-    .unwrap();
-}
-
 /// The PC's record in the agent's clients.json.
 fn pc_record(w: &World, id: &str) -> Value {
     let db = w.agent.clients();
@@ -1488,244 +1219,41 @@ fn pc_record(w: &World, id: &str) -> Value {
         .unwrap_or_else(|| panic!("no PC {id} in {db}"))
 }
 
-/// M3 test 3, migration (plan section 7), with the config compatibility of
-/// M2: a PC paired by the Node CLI has the Mac's shared token; the first
-/// devbridge.exe command swaps it for this PC's own token, and the Node CLI
-/// keeps working with that. Pairing with either CLI keeps the client id.
-#[test]
-fn config_migrates_to_an_own_token_and_works_with_either_cli() {
-    let Some(repo) = ready() else { return };
-    let w = World::new(&repo);
-    let elsewhere = w.outside();
-    let own_token_note = "  This PC now has its own token for the Mac.\n";
+// ---------------------------------------------------------------------------
+// Transcripts
+// ---------------------------------------------------------------------------
 
-    // Paired by Node: the shared token, and Node's four keys.
-    let pc = w.pc("paired-by-node");
-    w.pair(Cli::Node, &pc, &["--force"]);
-    assert_node_key_order(&pc);
-    let cfg = read_json(&pc.join("config.json"));
-    assert_eq!(cfg.as_object().unwrap().len(), 4, "{cfg}");
-    assert_eq!(cfg["token"], w.agent.token.as_str());
-    let id = cfg["clientId"].as_str().unwrap().to_string();
-    assert!(pc_record(&w, &id)["tokenHash"].is_null());
-
-    // The first devbridge.exe command swaps it, and says so.
-    let out = w.run(Cli::Rust, &pc, &elsewhere, &["devices"]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(out.stdout.starts_with(own_token_note), "{}", out.stdout);
-    assert!(out.stdout.contains("iPhone 17 Pro"), "{}", out.stdout);
-    assert_node_key_order(&pc);
-    let cfg = read_json(&pc.join("config.json"));
-    let token = cfg["token"].as_str().unwrap().to_string();
-    assert_ne!(token, w.agent.token);
-    assert_eq!(cfg["tokenKind"], "pc", "{cfg}");
-    assert_eq!(cfg["clientId"], id.as_str());
-    assert_eq!(cfg["macName"], "Test Mac");
-    assert!(
-        cfg["agentId"].as_str().is_some_and(|s| s.len() >= 16),
-        "{cfg}"
-    );
-    assert!(cfg["tokenIssuedAt"].is_string(), "{cfg}");
-    // The Mac keeps only the token's hash.
-    let rec = pc_record(&w, &id);
-    assert!(
-        rec["tokenHash"].as_str().is_some_and(|h| h != token),
-        "{rec}"
-    );
-    assert!(!w.agent.clients().to_string().contains(&token));
-    // Nothing to swap the next time.
-    let before = fs::read_to_string(pc.join("config.json")).unwrap();
-    let out = w.run(Cli::Rust, &pc, &elsewhere, &["devices"]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(!out.stdout.contains("own token"), "{}", out.stdout);
-    assert_eq!(fs::read_to_string(pc.join("config.json")).unwrap(), before);
-
-    // The Node CLI works with the new token, and leaves the file as it is.
-    let out = w.run(Cli::Node, &pc, &elsewhere, &["devices"]);
-    assert_eq!(out.code, 0, "Node with an own token:\n{}", out.all());
-    assert!(out.stdout.contains("iPhone 17 Pro"), "{}", out.stdout);
-    let out = w.run(Cli::Node, &pc, &elsewhere, &["doctor"]);
-    let paired_line = format!("Paired with 127.0.0.1:{}", w.agent.port);
-    assert!(out.stdout.contains(&paired_line), "{}", out.all());
-    assert_eq!(fs::read_to_string(pc.join("config.json")).unwrap(), before);
-
-    // Pairing again with Node: the shared token and four keys again (Node
-    // writes a fresh config), the same client id. devbridge.exe keeps working,
-    // but doesn't swap again: the Mac won't replace an own token through the
-    // shared token (409 has-own-token), since that token doesn't prove which PC
-    // is asking.
-    add_future_key(&pc);
-    let out = w.pair(Cli::Node, &pc, &[]);
-    assert!(
-        !out.stdout.contains("The Mac was paired with"),
-        "{}",
-        out.stdout
-    );
-    let cfg = read_json(&pc.join("config.json"));
-    assert_eq!(cfg.as_object().unwrap().len(), 4, "{cfg}");
-    assert_eq!(cfg["clientId"], id.as_str());
-    let out = w.run(Cli::Rust, &pc, &elsewhere, &["devices"]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(!out.stdout.contains(own_token_note), "{}", out.all());
-    assert!(out.stdout.contains("iPhone 17 Pro"), "{}", out.stdout);
-    let cfg = read_json(&pc.join("config.json"));
-    assert!(
-        cfg.get("tokenKind").is_none(),
-        "still on the shared token: {cfg}"
-    );
-
-    // Paired by devbridge.exe with the token path: its own token at once.
-    let pc = w.pc("paired-by-rust");
-    w.pair(Cli::Rust, &pc, &["--force"]);
-    assert_node_key_order(&pc);
-    let cfg = read_json(&pc.join("config.json"));
-    assert_eq!(cfg["tokenKind"], "pc", "{cfg}");
-    let id = cfg["clientId"].as_str().unwrap().to_string();
-    let out = w.run(Cli::Node, &pc, &elsewhere, &["devices"]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    let out = w.run(Cli::Node, &pc, &elsewhere, &["doctor"]);
-    assert!(out.stdout.contains(&paired_line), "{}", out.all());
-    // Pairing again writes a fresh config (an unknown key goes) with the same
-    // client id, in both CLIs.
-    for cli in [Cli::Rust, Cli::Node] {
-        add_future_key(&pc);
-        w.pair(cli, &pc, &[]);
-        let cfg = read_json(&pc.join("config.json"));
-        assert_eq!(
-            cfg["futureKey"],
-            Value::Null,
-            "{cli:?} pair kept an unknown key"
-        );
-        assert_eq!(cfg["clientId"], id.as_str(), "{cli:?}");
-        // This PC already has its own token on the Mac, so neither CLI swaps to
-        // a new one through the shared token (409 has-own-token); a code does.
-        assert!(cfg.get("tokenKind").is_none(), "{cli:?}: {cfg}");
+/// Runs `script` in a fresh world and returns its transcript, normalised
+/// (temp paths, the agent's port, project ids, timings). None when the tests
+/// skip. `DEVBRIDGE_E2E_DUMP=<folder>` keeps it there, to read it.
+fn transcript(
+    name: &str,
+    env: &[(&str, &str)],
+    script: impl FnOnce(&World) -> String,
+) -> Option<String> {
+    let repo = ready()?;
+    let w = World::with_env(&repo, env);
+    let t = w.normalise(&script(&w));
+    if let Some(dir) = std::env::var_os("DEVBRIDGE_E2E_DUMP") {
+        let dir = PathBuf::from(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = name.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        fs::write(dir.join(format!("{file}.txt")), &t).unwrap();
     }
-
-    // A config without a clientId (from before pairing records) gets one from
-    // either CLI, keeping keys it doesn't know; the other CLI then uses it.
-    // The PC the Mac had is idle, so the Mac switches to this one.
-    for (cli, other) in [(Cli::Node, Cli::Rust), (Cli::Rust, Cli::Node)] {
-        let pc = w.pc(&format!("no-id-{cli:?}"));
-        fs::create_dir_all(&pc).unwrap();
-        let cfg = serde_json::json!({
-            "host": "127.0.0.1", "port": w.agent.port, "token": w.agent.token, "futureKey": [1, 2]
-        });
-        fs::write(
-            pc.join("config.json"),
-            serde_json::to_string_pretty(&cfg).unwrap(),
-        )
-        .unwrap();
-        let out = w.run(cli, &pc, &elsewhere, &["devices"]);
-        assert_eq!(out.code, 0, "{cli:?}:\n{}", out.all());
-        let cfg = read_json(&pc.join("config.json"));
-        let id = cfg["clientId"].as_str().unwrap_or_default().to_string();
-        assert!(
-            id.len() >= 16
-                && id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
-            "{cli:?}: {id:?}\n{}",
-            out.all()
-        );
-        assert_eq!(cfg["futureKey"][1], 2, "{cli:?} dropped an unknown key");
-        let out = w.run(other, &pc, &elsewhere, &["devices"]);
-        assert_eq!(out.code, 0, "{other:?}:\n{}", out.all());
-        let cfg = read_json(&pc.join("config.json"));
-        assert_eq!(cfg["clientId"], id.as_str());
-        assert_eq!(cfg["futureKey"][1], 2, "{other:?} dropped an unknown key");
-        // devbridge.exe ran once, so the token is this PC's own now.
-        assert_eq!(cfg["tokenKind"], "pc", "{cfg}");
-    }
+    Some(t)
 }
 
-#[test]
-fn node_and_rust_syncs_share_the_cache_and_the_mirror() {
-    let Some(repo) = ready() else { return };
-    let w = World::new(&repo);
-    let pc = w.pc("pc");
-    w.pair(Cli::Node, &pc, &[]);
-
-    // Rust first: what its tar sends must land byte for byte (node-tar extracts it).
-    let a = w.project("expo-cng", "rust-first");
-    let skip = add_tricky_files(&a);
-    let id = project_id(&a);
-    let expected = files(&a, &skip);
-    let out = w.run(Cli::Rust, &pc, &a, &["sync"]);
-    assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
-    let n = expected.len() as u64;
-    assert_eq!(synced(&out), (n, n, 0), "{}", out.stdout);
-    assert_mirror(&w.agent.mirror(&id), &expected);
-    let out = w.run(Cli::Node, &pc, &a, &["sync"]);
-    assert_eq!(synced(&out), (n, 0, 0), "Node after Rust:\n{}", out.all());
-    let out = w.run(Cli::Rust, &pc, &a, &["sync"]);
-    assert_eq!(synced(&out), (n, 0, 0), "Rust again:\n{}", out.all());
-
-    // Node first, then Rust uploads nothing; changes made after go both ways.
-    let b = w.project("expo-cng", "node-first");
-    let skip = add_tricky_files(&b);
-    let id = project_id(&b);
-    let out = w.run(Cli::Node, &pc, &b, &["sync"]);
-    let n = files(&b, &skip).len() as u64;
-    assert_eq!(synced(&out), (n, n, 0), "{}", out.all());
-    let out = w.run(Cli::Rust, &pc, &b, &["sync"]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert_eq!(synced(&out), (n, 0, 0), "Rust after Node:\n{}", out.all());
-
-    write(
-        &b,
-        "App.js",
-        "export default function App() { return null; }\n",
-    );
-    write(&b, LONG_UNICODE, "changed\n");
-    write(&b, "new/ñew file.txt", "new\n");
-    fs::remove_file(b.join("empty.txt")).unwrap();
-    let out = w.run(Cli::Rust, &pc, &b, &["sync"]);
-    assert_eq!(synced(&out), (n, 3, 1), "{}", out.all());
-    assert!(
-        out.stdout.contains("  Uploading 3 changed files"),
-        "{}",
-        out.stdout
-    );
-    assert_mirror(&w.agent.mirror(&id), &files(&b, &skip));
-    let out = w.run(Cli::Node, &pc, &b, &["sync"]);
-    assert_eq!(
-        synced(&out),
-        (n, 0, 0),
-        "Node after Rust's change:\n{}",
-        out.all()
-    );
-
-    write(&b, "App.js", "export default 2;\n");
-    let out = w.run(Cli::Node, &pc, &b, &["sync"]);
-    assert_eq!(synced(&out), (n, 1, 0), "{}", out.all());
-    let out = w.run(Cli::Rust, &pc, &b, &["sync"]);
-    assert_eq!(
-        synced(&out),
-        (n, 0, 0),
-        "Rust after Node's change:\n{}",
-        out.all()
-    );
-    assert_mirror(&w.agent.mirror(&id), &files(&b, &skip));
-
-    // One project folder on the Mac per project: no re-sync under a new id.
-    let mut on_mac: Vec<String> = fs::read_dir(w.tmp().join("agent/projects"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    on_mac.sort();
-    let mut want = vec![project_id(&a), id];
-    want.sort();
-    assert_eq!(on_mac, want);
+/// Asserts the transcript has each snippet (whole `record`ed lines, such as
+/// "$ devbridge sim\n[exit 1]\nerr| ✗ …").
+fn assert_has(name: &str, t: &str, snippets: &[&str]) {
+    for s in snippets {
+        assert!(t.contains(s), "{name}: no\n{s}\n--- in the transcript\n{t}");
+    }
 }
-
-// ---------------------------------------------------------------------------
-// Transcripts: the same commands, Node vs Rust
-// ---------------------------------------------------------------------------
 
 #[test]
 fn transcript_basics() {
-    twins("basics", &[], |w, cli| {
+    let Some(t) = transcript("basics", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
         let here = w.outside();
@@ -1734,7 +1262,6 @@ fn transcript_basics() {
             &["--version"][..],
             &["-v"],
             &["--help"],
-            &[],
             &["frobnicate"],
             &["agent", "serve"],
             &["install-agent"],
@@ -1758,30 +1285,53 @@ fn transcript_basics() {
             &["view", "--no-open"],
             &["view", "--bogus"],
         ] {
-            // Since 0.8 devbridge.exe's `view` runs off Windows too (it says
-            // "not paired" here); Node's still says Windows-only until it catches up.
-            if !cfg!(windows) && args == ["view"] {
-                continue;
-            }
-            let mut out = w.run(cli, &pc, &here, args);
-            if args == ["--help"] {
-                drop_deprecation(cli, &mut out);
-            }
-            // M3: `pair` and `pair <mac-ip>` pair with a code in devbridge.exe,
-            // which needs the code (no terminal here); Node has only the token path.
-            if cli == Cli::Node && (args == ["pair"] || args == ["pair", "127.0.0.1"]) {
-                let usage = "✗ Usage: devbridge pair <mac-ip> <token> [--port 7878] [--force]\n";
-                assert_eq!(strip_ansi(&out.stderr), usage);
-                out.stderr = "✗ There's no terminal to type the code in. Give it with --code: devbridge pair [<mac-ip>] --code <digits>\n".into();
-            }
-            record(&mut t, args, &out);
+            w.step(&mut t, &pc, &here, args);
         }
         // Inside a project but not paired.
         for args in [&["sync"][..], &["run", "ios"], &["run", "tvos"], &["logs"]] {
-            w.step(&mut t, cli, &pc, &project, args);
+            w.step(&mut t, &pc, &project, args);
         }
         t
-    });
+    }) else {
+        return;
+    };
+    let not_paired = "[exit 1]\nerr| ✗ Not paired with a Mac yet. Run: devbridge pair\n";
+    let no_terminal = "[exit 1]\nerr| ✗ There's no terminal to type the code in. Give it with --code: devbridge pair [<mac-ip>] --code <digits>\n";
+    let usage = |cmd: &str| format!("$ devbridge {cmd}\n[exit 1]\nerr| ✗ Unknown option '--bogus'");
+    assert_has(
+        "basics",
+        &t,
+        &[
+            "$ devbridge --version\n[exit 0]\nout| 0.8.0\n",
+            "$ devbridge -v\n[exit 0]\nout| 0.8.0\n",
+            "$ devbridge --help\n[exit 0]\nout| devbridge 0.8.0 — ",
+            "out|   devbridge pair                    Find the Mac on this network and pair with the code that\n",
+            "out|   devbridge doctor                  Check the Mac, Metro and the network\n",
+            "$ devbridge frobnicate\n[exit 0]\nout| devbridge 0.8.0 — ",
+            "$ devbridge agent serve\n[exit 1]\nerr| \"devbridge agent\" runs on the Mac.",
+            "$ devbridge install-agent\n[exit 1]\nerr| \"devbridge install-agent\" runs on the Mac.",
+            "$ devbridge uninstall-agent\n[exit 1]\nerr| \"devbridge uninstall-agent\" runs on the Mac.",
+            "$ devbridge token\n[exit 1]\nerr| \"devbridge token\" runs on the Mac.",
+            &format!("$ devbridge pair\n{no_terminal}"),
+            &format!("$ devbridge pair 127.0.0.1\n{no_terminal}"),
+            &usage("pair h t --bogus"),
+            &format!("$ devbridge devices\n{not_paired}"),
+            &format!("$ devbridge sync\n{not_paired}"),
+            "$ devbridge sim\n[exit 1]\nerr| ✗ Usage: devbridge sim <boot|",
+            &format!("$ devbridge sim dark\n{not_paired}"),
+            &format!("$ devbridge logs\n{not_paired}"),
+            &format!("$ devbridge stream-test\n{not_paired}"),
+            "$ devbridge run ios\n[exit 1]\nerr| ✗ No package.json found here or in any parent folder.",
+            &usage("run --bogus"),
+            "$ devbridge run tvos\n[exit 1]\nerr| ✗ No package.json found here",
+            &format!("$ devbridge view\n{not_paired}"),
+            "$ devbridge view --browser\n[exit 1]\nerr| ✗ The browser window was removed in devbridge 0.6.",
+            "$ devbridge view --no-open\n[exit 1]\nerr| ✗ The browser window was removed in devbridge 0.6.",
+            &usage("view --bogus"),
+            // Inside the project.
+            &format!("$ devbridge sync\n{not_paired}$ devbridge run ios\n{not_paired}$ devbridge run tvos\n[exit 1]\nerr| ✗ Unknown platform \"tvos\". Use ios or android.\n$ devbridge logs\n{not_paired}"),
+        ],
+    );
 }
 
 /// Off Windows, `devbridge view` starts the window (any exe that runs, here
@@ -1790,24 +1340,36 @@ fn transcript_basics() {
 #[test]
 fn view_starts_the_window_off_windows() {
     let Some(repo) = ready() else { return };
-    let w = World::with_env(&repo, &[]);
+    let w = World::new(&repo);
     let pc = w.pc("pc");
-    w.pair(Cli::Rust, &pc, &[]);
+    w.pair(&pc, &[]);
     // macOS has only /usr/bin/true; a missing override would start the real window next to the CLI.
-    let truth = ["/bin/true", "/usr/bin/true"].into_iter().find(|p| Path::new(p).exists()).expect("a true command");
-    let out = w.run_env(Cli::Rust, &pc, &w.outside(), &["view"], &[("DEVBRIDGE_VIEW_EXE", truth)]);
+    let truth = ["/bin/true", "/usr/bin/true"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .expect("a true command");
+    let out = w.run_env(
+        &pc,
+        &w.outside(),
+        &["view"],
+        &[("DEVBRIDGE_VIEW_EXE", truth)],
+    );
     assert_eq!(out.code, 0, "{}", out.all());
     assert!(!out.all().contains("Windows-only"), "{}", out.all());
-    assert!(strip_ansi(&out.stdout).contains("Opened the simulator window."), "{}", out.all());
+    assert!(
+        strip_ansi(&out.stdout).contains("Opened the simulator window."),
+        "{}",
+        out.all()
+    );
 }
 
-/// `pair <ip> <token>`, the shared-token path both CLIs have. devbridge.exe
-/// then swaps to its own token without saying so (checked below); Node keeps
-/// the shared token. Either way the Mac switches to an idle paired PC by itself
-/// (M3, plan 2.3 step 8), so the first PC isn't refused after the takeover.
+/// Pairing by address with a code, the errors around it, and a second PC
+/// taking over. The Mac switches to an idle paired PC by itself (M3, plan 2.3
+/// step 8), so the first PC isn't refused after the takeover. The 0.6 token
+/// path (`pair <ip> <token>`) is refused by a 0.8 Mac.
 #[test]
 fn transcript_pair() {
-    let (_, rust) = twins("pair", &[], |w, cli| {
+    let Some(t) = transcript("pair", &[], |w| {
         let mut t = String::new();
         let here = w.outside();
         let pc = w.pc("pc");
@@ -1815,10 +1377,9 @@ fn transcript_pair() {
         let closed = closed_port().to_string();
         w.step(
             &mut t,
-            cli,
             &pc,
             &here,
-            &["pair", "127.0.0.1", "not-the-token", "--port", &port],
+            &["pair", "127.0.0.1", "a-shared-token", "--port", &port],
         );
         assert!(
             !pc.join("config.json").exists(),
@@ -1826,76 +1387,91 @@ fn transcript_pair() {
         );
         let out = w.step(
             &mut t,
-            cli,
             &pc,
             &here,
-            &["pair", "127.0.0.1", "x", "--port", &closed],
+            &["pair", "127.0.0.1", "--port", &closed, "--code", "123456"],
         );
-        assert!(
-            out.stderr.contains("(ECONNREFUSED). Is it running?"),
-            "{}",
-            out.all()
-        );
+        assert_eq!(out.code, 1, "{}", out.all());
         t = t.replace(&closed, "<CLOSED>");
-        let mut args = w.pair_args();
-        let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        w.step(&mut t, cli, &pc, &here, &a);
+        let out = w.pair(&pc, &[]);
+        record(
+            &mut t,
+            &["pair", "127.0.0.1", "--port", &port, "--code", "<CODE>"],
+            &out,
+        );
         let cfg = read_json(&pc.join("config.json"));
-        match cli {
-            Cli::Node => assert_eq!(cfg["token"], w.agent.token.as_str()),
-            Cli::Rust => {
-                assert_eq!(cfg["tokenKind"], "pc", "{cfg}");
-                assert_ne!(cfg["token"], w.agent.token.as_str());
-                assert!(
-                    cfg["agentId"].as_str().is_some_and(|s| !s.is_empty()),
-                    "{cfg}"
-                );
-                assert_eq!(cfg["macName"], "Test Mac");
-            }
-        }
-        w.step(&mut t, cli, &pc, &here, &a);
+        assert_eq!(cfg["tokenKind"], "pc", "{cfg}");
+        assert!(
+            cfg["agentId"].as_str().is_some_and(|s| !s.is_empty()),
+            "{cfg}"
+        );
+        assert_eq!(cfg["macName"], "Test Mac");
+        let id = cfg["clientId"].clone();
+        // Pairing again keeps the client id.
+        let out = w.pair(&pc, &[]);
+        record(
+            &mut t,
+            &["pair", "127.0.0.1", "--port", &port, "--code", "<CODE>"],
+            &out,
+        );
+        assert_eq!(read_json(&pc.join("config.json"))["clientId"], id);
         // Another PC takes over: it's told who had the Mac.
         let other = w.pc("other");
-        args.push("--force".into());
-        let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = w.step(&mut t, cli, &other, &here, &a);
-        assert!(
-            out.stdout.contains("The Mac was paired with "),
-            "{}",
-            out.stdout
+        let out = w.pair(&other, &["--force"]);
+        record(
+            &mut t,
+            &[
+                "pair",
+                "127.0.0.1",
+                "--port",
+                &port,
+                "--code",
+                "<CODE>",
+                "--force",
+            ],
+            &out,
         );
         // The other PC is idle, so the first one's command switches the Mac
         // back to it, and the other way round.
-        let out = w.step(&mut t, cli, &pc, &here, &["devices"]);
-        assert_eq!(out.code, 0, "{cli:?}:\n{}", out.all());
-        let out = w.step(&mut t, cli, &other, &here, &["devices"]);
-        assert_eq!(out.code, 0, "{cli:?}:\n{}", out.all());
+        let out = w.step(&mut t, &pc, &here, &["devices"]);
+        assert_eq!(out.code, 0, "{}", out.all());
+        let out = w.step(&mut t, &other, &here, &["devices"]);
+        assert_eq!(out.code, 0, "{}", out.all());
         let db = w.agent.clients();
-        assert_eq!(db["pcs"].as_array().unwrap().len(), 2, "{db}");
-        let own = db["pcs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|pc| pc["tokenHash"].is_string());
-        assert_eq!(own, cli == Cli::Rust, "{db}");
+        let pcs = db["pcs"].as_array().unwrap();
+        assert_eq!(pcs.len(), 2, "{db}");
+        assert!(pcs.iter().all(|pc| pc["tokenHash"].is_string()), "{db}");
         t
-    });
-    if !rust.is_empty() {
-        // The token path prints what 0.6 printed: no M3 notes.
-        assert!(!rust.contains("own token"), "{rust}");
-    }
+    }) else {
+        return;
+    };
+    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.8.0).\nout|   macOS 26.0, Xcode 26.0, 17 GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
+    assert_has(
+        "pair",
+        &t,
+        &[
+            // The Mac no longer takes the 0.6 shared token.
+            "$ devbridge pair 127.0.0.1 a-shared-token --port <PORT>\n[exit 1]\nerr| ✗ ",
+            "$ devbridge pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
+            &format!("$ devbridge pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ devbridge pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
+            "$ devbridge pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.8.0).\nout|   The Mac was paired with ",
+            "out|   Saved to <TMP>/pcs/other/config.json\n",
+            "$ devbridge devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
+        ],
+    );
+    assert!(!t.contains("own token"), "{t}");
 }
 
 #[test]
 fn transcript_devices_and_sim() {
-    twins("devices and sim", &[], |w, cli| {
+    let Some(t) = transcript("devices and sim", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
-        w.pair(cli, &pc, &[]);
+        w.pair(&pc, &[]);
         let here = w.outside();
         let project = w.project("expo-cng", "sim-app");
-        w.step(&mut t, cli, &pc, &here, &["devices"]);
-        w.step(&mut t, cli, &pc, &here, &["devices", "--all"]);
+        w.step(&mut t, &pc, &here, &["devices"]);
+        w.step(&mut t, &pc, &here, &["devices", "--all"]);
         for (cwd, args) in [
             (&here, &["sim", "boot"][..]),
             (&project, &["sim", "boot", "-d", "iPad"]),
@@ -1917,46 +1493,141 @@ fn transcript_devices_and_sim() {
             (&project, &["sim", "boot", "-d", "Pixel 9"]),
             (&project, &["sim", "boot", "--bogus"]),
         ] {
-            w.step(&mut t, cli, &pc, cwd, args);
+            w.step(&mut t, &pc, cwd, args);
         }
         // An empty simulator list.
         w.agent.set_fake_state(serde_json::json!({ "devices": {} }));
-        w.step(&mut t, cli, &pc, &here, &["devices"]);
+        w.step(&mut t, &pc, &here, &["devices"]);
         t
-    });
+    }) else {
+        return;
+    };
+    let no_pixel = "[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\". Run \"devbridge devices\" to list them.\n";
+    assert_has(
+        "devices and sim",
+        &t,
+        &[
+            "$ devbridge devices\n[exit 0]\n\
+             out| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n\
+             out| iPhone 17 Pro          iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000001\n\
+             out| iPhone 16              iOS 18.6    Shutdown  AAAAAAAA-0000-4000-8000-000000000003\n",
+            "$ devbridge devices --all\n[exit 0]\n\
+             out| Apple Watch Series 11 (46mm)  watchOS 26.0  Shutdown  AAAAAAAA-0000-4000-8000-000000000004\n",
+            "$ devbridge sim boot\n[exit 0]\nout| ✓ boot on iPhone 17 Pro\n",
+            "$ devbridge sim boot -d iPad\n[exit 0]\nout| ✓ boot on iPad Air 13-inch (M3)\n",
+            "$ devbridge sim dark\n[exit 0]\nout| ✓ dark on iPhone 17 Pro\n",
+            "$ devbridge sim light --device iPhone 16\n[exit 0]\nout| ✓ light on iPhone 16\n",
+            "$ devbridge sim show\n[exit 0]\nout| ✓ show on iPhone 17 Pro\n",
+            "$ devbridge sim url exp://127.0.0.1:8081\n[exit 0]\nout| ✓ url on iPhone 17 Pro\n",
+            "$ devbridge sim url\n[exit 1]\nerr| ✗ Missing URL\n",
+            "$ devbridge sim location 51.5,-0.12\n[exit 0]\nout| ✓ location on iPhone 17 Pro\n",
+            "$ devbridge sim location clear\n[exit 0]\nout| ✓ location on iPhone 17 Pro\n",
+            "$ devbridge sim location nowhere\n[exit 1]\nerr| ✗ Location must be \"lat,lon\" or \"clear\"\n",
+            "$ devbridge sim push\n[exit 1]\nerr| ✗ No bundle id. Run the app once first, or pass --bundle.\n",
+            "$ devbridge sim erase -d AAAAAAAA-0000-4000-8000-000000000003\n[exit 0]\nout| ✓ erase on iPhone 16\n",
+            "$ devbridge sim shutdown\n[exit 0]\nout| ✓ shutdown on iPhone 17 Pro\n",
+            "$ devbridge sim frobnicate\n[exit 1]\nerr| ✗ Unknown action \"frobnicate\"\n",
+            &format!("$ devbridge sim boot -d Pixel 9\n{no_pixel}"),
+            "$ devbridge sim boot --bogus\n[exit 1]\nerr| ✗ Unknown option '--bogus'",
+            "$ devbridge devices\n[exit 0]\nout| No simulators found.\n",
+        ],
+    );
 }
 
 #[test]
 fn transcript_sync() {
-    twins("sync", &[], |w, cli| {
+    let Some(t) = transcript("sync", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
-        w.pair(cli, &pc, &[]);
+        w.pair(&pc, &[]);
         let root = w.project("expo-cng", "sync-app");
         add_tricky_files(&root);
-        w.step(&mut t, cli, &pc, &root, &["sync"]);
-        w.step(&mut t, cli, &pc, &root, &["sync"]);
+        w.step(&mut t, &pc, &root, &["sync"]);
+        w.step(&mut t, &pc, &root, &["sync"]);
         write(&root, "App.js", "export default 3;\n");
         fs::remove_file(root.join("😀.txt")).unwrap();
         let sub = root.join("deep/a");
-        w.step(&mut t, cli, &pc, &sub, &["sync", "--ignored-arg"]);
+        w.step(&mut t, &pc, &sub, &["sync", "--ignored-arg"]);
         // A .devbridgeignore drops files from the Mac's copy.
         write(&root, ".devbridgeignore", "assets/\n*.json\n");
-        w.step(&mut t, cli, &pc, &root, &["sync"]);
+        w.step(&mut t, &pc, &root, &["sync"]);
         // A synced ios/ (not prebuild mode).
         let native = w.project("expo-synced-ios", "native-app");
-        w.step(&mut t, cli, &pc, &native, &["sync"]);
+        w.step(&mut t, &pc, &native, &["sync"]);
         t
-    });
+    }) else {
+        return;
+    };
+    assert_has(
+        "sync",
+        &t,
+        &[
+            "$ devbridge sync\n[exit 0]\nout|   Uploading 14 changed files\nout| ✓ Synced 14 files (14 uploaded, 0 removed) in <T>s\n\
+             $ devbridge sync\n[exit 0]\nout| ✓ Synced 14 files (0 uploaded, 0 removed) in <T>s\n",
+            // From a subfolder: App.js changed, 😀.txt removed.
+            "$ devbridge sync --ignored-arg\n[exit 0]\nout|   Uploading 1 changed file\nout| ✓ Synced 13 files (1 uploaded, 1 removed) in <T>s\n",
+            // .devbridgeignore (uploaded) drops assets/ and the .json files.
+            "out|   Uploading 1 changed file\nout| ✓ Synced 9 files (1 uploaded, 5 removed) in <T>s\n",
+            // The synced ios/ project.
+            "out|   Uploading 7 changed files\nout| ✓ Synced 7 files (7 uploaded, 0 removed) in <T>s\n",
+        ],
+    );
+}
+
+/// What the Rust tar sends (long, Unicode, empty and big files) lands on the
+/// Mac byte for byte (node-tar extracts it); a second sync uploads nothing,
+/// and changes upload only what changed.
+#[test]
+fn sync_lands_on_the_mac_byte_for_byte() {
+    let Some(repo) = ready() else { return };
+    let w = World::new(&repo);
+    let pc = w.pc("pc");
+    w.pair(&pc, &[]);
+    let root = w.project("expo-cng", "tar-app");
+    let skip = add_tricky_files(&root);
+    let expected = files(&root, &skip);
+    let out = w.run(&pc, &root, &["sync"]);
+    assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
+    // The one project on the Mac (its id is of the path the CLI saw, which on
+    // macOS is the temp folder's real path, so not `project_id(&root)`).
+    let ids: Vec<_> = fs::read_dir(w.tmp().join("agent/projects"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let [id] = &ids[..] else {
+        panic!("projects on the Mac: {ids:?}")
+    };
+    let n = expected.len() as u64;
+    assert_eq!(synced(&out), (n, n, 0), "{}", out.stdout);
+    assert_mirror(&w.agent.mirror(id), &expected);
+    let out = w.run(&pc, &root, &["sync"]);
+    assert_eq!(synced(&out), (n, 0, 0), "again:\n{}", out.all());
+
+    write(
+        &root,
+        "App.js",
+        "export default function App() { return null; }\n",
+    );
+    write(&root, LONG_UNICODE, "changed\n");
+    write(&root, "new/ñew file.txt", "new\n");
+    fs::remove_file(root.join("empty.txt")).unwrap();
+    let out = w.run(&pc, &root, &["sync"]);
+    assert_eq!(synced(&out), (n, 3, 1), "{}", out.all());
+    assert!(
+        out.stdout.contains("  Uploading 3 changed files"),
+        "{}",
+        out.stdout
+    );
+    assert_mirror(&w.agent.mirror(id), &files(&root, &skip));
 }
 
 #[test]
 fn transcript_run_ios_and_logs() {
     let metro = dead_metro().to_string();
-    let (node, _) = twins("run ios", &[], |w, cli| {
+    let Some(t) = transcript("run ios", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
-        w.pair(cli, &pc, &[]);
+        w.pair(&pc, &[]);
         let root = w.project("expo-cng", "run-app");
         let m = &["--metro-port", metro.as_str()][..];
         let args = |extra: &[&'static str]| -> Vec<&str> {
@@ -1965,48 +1636,45 @@ fn transcript_run_ios_and_logs() {
             a.extend_from_slice(m);
             a
         };
-        let out = w.step(&mut t, cli, &pc, &root, &args(&["ios"]));
+        let out = w.step(&mut t, &pc, &root, &args(&["ios"]));
         assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
         // The second run reuses the build.
-        w.step(&mut t, cli, &pc, &root, &args(&[]));
+        w.step(&mut t, &pc, &root, &args(&[]));
         w.step(
             &mut t,
-            cli,
             &pc,
             &root,
             &args(&["ios", "--rebuild", "-d", "iPad", "--skip-sync"]),
         );
         w.step(
             &mut t,
-            cli,
             &pc,
             &root,
             &args(&["ios", "--verbose", "--rebuild"]),
         );
-        w.step(&mut t, cli, &pc, &root, &args(&["ios", "-d", "Pixel 9"]));
+        w.step(&mut t, &pc, &root, &args(&["ios", "-d", "Pixel 9"]));
         // The Mac reaches Metro at the address given.
         let mut a = args(&["ios", "--skip-sync"]);
         a.extend(["--metro-host", "localhost"]);
-        w.step(&mut t, cli, &pc, &root, &a);
+        w.step(&mut t, &pc, &root, &a);
         // A project the Mac has never seen, without syncing it.
         let fresh = w.project("expo-synced-ios", "never-synced");
-        w.step(&mut t, cli, &pc, &fresh, &args(&["ios", "--skip-sync"]));
+        w.step(&mut t, &pc, &fresh, &args(&["ios", "--skip-sync"]));
         // After a run, push knows the app's bundle id.
-        w.step(&mut t, cli, &pc, &root, &["sim", "push"]);
+        w.step(&mut t, &pc, &root, &["sim", "push"]);
         write(&root, "push.json", r#"{"aps":{"alert":"hi"}}"#);
         w.step(
             &mut t,
-            cli,
             &pc,
             &root,
             &["sim", "push", "push.json", "--bundle", "com.example.x"],
         );
 
         // logs follows the app that ran last.
-        let logs = w.spawn(cli, &pc, &root, &["logs"]);
+        let logs = w.spawn(&pc, &root, &["logs"]);
         assert!(
             logs.wait_for("fake log line 3", Duration::from_secs(30)),
-            "{cli:?} logs:\n{}{}",
+            "logs:\n{}{}",
             logs.stdout(),
             logs.stderr()
         );
@@ -2017,125 +1685,183 @@ fn transcript_run_ios_and_logs() {
             t.push_str(&format!("out| {l}\n"));
         }
         t
-    });
-    if !node.is_empty() {
-        assert!(
-            node.contains("✓ Running on the simulator (<T>s)."),
-            "{node}"
-        );
-    }
+    }) else {
+        return;
+    };
+    let running = "out| ✓ Running on the simulator (<T>s). Edit on this PC and Fast Refresh will update it.\n";
+    let opened = format!("out|   Opened exp+devbridge-cng://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A{metro}\n{running}");
+    let built =
+        "out| ▸ Compiling with xcodebuild (scheme DevbridgeCng)\nout|     ** BUILD SUCCEEDED **\n";
+    let first = t.split("$ devbridge run --metro-port").next().unwrap();
+    assert_has(
+        "run ios",
+        &t,
+        &[
+            &format!("$ devbridge run ios --metro-port {metro}\n[exit 0]\nout| ! Metro isn't running on port {metro}. Start it in another terminal: npx expo start --dev-client\nout|   Uploading 5 changed files\n"),
+            &format!("{built}out| ▸ Installing app\nout| ▸ Launching\n"),
+            &opened,
+            // The second run reuses the build.
+            &format!("$ devbridge run --metro-port {metro}\n[exit 0]\n"),
+            "out|   Native code unchanged, reusing the cached build\n",
+            &format!("$ devbridge run ios --rebuild -d iPad --skip-sync --metro-port {metro}\n[exit 0]\n"),
+            "out|   iPad Air 13-inch (M3) (iOS 26.0)\n",
+            &format!("$ devbridge run ios -d Pixel 9 --metro-port {metro}\n[exit 1]\n"),
+            "out| ✗ No simulator matches \"Pixel 9\". Run \"devbridge devices\" to list them.\nout|   Full log on the Mac: <TMP>/agent/projects/<ID>/logs/run-<TIME>.log\n",
+            &format!("out|   Opened exp+devbridge-cng://expo-development-client/?url=http%3A%2F%2Flocalhost%3A{metro}\n{running}"),
+            &format!("$ devbridge run ios --skip-sync --metro-port {metro}\n[exit 1]\n"),
+            "err| ✗ Project has not been synced yet\n",
+            "$ devbridge sim push\n[exit 0]\nout| ✓ push on iPhone 17 Pro\n",
+            "$ devbridge sim push push.json --bundle com.example.x\n[exit 0]\nout| ✓ push on iPhone 17 Pro\n",
+            "out| Filtering the log data using \"process == \"DevbridgeCng\"\"\n",
+        ],
+    );
+    assert!(first.contains(built) && first.ends_with(&opened), "{first}");
+    assert_eq!(t.matches(built).count(), 3, "{t}");
 }
 
 #[test]
 fn transcript_run_ios_failing_build() {
     let metro = dead_metro().to_string();
-    twins(
+    let Some(t) = transcript(
         "run ios, xcodebuild fails",
         &[("DEVBRIDGE_FAKE_FAIL", "xcodebuild")],
-        |w, cli| {
+        |w| {
             let mut t = String::new();
             let pc = w.pc("pc");
-            w.pair(cli, &pc, &[]);
+            w.pair(&pc, &[]);
             let root = w.project("expo-cng", "broken-app");
-            let out = w.step(
-                &mut t,
-                cli,
-                &pc,
-                &root,
-                &["run", "ios", "--metro-port", &metro],
-            );
+            let out = w.step(&mut t, &pc, &root, &["run", "ios", "--metro-port", &metro]);
             assert_eq!(out.code, 1, "{}", out.all());
-            assert!(
-                out.stdout.contains("fake xcodebuild was told to fail"),
-                "{}",
-                out.stdout
-            );
-            assert!(
-                out.stdout.contains("  Full log on the Mac: "),
-                "{}",
-                out.stdout
-            );
             w.step(
                 &mut t,
-                cli,
                 &pc,
                 &root,
                 &["run", "ios", "--verbose", "--metro-port", &metro],
             );
             t
         },
+    ) else {
+        return;
+    };
+    let failed = "out| ▸ Compiling with xcodebuild (scheme DevbridgeCng)\n\
+                  out|     error: fake xcodebuild was told to fail\n\
+                  out| ✗ xcodebuild -workspace <TMP>/agent/projects/<ID>/src/ios/DevbridgeCng.xcworkspace failed with exit code 1\n";
+    let log = "out|   Full log on the Mac: <TMP>/agent/projects/<ID>/logs/run-<TIME>.log\n";
+    // The tail of the build's output after the error, unless --verbose
+    // already showed it all.
+    assert_has(
+        "run ios, xcodebuild fails",
+        &t,
+        &[
+            &format!("$ devbridge run ios --metro-port {metro}\n[exit 1]\n"),
+            &format!("{failed}out|     error: fake xcodebuild was told to fail\n{log}"),
+            &format!("$ devbridge run ios --verbose --metro-port {metro}\n[exit 1]\n"),
+        ],
     );
+    assert!(t.ends_with(&format!("{failed}{log}")), "{t}");
 }
 
+/// doctor: "This PC" and its checks, then (when the Mac answers) "The Mac
+/// (<name>)" and the Mac's own checks (`GET /doctor`).
 #[test]
 fn transcript_doctor() {
     let dead = dead_metro().to_string();
     let live = live_metro().to_string();
-    twins("doctor", &[], |w, cli| {
+    let Some(t) = transcript("doctor", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
         let here = w.outside();
-        let mut doctor = |cwd: &Path, args: &[&str]| {
-            let mut out = w.run(cli, &pc, cwd, args);
-            drop_deprecation(cli, &mut out);
+        let doctor = |t: &mut String, cwd: &Path, args: &[&str]| {
+            let mut out = w.run(&pc, cwd, args);
             // Free memory changes from one moment to the next.
             out.stdout = mask_digits_on(&out.stdout, "GB free right now");
-            // Each client gets the protocol it negotiated: the Node client
-            // sends no x-devbridge-protocol header (protocol 1), Rust sends 2.
-            let theirs = if cli == Cli::Node { 1 } else { 2 };
-            out.stdout = out.stdout.replace(
-                &format!("Protocol {theirs} on the Mac and on this PC"),
-                "Protocol <P> on the Mac and on this PC",
-            );
-            // devbridge.exe's M3 lines, checked here and kept out of the comparison.
-            let m3 = take_m3_doctor_lines(&mut out);
-            match cli {
-                Cli::Node => assert!(m3.is_empty(), "{m3:?}"),
-                Cli::Rust if out.stdout.contains("Paired with ") => assert_eq!(
-                    m3,
-                    [
-                        "✓ This PC has its own token",
-                        "! Bonjour: Test Mac isn't advertising on this network; pairing by address still works",
-                        "✓ Network: direct (DEVBRIDGE_NETWORK=direct)",
-                        "! No Wake-on-LAN address saved",
-                    ],
-                    "{}",
-                    out.stdout
-                ),
-                Cli::Rust => assert!(m3.is_empty(), "{m3:?}"),
-            }
-            record(&mut t, args, &out);
+            record(t, args, &out);
         };
-        doctor(&here, &["doctor"]);
-        w.pair(cli, &pc, &[]);
-        doctor(&here, &["doctor", "--metro-port", &dead]);
+        doctor(&mut t, &here, &["doctor"]);
+        w.pair(&pc, &[]);
+        doctor(&mut t, &here, &["doctor", "--metro-port", &dead]);
         let cng = w.project("expo-cng", "doctor-cng");
-        doctor(&cng, &["doctor", "--metro-port", &live]);
+        doctor(&mut t, &cng, &["doctor", "--metro-port", &live]);
         let native = w.project("expo-synced-ios", "doctor-native");
-        doctor(&native, &["doctor", "--metro-port", &dead]);
+        doctor(&mut t, &native, &["doctor", "--metro-port", &dead]);
         // A Mac without CocoaPods and with little disk space.
         w.agent.set_fake_state(serde_json::json!({
             "podInstalled": false, "diskFreeKB": 10 * 1024 * 1024
         }));
-        doctor(&here, &["doctor", "--metro-port", &dead]);
+        doctor(&mut t, &here, &["doctor", "--metro-port", &dead]);
         t
-    });
+    }) else {
+        return;
+    };
+    let runs: Vec<&str> = t.split("$ devbridge doctor").skip(1).collect();
+    assert_eq!(runs.len(), 5, "{t}");
+    // Not paired: this PC's line, no Mac block.
+    assert_eq!(
+        runs[0],
+        "\n[exit 0]\nout| This PC\nout| ✗ Not paired with a Mac yet. Run: devbridge pair\n"
+    );
+    for run in &runs[1..] {
+        assert_has(
+            "doctor",
+            run,
+            &[
+                "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
+                 out| ✓ Agent 0.8.0 on macOS 26.0 (arm64)\n\
+                 out| ✓ Protocol 2 on the Mac and on this PC\n",
+                "out| ✓ # GB RAM, # GB free right now\n",
+                "out| ✓ This PC has its own token\n\
+                 out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\
+                 out| ✓ Network: direct (DEVBRIDGE_NETWORK=direct)\n\
+                 out| ! No Wake-on-LAN address saved\n\
+                 out| \nout| The Mac (Test Mac)\n",
+                // The Mac's own checks (GET /doctor).
+                "out| ✓ Agent version: 0.8.0\n",
+            ],
+        );
+    }
+    let dead_line = format!("out| ! Metro isn't running on this PC (port {dead}). Start it in your project: npx expo start --dev-client\n");
+    assert_has(
+        "doctor",
+        runs[1],
+        &[
+            &dead_line,
+            "out| ! Not inside a project folder, so project checks were skipped.\n",
+        ],
+    );
+    assert_has(
+        "doctor",
+        runs[2],
+        &[
+            &format!("out| ✓ Metro is running on this PC (port {live})\nout| ✓ The Mac can reach Metro at http://127.0.0.1:{live}\n"),
+            "out| ✓ Project: <TMP>/work/doctor-cng (prebuild mode, ios/ is generated on the Mac)\n",
+        ],
+    );
+    assert_has(
+        "doctor",
+        runs[3],
+        &["out| ✓ Project: <TMP>/work/doctor-native (ios/ folder is synced from this PC)\n"],
+    );
+    // No CocoaPods and little disk: both blocks say so.
+    assert_has(
+        "doctor",
+        runs[4],
+        &[
+            "out| ✗ CocoaPods not found on the Mac.",
+            "out| ! Only 10 GB free on the Mac.",
+            "out| ✗ CocoaPods: ",
+            "out| ! Free disk space: Only 10 GB free",
+        ],
+    );
 }
 
 #[test]
 fn transcript_screenshot_and_stream_test() {
-    let (node, rust) = twins("sim screenshot and stream-test", &[], |w, cli| {
+    let Some(t) = transcript("sim screenshot and stream-test", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
-        w.pair(cli, &pc, &[]);
+        w.pair(&pc, &[]);
         let project = w.project("expo-cng", "shot-app");
-        let out = w.step(
-            &mut t,
-            cli,
-            &pc,
-            &project,
-            &["sim", "screenshot", "shot.png"],
-        );
+        let out = w.step(&mut t, &pc, &project, &["sim", "screenshot", "shot.png"]);
         assert_eq!(out.code, 0, "{}", out.all());
         let png = fs::read(project.join("shot.png")).unwrap();
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "not a PNG");
@@ -2143,7 +1869,6 @@ fn transcript_screenshot_and_stream_test() {
         fs::create_dir_all(&sub).unwrap();
         w.step(
             &mut t,
-            cli,
             &pc,
             &sub,
             &["sim", "screenshot", "../up.png", "-d", "iPad"],
@@ -2151,14 +1876,12 @@ fn transcript_screenshot_and_stream_test() {
         assert_eq!(fs::read(project.join("up.png")).unwrap(), png);
         w.step(
             &mut t,
-            cli,
             &pc,
             &project,
             &["sim", "screenshot", "-d", "Pixel 9"],
         );
         w.step(
             &mut t,
-            cli,
             &pc,
             &project,
             &["sim", "screenshot", "no/such/dir/x.png"],
@@ -2166,7 +1889,7 @@ fn transcript_screenshot_and_stream_test() {
 
         // No file name: screenshot-<UTC time>.png in the current folder.
         let here = w.outside();
-        let out = w.run(cli, &pc, &here, &["sim", "screenshot"]);
+        let out = w.run(&pc, &here, &["sim", "screenshot"]);
         assert_eq!(out.code, 0, "{}", out.all());
         let shots: Vec<String> = fs::read_dir(&here)
             .unwrap()
@@ -2177,7 +1900,7 @@ fn transcript_screenshot_and_stream_test() {
         let stamp = name
             .strip_prefix("screenshot-")
             .and_then(|s| s.strip_suffix("Z.png"))
-            .unwrap_or_else(|| panic!("{cli:?} named it {name}"));
+            .unwrap_or_else(|| panic!("named it {name}"));
         let shape: String = stamp
             .chars()
             .map(|c| if c.is_ascii_digit() { 'd' } else { c })
@@ -2188,11 +1911,11 @@ fn transcript_screenshot_and_stream_test() {
         shown.stdout = out.stdout.replace(stamp, "<STAMP>");
         record(&mut t, &["sim", "screenshot"], &shown);
 
-        let out = w.run(cli, &pc, &project, &["stream-test", "--seconds", "2"]);
+        let out = w.run(&pc, &project, &["stream-test", "--seconds", "2"]);
         assert_eq!(
             out.code,
             0,
-            "{cli:?} stream-test:\n{}\n{}",
+            "stream-test:\n{}\n{}",
             out.all(),
             w.agent.log()
         );
@@ -2202,81 +1925,87 @@ fn transcript_screenshot_and_stream_test() {
         out2.stdout = mask_digits_on(&out.stdout, "Received ");
         out2.stdout = mask_digits_on(&out2.stdout, "frames produced:");
         record(&mut t, &["stream-test", "--seconds", "2"], &out2);
-        w.step(
-            &mut t,
-            cli,
-            &pc,
-            &project,
-            &["stream-test", "-d", "Pixel 9"],
-        );
+        w.step(&mut t, &pc, &project, &["stream-test", "-d", "Pixel 9"]);
         t
-    });
-    for t in [node, rust] {
-        if !t.is_empty() {
-            assert!(
-                t.contains("✓ Received # frames (# fps), first after # ms, #x#"),
-                "{t}"
-            );
-        }
-    }
+    }) else {
+        return;
+    };
+    let no_pixel = "[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\". Run \"devbridge devices\" to list them.\n";
+    assert_has(
+        "sim screenshot and stream-test",
+        &t,
+        &[
+            "$ devbridge sim screenshot shot.png\n[exit 0]\nout| ✓ Saved <TMP>/work/shot-app/shot.png\n",
+            "$ devbridge sim screenshot ../up.png -d iPad\n[exit 0]\nout| ✓ Saved <TMP>/work/shot-app/up.png\n",
+            &format!("$ devbridge sim screenshot -d Pixel 9\n{no_pixel}"),
+            "$ devbridge sim screenshot no/such/dir/x.png\n[exit 1]\nerr| ✗ ",
+            "$ devbridge sim screenshot\n[exit 0]\nout| ✓ Saved <TMP>/elsewhere/screenshot-<STAMP>Z.png\n",
+            "$ devbridge stream-test --seconds 2\n[exit 0]\nout| ✓ Device: iPhone 17 Pro (iOS 26.0, Shutdown)\n\
+             out| ✓ The Mac answered the stream request in <T> ms\n\
+             out|   Watching for <T>s…\n\
+             out| ✓ Received # frames (# fps), first after # ms, #x#\n",
+            &format!("$ devbridge stream-test -d Pixel 9\n{no_pixel}"),
+        ],
+    );
 }
 
 #[test]
 fn transcript_logs() {
-    let (node, _) = twins("logs", &[], |w, cli| {
+    let Some(t) = transcript("logs", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
-        w.pair(cli, &pc, &[]);
+        w.pair(&pc, &[]);
         let project = w.project("expo-cng", "logs-app");
         // No run yet, so no device to follow.
-        w.step(&mut t, cli, &pc, &project, &["logs"]);
-        w.step(&mut t, cli, &pc, &project, &["logs", "-d", "Pixel 9"]);
-        w.step(&mut t, cli, &pc, &project, &["logs", "extra"]);
+        w.step(&mut t, &pc, &project, &["logs"]);
+        w.step(&mut t, &pc, &project, &["logs", "-d", "Pixel 9"]);
+        w.step(&mut t, &pc, &project, &["logs", "extra"]);
         for args in [
             &["logs", "-d", "iPhone 17 Pro"][..],
             &["logs", "--all", "--device", "iPad"],
         ] {
-            let logs = w.spawn(cli, &pc, &project, args);
+            let logs = w.spawn(&pc, &project, args);
             assert!(
                 logs.wait_for("fake log line 3", Duration::from_secs(30)),
-                "{cli:?} logs:\n{}{}",
+                "logs:\n{}{}",
                 logs.stdout(),
                 logs.stderr()
             );
             // It keeps going while the Mac does.
             thread::sleep(Duration::from_millis(500));
             let mut logs = logs;
-            assert!(logs.running(), "{cli:?} logs stopped:\n{}", logs.stdout());
+            assert!(logs.running(), "logs stopped:\n{}", logs.stdout());
             let mut out = logs.stop();
             out.code = 0; // killed
             out.stderr.clear();
             record(&mut t, args, &out);
         }
 
-        // When the Mac's log stream ends, devbridge.exe exits 0; the Node CLI
-        // keeps waiting (a known difference).
+        // When the Mac's log stream ends, devbridge exits 0.
         w.agent
             .set_fake_state(serde_json::json!({ "logStreamExits": true }));
-        let mut logs = w.spawn(cli, &pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
+        let logs = w.spawn(&pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
         assert!(logs.wait_for("fake log line 3", Duration::from_secs(30)));
-        match cli {
-            Cli::Rust => {
-                let out = logs.wait(Duration::from_secs(15));
-                assert_eq!(out.code, 0, "{}", out.all());
-            }
-            Cli::Node => {
-                thread::sleep(Duration::from_secs(1));
-                assert!(
-                    logs.running(),
-                    "the Node CLI used to hang here; did it change?"
-                );
-            }
-        }
+        let out = logs.wait(Duration::from_secs(15));
+        assert_eq!(out.code, 0, "{}", out.all());
         t
-    });
-    if !node.is_empty() {
-        assert!(node.contains("FakeApp[4242:"), "{node}");
-    }
+    }) else {
+        return;
+    };
+    let lines = |udid: &str| {
+        format!("out| Filtering the log data using \"all\"\nout| Timestamp               Ty Process[PID:TID]\nout| 2026-10-20 12:00:01.000 Df FakeApp[4242:1001] [{udid}] fake log line 1\n")
+    };
+    assert_has(
+        "logs",
+        &t,
+        &[
+            "$ devbridge logs\n[exit 1]\nerr| ✗ No device. Run the app once first, or pass --device.\n",
+            "$ devbridge logs -d Pixel 9\n[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\".",
+            "$ devbridge logs extra\n[exit 1]\nerr| ✗ Unexpected argument 'extra'.",
+            &format!("$ devbridge logs -d iPhone 17 Pro\n[exit 0]\n{}", lines("AAAAAAAA-0000-4000-8000-000000000001")),
+            &format!("$ devbridge logs --all --device iPad\n[exit 0]\n{}", lines("AAAAAAAA-0000-4000-8000-000000000002")),
+        ],
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2285,12 +2014,12 @@ fn transcript_logs() {
 
 #[test]
 fn transcript_lost_connection() {
-    twins("lost connection", &[], |w, cli| {
+    let Some(t) = transcript("lost connection", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
-        w.pair(cli, &pc, &[]);
+        w.pair(&pc, &[]);
         let project = w.project("expo-cng", "lost-app");
-        let logs = w.spawn(cli, &pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
+        let logs = w.spawn(&pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
         assert!(
             logs.wait_for("fake log line 3", Duration::from_secs(30)),
             "{}{}",
@@ -2301,45 +2030,57 @@ fn transcript_lost_connection() {
         w.agent.kill();
         let out = logs.wait(Duration::from_secs(20));
         let took = killed.elapsed();
-        assert!(
-            out.stdout.contains("✗ Lost the connection to the Mac."),
-            "{cli:?}:\n{}",
-            out.all()
-        );
-        assert!(
-            took < Duration::from_secs(5),
-            "{cli:?} noticed after {took:?}"
-        );
+        assert!(took < Duration::from_secs(5), "noticed after {took:?}");
         record(&mut t, &["logs", "-d", "iPhone 17 Pro"], &out);
         // And with the agent gone:
         let here = w.outside();
-        w.step(&mut t, cli, &pc, &here, &["devices"]);
-        w.step(&mut t, cli, &pc, &project, &["stream-test"]);
-        w.step(&mut t, cli, &pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
-        w.step(&mut t, cli, &pc, &project, &["sync"]);
+        w.step(&mut t, &pc, &here, &["devices"]);
+        w.step(&mut t, &pc, &project, &["stream-test"]);
+        w.step(&mut t, &pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
+        w.step(&mut t, &pc, &project, &["sync"]);
         let m = dead_metro().to_string();
-        let args = ["run", "ios", "--metro-port", m.as_str()];
-        let out = w.run(cli, &pc, &project, &args);
-        record(&mut t, &args, &out);
-        let mut out = w.run(cli, &pc, &project, &["doctor"]);
-        drop_deprecation(cli, &mut out);
-        record(&mut t, &["doctor"], &out);
+        w.step(&mut t, &pc, &project, &["run", "ios", "--metro-port", &m]);
+        w.step(&mut t, &pc, &project, &["doctor"]);
         t
-    });
+    }) else {
+        return;
+    };
+    let unreachable = "[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n";
+    let gone = "[exit 1]\nerr| ✗ Can't reach the Mac at 127.0.0.1:<PORT>.\n";
+    let m = dead_metro();
+    assert_has(
+        "lost connection",
+        &t,
+        &[
+            "out| 2026-10-20 12:00:03.000 Df FakeApp[4242:1003] [AAAAAAAA-0000-4000-8000-000000000001] fake log line 3\nout| \nout| ✗ Lost the connection to the Mac.\n",
+            &format!("$ devbridge devices\n{unreachable}"),
+            &format!("$ devbridge stream-test\n{gone}"),
+            &format!("$ devbridge logs -d iPhone 17 Pro\n{gone}"),
+            &format!("$ devbridge sync\n{unreachable}"),
+            &format!("$ devbridge run ios --metro-port {m}\n{unreachable}"),
+            // doctor reports it rather than failing, and has no Mac block.
+            "$ devbridge doctor\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\nout| ✗ Can't reach the Mac agent at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n",
+        ],
+    );
+    assert!(
+        t.starts_with("$ devbridge logs -d iPhone 17 Pro\n[exit 1]\n"),
+        "{t}"
+    );
+    assert!(!t.contains("The Mac ("), "{t}");
 }
 
 #[test]
 fn transcript_lost_during_a_build() {
     let metro = dead_metro().to_string();
-    let (node, rust) = twin_transcripts("lost during a build", &[], |w, cli| {
+    let Some(t) = transcript("lost during a build", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
-        w.pair(cli, &pc, &[]);
+        w.pair(&pc, &[]);
         let root = w.project("expo-cng", "slow-app");
         w.agent
             .set_fake_state(serde_json::json!({ "delay": { "xcodebuild": 120_000 } }));
         let args = ["run", "ios", "--metro-port", metro.as_str()];
-        let run = w.spawn(cli, &pc, &root, &args);
+        let run = w.spawn(&pc, &root, &args);
         assert!(
             run.wait_for("Compiling with xcodebuild", Duration::from_secs(60)),
             "{}{}",
@@ -2351,42 +2092,37 @@ fn transcript_lost_during_a_build() {
         w.agent.kill();
         let out = run.wait(Duration::from_secs(20));
         let took = killed.elapsed();
-        assert!(
-            took < Duration::from_secs(5),
-            "{cli:?} noticed after {took:?}"
-        );
-        assert_eq!(out.code, 1, "{cli:?}:\n{}", out.all());
+        assert!(took < Duration::from_secs(5), "noticed after {took:?}");
+        assert_eq!(out.code, 1, "{}", out.all());
         record(&mut t, &args, &out);
         t
-    });
-    if rust.is_empty() {
-        return; // skipped
-    }
+    }) else {
+        return;
+    };
     let lost = "out| \nout| ✗ Lost the connection to the Mac.\nout|   If a build was running, it keeps going on the Mac; run \"devbridge run ios\" again to pick it up.\n";
-    assert!(rust.ends_with(lost), "{rust}");
-    assert_transcripts_eq("lost during a build", &node, &rust);
+    assert!(t.ends_with(lost), "{t}");
 }
 
 /// Another PC takes the Mac over while this one streams logs (4003), then
-/// holds it: this PC is told the Mac is in use (M3: before, it was told the
-/// Mac was paired elsewhere; now an idle Mac would just switch back).
+/// holds it: this PC is told the Mac is in use (an idle Mac would just switch
+/// back).
 #[test]
 fn transcript_paired_elsewhere() {
-    twins("paired elsewhere", &[], |w, cli| {
+    let Some(t) = transcript("paired elsewhere", &[], |w| {
         let mut t = String::new();
         let pc = w.pc("pc");
-        w.pair(cli, &pc, &[]);
+        w.pair(&pc, &[]);
         let project = w.project("expo-cng", "refused-app");
-        let logs = w.spawn(cli, &pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
+        let logs = w.spawn(&pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
         assert!(
             logs.wait_for("fake log line 3", Duration::from_secs(30)),
             "{}{}",
             logs.stdout(),
             logs.stderr()
         );
-        // Another PC (whichever CLI) takes the Mac over.
+        // Another PC takes the Mac over.
         let other = w.pc("other");
-        let out = w.pair(Cli::Rust, &other, &["--force"]);
+        let out = w.pair(&other, &["--force"]);
         assert!(
             out.stdout.contains("The Mac was paired with "),
             "{}",
@@ -2395,18 +2131,13 @@ fn transcript_paired_elsewhere() {
         let out = logs.wait(Duration::from_secs(10));
         assert!(
             out.stdout.contains("✗ This Mac was paired with "),
-            "{cli:?}:\n{}",
+            "{}",
             out.all()
         );
         record(&mut t, &["logs", "-d", "iPhone 17 Pro"], &out);
         // While the other PC is connected, this one is refused before it
         // connects, too.
-        let busy = w.spawn(
-            Cli::Rust,
-            &other,
-            &project,
-            &["logs", "-d", "iPhone 17 Pro"],
-        );
+        let busy = w.spawn(&other, &project, &["logs", "-d", "iPhone 17 Pro"]);
         assert!(
             busy.wait_for("fake log line 3", Duration::from_secs(30)),
             "{}{}",
@@ -2419,29 +2150,45 @@ fn transcript_paired_elsewhere() {
             (&project, &["logs", "-d", "iPhone 17 Pro"]),
             (&project, &["sync"]),
         ] {
-            let out = w.step(&mut t, cli, &pc, cwd, args);
+            let out = w.step(&mut t, &pc, cwd, args);
             assert!(
                 out.stderr.contains("This Mac is in use by "),
-                "{cli:?} {args:?}:\n{}",
+                "{args:?}:\n{}",
                 out.all()
             );
         }
         let m = dead_metro().to_string();
-        w.step(
-            &mut t,
-            cli,
-            &pc,
-            &project,
-            &["run", "ios", "--metro-port", &m],
-        );
+        w.step(&mut t, &pc, &project, &["run", "ios", "--metro-port", &m]);
         busy.stop();
         t
-    });
+    }) else {
+        return;
+    };
+    let busy = "[exit 1]\nerr| ✗ This Mac is in use by ";
+    let m = dead_metro();
+    assert_has(
+        "paired elsewhere",
+        &t,
+        &[
+            "$ devbridge logs -d iPhone 17 Pro\n[exit 1]\n",
+            "fake log line 3\nout| \nout| ✗ This Mac was paired with ",
+            &format!("$ devbridge devices\n{busy}"),
+            &format!("$ devbridge logs -d iPhone 17 Pro\n{busy}"),
+            &format!("$ devbridge sync\n{busy}"),
+            " right now. Run \"devbridge pair --force\" on this PC to take it over.\n",
+            &format!("$ devbridge run ios --metro-port {m}\n[exit 1]\n"),
+        ],
+    );
+    assert!(
+        t.trim_end()
+            .ends_with(" right now. Run \"devbridge pair --force\" on this PC to take it over."),
+        "{t}"
+    );
 }
 
 // ---------------------------------------------------------------------------
-// M3, devbridge.exe only (docs/plans/m3-connect.md section 7, tests 1-8;
-// test 3 is config_migrates_to_an_own_token_and_works_with_either_cli)
+// M3 (docs/plans/m3-connect.md section 7, tests 1-8; test 3, the migration
+// from the shared token, went with the shared token in 0.8)
 // ---------------------------------------------------------------------------
 
 /// A TCP echo server on 127.0.0.1 for the whole test run. Returns its port.
@@ -2512,7 +2259,7 @@ fn m3_code_pairing_through_discovery() {
     let pc = w.pc("pc");
     let code = w.agent.pairing_code();
     let found = &[("DEVBRIDGE_MDNS_TARGET", target.as_str())];
-    let out = w.run_env(Cli::Rust, &pc, &here, &["pair", "--code", &code], found);
+    let out = w.run_env(&pc, &here, &["pair", "--code", &code], found);
     assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
@@ -2537,7 +2284,6 @@ fn m3_code_pairing_through_discovery() {
     assert_eq!(cfg["agentId"], agent_json["agentId"], "{cfg}");
     assert_eq!(cfg["macName"], "Test Mac");
     let token = cfg["token"].as_str().unwrap();
-    assert_ne!(token, w.agent.token);
     // clients.json keeps the token's hash, never the token.
     let rec = pc_record(&w, cfg["clientId"].as_str().unwrap());
     assert_eq!(rec["via"], "code", "{rec}");
@@ -2552,7 +2298,7 @@ fn m3_code_pairing_through_discovery() {
 
     // The code works once.
     let other = w.pc("other");
-    let out = w.run_env(Cli::Rust, &other, &here, &["pair", "--code", &code], found);
+    let out = w.run_env(&other, &here, &["pair", "--code", &code], found);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
         out.stderr.contains("✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run devbridge-host pair on the Mac."),
@@ -2562,11 +2308,11 @@ fn m3_code_pairing_through_discovery() {
     assert!(!other.join("config.json").exists());
 
     // The pairing works, and doctor finds the Mac on the network.
-    let out = w.run(Cli::Rust, &pc, &here, &["devices"]);
+    let out = w.run(&pc, &here, &["devices"]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert!(out.stdout.contains("iPhone 17 Pro"), "{}", out.stdout);
     assert!(!out.stdout.contains("own token"), "{}", out.stdout);
-    let out = w.run_env(Cli::Rust, &pc, &here, &["doctor"], found);
+    let out = w.run_env(&pc, &here, &["doctor"], found);
     assert!(
         out.stdout
             .contains("✓ Bonjour: found Test Mac on this network"),
@@ -2579,7 +2325,7 @@ fn m3_code_pairing_through_discovery() {
     assert_eq!(pcs["pcs"][0]["active"], true, "{pcs}");
 
     // Without discovery (DEVBRIDGE_MDNS_TARGET=off), nothing is found.
-    let out = w.run(Cli::Rust, &other, &here, &["pair", "--code", "123456"]);
+    let out = w.run(&other, &here, &["pair", "--code", "123456"]);
     assert_eq!(out.code, 1, "{}", out.all());
     assert_eq!(out.stdout, "Looking for Macs on this network…\n");
     assert!(
@@ -2602,7 +2348,6 @@ fn m3_three_wrong_codes_lock_pairing() {
     let wrong = format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000);
     let pair = |code: &str| {
         w.run(
-            Cli::Rust,
             &pc,
             &here,
             &["pair", "127.0.0.1", "--port", &port, "--code", code],
@@ -2630,7 +2375,7 @@ fn m3_three_wrong_codes_lock_pairing() {
         out.stderr
     );
     // A new window, a new code.
-    w.pair_code(&pc, &[]);
+    w.pair(&pc, &[]);
     assert_eq!(read_json(&pc.join("config.json"))["tokenKind"], "pc");
 }
 
@@ -2644,17 +2389,11 @@ fn m3_run_ios_through_the_tunnel() {
     let w = tunnel_world(&repo, metro);
     let mac = w.agent.mac_port(metro);
     let pc = w.pc("pc");
-    w.pair_code(&pc, &[]);
+    w.pair(&pc, &[]);
     let root = w.project("expo-cng", "tunnel-app");
     let m = metro.to_string();
     let tunnel = &[("DEVBRIDGE_NETWORK", "tunnel")];
-    let out = w.run_env(
-        Cli::Rust,
-        &pc,
-        &root,
-        &["run", "ios", "--metro-port", &m],
-        tunnel,
-    );
+    let out = w.run_env(&pc, &root, &["run", "ios", "--metro-port", &m], tunnel);
     assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
     let all = out.all();
     assert!(
@@ -2690,7 +2429,6 @@ fn m3_run_ios_through_the_tunnel() {
 
     // A second run uses the same helper, without the background note.
     let out = w.run_env(
-        Cli::Rust,
         &pc,
         &root,
         &["run", "ios", "--skip-sync", "--metro-port", &m],
@@ -2710,13 +2448,13 @@ fn m3_run_ios_through_the_tunnel() {
     assert_eq!(w.helper_pid(&pc), Some(pid));
 
     let here = w.outside();
-    let out = w.run(Cli::Rust, &pc, &here, &["tunnel"]);
+    let out = w.run(&pc, &here, &["tunnel"]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert_eq!(
         out.stdout,
         format!("Tunnel: online to Test Mac (127.0.0.1), pid {pid}\n  {mac} → {metro}  listening (Metro)\n")
     );
-    let out = w.run(Cli::Rust, &pc, &here, &["tunnel", "stop"]);
+    let out = w.run(&pc, &here, &["tunnel", "stop"]);
     assert_eq!(
         (out.code, out.stdout.as_str()),
         (0, "Stopped the tunnel.\n"),
@@ -2724,12 +2462,12 @@ fn m3_run_ios_through_the_tunnel() {
         out.all()
     );
     assert!(!pid_alive(pid));
-    let out = w.run(Cli::Rust, &pc, &here, &["tunnel"]);
+    let out = w.run(&pc, &here, &["tunnel"]);
     assert_eq!(
         out.stdout,
         "Tunnel: not running (devbridge run ios or devbridge reverse starts it)\n"
     );
-    let out = w.run(Cli::Rust, &pc, &here, &["tunnel", "stop"]);
+    let out = w.run(&pc, &here, &["tunnel", "stop"]);
     assert_eq!(out.stdout, "The tunnel isn't running.\n");
 }
 
@@ -2743,9 +2481,9 @@ fn m3_reverse_an_echo_server() {
     let mac = w.agent.mac_port(echo);
     let pc = w.pc("pc");
     let here = w.outside();
-    w.pair_code(&pc, &[]);
+    w.pair(&pc, &[]);
     let e = echo.to_string();
-    let out = w.run(Cli::Rust, &pc, &here, &["reverse", &e]);
+    let out = w.run(&pc, &here, &["reverse", &e]);
     assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
     assert_eq!(
         out.stdout,
@@ -2755,12 +2493,12 @@ fn m3_reverse_an_echo_server() {
     let big = noise(2 * 1024 * 1024);
     assert!(echo_through(mac, &big) == big, "2 MB came back changed");
 
-    let out = w.run(Cli::Rust, &pc, &here, &["reverse", "--list"]);
+    let out = w.run(&pc, &here, &["reverse", "--list"]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert_eq!(out.stdout, format!("  {mac} → {echo}  listening\n"));
     let pid = w.helper_pid(&pc).expect("the helper runs");
 
-    let out = w.run(Cli::Rust, &pc, &here, &["reverse", "--remove", &e]);
+    let out = w.run(&pc, &here, &["reverse", "--remove", &e]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert_eq!(
         out.stdout,
@@ -2768,12 +2506,12 @@ fn m3_reverse_an_echo_server() {
     );
     // No port left, so the helper ends by itself.
     assert!(eventually(Duration::from_secs(10), || !pid_alive(pid)));
-    let out = w.run(Cli::Rust, &pc, &here, &["reverse", "--list"]);
+    let out = w.run(&pc, &here, &["reverse", "--list"]);
     assert_eq!(
         out.stdout,
         "No tunnel ports. Add one: devbridge reverse <port>\n"
     );
-    let out = w.run(Cli::Rust, &pc, &here, &["reverse", "--remove", &e]);
+    let out = w.run(&pc, &here, &["reverse", "--remove", &e]);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
         out.stderr
@@ -2793,12 +2531,12 @@ fn m3_unpaired_on_the_mac() {
     let w = tunnel_world(&repo, echo);
     let pc = w.pc("pc");
     let here = w.outside();
-    w.pair_code(&pc, &[]);
-    let out = w.run(Cli::Rust, &pc, &here, &["reverse", &echo.to_string()]);
+    w.pair(&pc, &[]);
+    let out = w.run(&pc, &here, &["reverse", &echo.to_string()]);
     assert_eq!(out.code, 0, "{}", out.all());
     let pid = w.helper_pid(&pc).expect("the helper runs");
     let project = w.project("expo-cng", "unpaired-app");
-    let logs = w.spawn(Cli::Rust, &pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
+    let logs = w.spawn(&pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
     assert!(
         logs.wait_for("fake log line 3", Duration::from_secs(30)),
         "{}{}",
@@ -2827,20 +2565,20 @@ fn m3_unpaired_on_the_mac() {
         eventually(Duration::from_secs(10), || !pid_alive(pid)),
         "the helper kept running"
     );
-    let out = w.run(Cli::Rust, &pc, &here, &["tunnel"]);
+    let out = w.run(&pc, &here, &["tunnel"]);
     assert!(
         out.stdout.starts_with("Tunnel: not running (devbridge run ios or devbridge reverse starts it)\n  It stopped: This PC was unpaired on the Mac."),
         "{}",
         out.stdout
     );
-    let out = w.run(Cli::Rust, &pc, &here, &["devices"]);
+    let out = w.run(&pc, &here, &["devices"]);
     assert_eq!(out.code, 1, "{}", out.all());
     assert_eq!(
         out.stderr,
         "✗ This PC isn't paired with this Mac. Pair again: devbridge pair\n"
     );
     // The Mac already forgot this PC: that's what `unpair` wanted.
-    let out = w.run(Cli::Rust, &pc, &here, &["unpair"]);
+    let out = w.run(&pc, &here, &["unpair"]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert_eq!(
         out.stdout,
@@ -2852,8 +2590,11 @@ fn m3_unpaired_on_the_mac() {
         cfg["token"].as_str().unwrap_or_default().is_empty(),
         "{cfg}"
     );
-    let out = w.run(Cli::Rust, &pc, &here, &["devices"]);
-    assert_eq!(out.stderr, format!("{NOT_PAIRED}\n"));
+    let out = w.run(&pc, &here, &["devices"]);
+    assert_eq!(
+        out.stderr,
+        "✗ Not paired with a Mac yet. Run: devbridge pair\n"
+    );
 }
 
 /// Test 7: two PCs. The Mac switches to a paired PC when the active one is
@@ -2865,8 +2606,8 @@ fn m3_two_pcs() {
     let w = World::new(&repo);
     let here = w.outside();
     let (a, b) = (w.pc("a"), w.pc("b"));
-    w.pair_code(&a, &[]);
-    let out = w.pair_code(&b, &[]);
+    w.pair(&a, &[]);
+    let out = w.pair(&b, &[]);
     assert!(
         out.stdout.contains("  The Mac was paired with "),
         "{}",
@@ -2876,13 +2617,13 @@ fn m3_two_pcs() {
     assert_eq!(w.agent.clients()["active"], id(&b));
 
     // B is idle: A's command makes A the active PC.
-    let out = w.run(Cli::Rust, &a, &here, &["devices"]);
+    let out = w.run(&a, &here, &["devices"]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert_eq!(w.agent.clients()["active"], id(&a));
 
     // A holds a session: B is told the Mac is in use.
     let project = w.project("expo-cng", "two-pcs-app");
-    let logs = w.spawn(Cli::Rust, &a, &project, &["logs", "-d", "iPhone 17 Pro"]);
+    let logs = w.spawn(&a, &project, &["logs", "-d", "iPhone 17 Pro"]);
     assert!(
         logs.wait_for("fake log line 3", Duration::from_secs(30)),
         "{}{}",
@@ -2890,7 +2631,7 @@ fn m3_two_pcs() {
         logs.stderr()
     );
     for args in [&["devices"][..], &["logs", "-d", "iPhone 17 Pro"]] {
-        let out = w.run(Cli::Rust, &b, &project, args);
+        let out = w.run(&b, &project, args);
         assert_eq!(out.code, 1, "{args:?}: {}", out.all());
         assert!(
             out.stderr.starts_with("✗ This Mac is in use by ")
@@ -2906,7 +2647,6 @@ fn m3_two_pcs() {
     let code = w.agent.pairing_code();
     let port = w.agent.port.to_string();
     let out = w.run(
-        Cli::Rust,
         &b,
         &here,
         &["pair", "127.0.0.1", "--port", &port, "--code", &code],
@@ -2920,7 +2660,7 @@ fn m3_two_pcs() {
     );
 
     // pair --force takes it over with B's own token, no code needed.
-    let out = w.run(Cli::Rust, &b, &here, &["pair", "--force"]);
+    let out = w.run(&b, &here, &["pair", "--force"]);
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
@@ -2944,14 +2684,14 @@ fn m3_two_pcs() {
         out.all()
     );
     assert_eq!(w.agent.clients()["active"], id(&b));
-    let out = w.run(Cli::Rust, &b, &here, &["devices"]);
+    let out = w.run(&b, &here, &["devices"]);
     assert_eq!(out.code, 0, "{}", out.all());
 }
 
 /// Test 8: an agent that speaks protocol 1 only (as 0.6 did,
-/// DEVBRIDGE_FAKE_PROTOCOL=1): `pair` with a code says it pairs with a token,
-/// the token path works as in 0.6, `run ios` connects directly and `reverse`
-/// says it needs 0.7.
+/// DEVBRIDGE_FAKE_PROTOCOL=1): `pair` with a code says the Mac pairs with a
+/// token; a PC paired anyway (here by hand, with a code through
+/// `POST /pair/code`) runs `run ios` directly, and `reverse` says it needs 0.7.
 #[test]
 fn m3_protocol_1_agent() {
     let Some(repo) = ready() else { return };
@@ -2960,32 +2700,41 @@ fn m3_protocol_1_agent() {
     let pc = w.pc("pc");
     let port = w.agent.port.to_string();
     let out = w.run(
-        Cli::Rust,
         &pc,
         &here,
         &["pair", "127.0.0.1", "--port", &port, "--code", "123456"],
     );
     assert_eq!(out.code, 1, "{}", out.all());
-    assert_eq!(
-        out.stderr,
-        "✗ The Mac runs devbridge 0.8.0, which pairs with a token. Update it on the Mac (brew upgrade devbridge-host && brew services restart devbridge-host), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).\n"
+    assert!(
+        out.stderr.starts_with(
+            "✗ The Mac runs devbridge 0.8.0, which pairs with a token. Update it on the Mac"
+        ),
+        "{}",
+        out.stderr
     );
     assert!(!pc.join("config.json").exists());
 
-    // The token path saves what 0.6 saved: no token of its own.
-    w.pair(Cli::Rust, &pc, &[]);
-    let cfg = read_json(&pc.join("config.json"));
-    assert_eq!(cfg.as_object().unwrap().len(), 4, "{cfg}");
-    assert_eq!(cfg["token"], w.agent.token.as_str());
-    let out = w.run(Cli::Rust, &pc, &here, &["devices"]);
+    let client = "e2e-protocol-1-pc";
+    let code = w.agent.pairing_code();
+    let (status, paired) = post_json(
+        w.agent.port,
+        "/pair/code",
+        &format!("x-devbridge-client: {client}"),
+        &serde_json::json!({ "code": code }),
+    );
+    assert_eq!(status, 200, "{paired}");
+    let cfg = serde_json::json!({
+        "host": "127.0.0.1", "port": w.agent.port, "token": paired["token"],
+        "clientId": client, "tokenKind": "pc",
+    });
+    write(&pc, "config.json", cfg.to_string());
+    let out = w.run(&pc, &here, &["devices"]);
     assert_eq!(out.code, 0, "{}", out.all());
-    assert!(!out.stdout.contains("own token"), "{}", out.stdout);
-    assert_eq!(read_json(&pc.join("config.json")), cfg);
+    assert!(out.stdout.contains("iPhone 17 Pro"), "{}", out.stdout);
 
     let project = w.project("expo-cng", "old-agent-app");
     let m = dead_metro().to_string();
     let out = w.run_env(
-        Cli::Rust,
         &pc,
         &project,
         &["run", "ios", "--metro-port", &m],
@@ -2998,11 +2747,13 @@ fn m3_protocol_1_agent() {
         out.stdout
     );
     assert!(w.helper_pid(&pc).is_none());
-    let out = w.run(Cli::Rust, &pc, &here, &["reverse", "3000"]);
+    let out = w.run(&pc, &here, &["reverse", "3000"]);
     assert_eq!(out.code, 1, "{}", out.all());
-    assert_eq!(
-        out.stderr,
-        "✗ devbridge reverse needs devbridge-host 0.7 on the Mac. Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host\n"
+    assert!(
+        out.stderr
+            .starts_with("✗ devbridge reverse needs devbridge-host 0.7 on the Mac."),
+        "{}",
+        out.stderr
     );
 }
 

@@ -14,7 +14,18 @@ const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..
 
 // Settings a user may have exported when running `install`; the service should
 // see the same ones, since launchd starts it with an almost empty environment.
-const CARRIED_ENV = ['DEVBRIDGE_EXTRA_PATH', 'DEVBRIDGE_HOME', 'DEVBRIDGE_LOG_FILE'];
+const CARRIED_ENV = ['DEVBRIDGE_EXTRA_PATH', 'DEVBRIDGE_HOME', 'DEVBRIDGE_LOG_FILE', 'DEVBRIDGE_TUNNEL_PORT_OFFSET'];
+
+// The CARRIED_ENV values an existing plist has, so running setup again (after
+// an upgrade, say) keeps them unless the shell sets them anew.
+const unxml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+export function plistEnv(text) {
+  const env = {};
+  for (const [, k, v] of text.matchAll(/<key>([A-Z_]+)<\/key><string>([^<]*)<\/string>/g)) {
+    if (CARRIED_ENV.includes(k)) env[k] = unxml(v);
+  }
+  return env;
+}
 
 // A Homebrew Cellar path names one version (…/Cellar/node/25.1.0/…), gone after
 // `brew upgrade`; its opt link (…/opt/node/…) follows upgrades.
@@ -71,13 +82,6 @@ async function bootout(label) {
   return res.code === 0;
 }
 
-// Before 0.8 server.js and serve called this to retire the 0.4 LaunchAgent when
-// brew ran the agent. Since 0.8 that LaunchAgent is the one service, so nothing
-// is retired; kept until server.js drops the call.
-export function retireLegacyJob() {
-  return false;
-}
-
 // Stops an agent `brew services` runs (0.7 and before), so two agents don't fight
 // over the port: brew services stop when brew is there (it also removes brew's
 // plist), else launchctl bootout and the plist removed by hand.
@@ -98,9 +102,11 @@ export async function installCmd(args = []) {
     console.error(`--port must be a number, not "${values.port}".`);
     return 64;
   }
-  const env = { LANG: 'en_US.UTF-8' };
-  for (const key of CARRIED_ENV) if (process.env[key]) env[key] = process.env[key];
   const file = plistPath(LEGACY_LABEL);
+  let kept = {};
+  try { kept = plistEnv(fs.readFileSync(file, 'utf8')); } catch { /* no plist yet */ }
+  const env = { LANG: 'en_US.UTF-8', ...kept };
+  for (const key of CARRIED_ENV) if (process.env[key]) env[key] = process.env[key];
   const programArguments = [stablePath(process.execPath), stablePath(BIN), 'serve', ...(values.port ? ['--port', values.port] : [])];
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
@@ -119,7 +125,7 @@ export async function installCmd(args = []) {
   console.log(color.green('Agent installed and started. It starts again when you log in.'));
   console.log(`  LaunchAgent: ${file}`);
   console.log(`  Log:         ${LOG_FILE}`);
-  console.log(`\nNext, connect your PC: ${color.cyan('devbridge-host pair')}`);
+  console.log(`\nNext, connect your computer: ${color.cyan('devbridge-host pair')}`);
   return 0;
 }
 

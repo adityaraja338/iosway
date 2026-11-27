@@ -21,11 +21,10 @@ import * as kit from './recipes/kit.js';
 import * as record from './record.js';
 import { agentHealth, isAgentHealth, writeStatus } from './runtime.js';
 import * as screen from './screen.js';
-import { retireLegacyJob } from './service.js';
 import * as sim from './sim.js';
 import { watchStalls } from './stalls.js';
 import * as tunnel from './tunnel.js';
-import { agentHome, loadAgentConfig, loadState, macName, macNameNow, pairCommand, projectPaths, saveState } from './state.js';
+import { agentHome, loadAgentConfig, loadState, macName, macNameNow, projectPaths, removeSharedToken, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
 let runStep = null; // the run's current step, for the stall log
@@ -390,7 +389,9 @@ const protocolOf = (req) => negotiateProtocol(req.headers[PROTOCOL_HEADER], prot
 
 export function startAgent({ port } = {}) {
   const cfg = loadAgentConfig();
-  clients.startServing({ sharedToken: cfg.token });
+  clients.startServing();
+  // ponytail: the 0.6 shared token went in 0.8; drop a leftover one from agent.json.
+  if (removeSharedToken()) console.log('Removed the devbridge 0.6 shared token: PCs that used it pair again with a code.');
   macName(); // asked once at start, so /health soon has it
   const listenPort = Number(port || process.env.DEVBRIDGE_PORT || cfg.port);
 
@@ -558,8 +559,8 @@ export function startAgent({ port } = {}) {
     // Only one agent at a time: a second one (brew service plus a manual
     // `serve`, say) leaves quietly; anything else on the port is an error.
     if (isAgentHealth(await agentHealth(listenPort, 2000))) {
-      console.log(`Another devbridge agent is already running on port ${listenPort}.`);
-      retireLegacyJob(); // the old KeepAlive LaunchAgent would otherwise restart us forever
+      console.log(`Another devbridge-host is already running on port ${listenPort}.`);
+      console.log('  Use the running one, or stop it first: devbridge-host uninstall. If another program uses the port, give the host another with --port.');
       process.exit(0);
     }
     console.error(color.red(`Port ${listenPort} is used by another program. Stop it, or start the agent with --port.`));
@@ -567,18 +568,10 @@ export function startAgent({ port } = {}) {
   });
   server.listen(listenPort, '0.0.0.0', () => {
     const boundPort = server.address().port; // differs from listenPort when 0 was asked for
-    const addrs = Object.values(os.networkInterfaces()).flat()
-      .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
     console.log(color.bold(`devbridge agent ${VERSION} listening on port ${boundPort}`));
     console.log(`Data folder: ${agentHome}`);
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
     console.log(`\nPair a PC: run ${color.cyan('devbridge-host pair')} on this Mac, then ${color.cyan('devbridge pair')} on the PC.`);
-    if (cfg.token) {
-      console.log('PCs with devbridge 0.6 can still pair with the shared token (removed in 0.8):');
-      for (const a of addrs.length ? addrs : ['<mac-ip>']) {
-        console.log(color.cyan(`  ${pairCommand(a, cfg.token, boundPort)}`));
-      }
-    }
     macName().then((name) => bonjour.start({ port: boundPort, agentId: cfg.agentId, macName: name }));
   });
   const stopWatching = watchStalls({ during: () => (runStep ? `run step "${runStep}"` : '') });

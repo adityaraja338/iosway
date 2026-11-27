@@ -86,9 +86,9 @@ describe('expo-cng: first run', () => {
   test('an unreachable Metro is only a warning', () => {
     const warns = first.events.filter((e) => e.t === 'warn').map((e) => e.msg);
     assert.ok(warns.some((m) => m.includes(metro.url)), `warnings were: ${JSON.stringify(warns)}`);
-    // It names the port to open in Windows Firewall.
+    // It names the port to open in the firewall.
     const port = new URL(metro.url).port;
-    assert.ok(warns.some((m) => m.includes(`is port ${port} allowed in Windows Firewall`)), `warnings were: ${JSON.stringify(warns)}`);
+    assert.ok(warns.some((m) => m.includes(`is port ${port} allowed through your computer's firewall`)), `warnings were: ${JSON.stringify(warns)}`);
     assert.equal(first.done.ok, true);
   });
 });

@@ -9,7 +9,7 @@
 //   becomes the active one by itself when the active PC isn't connected;
 //   otherwise it gets 403 in-use (or takes over with POST /pair { force }).
 // - Migration: an existing client.json { id, name, pairedAt } (0.6) becomes one
-//   PC, via "shared", active. Throughout 0.7.x client.json is also written
+//   PC, via "shared", active. client.json is still written
 //   (the active PC), so an agent downgraded to 0.6 still knows its PC.
 //
 // "Connected": a PC is connected while it has a /session open (tracked here)
@@ -25,7 +25,7 @@ import path from 'node:path';
 import { HEARTBEAT_TIMEOUT_MS, PROTOCOL, PROTOCOL_HEADER, VERSION, heartbeat } from '../common.js';
 import * as awake from './awake.js';
 import { writeStatus } from './runtime.js';
-import { agentHome, newToken, removeSharedToken } from './state.js';
+import { agentHome, newToken } from './state.js';
 import * as tunnel from './tunnel.js';
 
 export const MAX_PCS = 16;
@@ -38,7 +38,7 @@ const log = (msg) => console.log(`[${new Date().toISOString()}] clients: ${msg}`
 
 export const UNPAIRED_REASON = 'This PC was unpaired on the Mac. Pair again: devbridge pair';
 const NOT_PAIRED = 'This PC isn\'t paired with this Mac. Pair again: devbridge pair';
-const PAIRS_WITH_CODE = 'This Mac pairs with a code now. Install devbridge 0.7 on this PC and run devbridge pair.';
+const PAIRS_WITH_CODE = 'This Mac pairs with a code now. Install devbridge 0.8 on this PC and run devbridge pair.';
 const OTHER_PCS_TOKEN = 'This token belongs to another PC. Pair again: devbridge pair';
 const OLD_PC = 'This PC runs an older devbridge. Update devbridge on this PC and run "devbridge pair" again.';
 
@@ -176,20 +176,14 @@ process.once('exit', () => { if (dirty) save(); });
 const find = (id) => db.pcs.find((pc) => pc.id === id) || null;
 const activeRecord = () => find(db.active);
 
-// The shared token (agent.json `token`); the server sets it at start.
-let sharedToken = null;
-export function setSharedToken(token) { sharedToken = token || null; }
-
 // Set by the server at start: only the agent writes the status file (a
 // devbridge-host command that edits clients.json must not).
 let serving = false;
-export function startServing({ sharedToken: token } = {}) {
+export function startServing() {
   serving = true;
-  setSharedToken(token);
   if (migrationNote) log(migrationNote);
   migrationNote = null;
 }
-export const hasSharedToken = () => Boolean(sharedToken);
 
 // ---- connections, per PC -----------------------------------------------------
 
@@ -216,12 +210,11 @@ export function reportConnected() {
 }
 
 // Closes a PC's /session and /tunnel with `code`, and destroys its other
-// sockets a moment later (so the close message arrives first). With `via`,
-// only the connections that authenticated that way.
-function disconnect(id, code, reason, { via } = {}) {
+// sockets a moment later (so the close message arrives first).
+function disconnect(id, code, reason) {
   const c = conns.get(id);
-  const sessions = c ? [...c.sessions].filter((s) => !via || s.via === via) : [];
-  const sockets = c ? [...c.sockets].filter(([, v]) => !via || v === via).map(([s]) => s) : [];
+  const sessions = c ? [...c.sessions] : [];
+  const sockets = c ? [...c.sockets.keys()] : [];
   if (c) {
     for (const s of sessions) c.sessions.delete(s);
     for (const s of sockets) { c.sockets.delete(s); owner.delete(s); }
@@ -229,9 +222,7 @@ function disconnect(id, code, reason, { via } = {}) {
   for (const s of sessions) {
     try { s.ws.close(code, reason.slice(0, 120)); } catch { /* closing */ }
   }
-  if (!via || sockets.length || sessions.length) {
-    try { tunnel.closeFor(id, code, reason.slice(0, 120)); } catch { /* no tunnel */ }
-  }
+  try { tunnel.closeFor(id, code, reason.slice(0, 120)); } catch { /* no tunnel */ }
   // A socket another PC used in the meantime (a keep-alive connection) is now its.
   if (sockets.length) setTimeout(() => { for (const socket of sockets) if (!owner.has(socket)) socket.destroy(); }, 300).unref();
   reportConnected();
@@ -240,7 +231,7 @@ function disconnect(id, code, reason, { via } = {}) {
 
 // Remember a connection, so it can be cut when its PC goes away, is replaced
 // or is unpaired. `clientId` is the PC (the active one when left out); `via`
-// is how it authenticated ("pc" or "shared"), for revokeShared(). A
+// is how it authenticated (always "pc" since 0.8). A
 // keep-alive socket belongs to the PC whose request came on it last.
 const owner = new WeakMap(); // socket -> clientId
 export function track(socket, clientId = db.active, via = 'pc') {
@@ -330,12 +321,6 @@ function sameHash(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-function sameToken(given, expected) {
-  if (!given || !expected) return false;
-  // Hash both, so the comparison is constant time whatever the lengths.
-  return crypto.timingSafeEqual(crypto.createHash('sha256').update(given).digest(), crypto.createHash('sha256').update(expected).digest());
-}
-
 // The record whose own token (or, during its grace, previous token) this is.
 function recordForToken(token) {
   const h = hashToken(token);
@@ -352,26 +337,20 @@ function recordForToken(token) {
 
 // Steps 4 to 6 of the order of checks (docs/protocol.md): the bearer token,
 // then the client id. Returns { client: { id, name, via }, record, via }, where
-// `via` is "pc" (the PC's own token) or "shared" (the shared token; `record`
-// may then be null). Throws an HttpError (401, or 403 other-client).
+// `via` is "pc" (the PC's own token; the 0.6 shared token went in 0.8).
+// Throws an HttpError (401, or 403 other-client).
 export function authenticate(req) {
   const token = bearer(req);
-  let via = null;
-  let record = null;
-  if (token) {
-    record = recordForToken(token);
-    if (record) via = 'pc';
-    else if (sameToken(token, sharedToken)) via = 'shared';
-  }
-  if (!via) {
-    const oldClient = req.headers[PROTOCOL_HEADER] === undefined && !sharedToken;
+  const record = token ? recordForToken(token) : null;
+  if (!record) {
+    const oldClient = req.headers[PROTOCOL_HEADER] === undefined;
     throw new HttpError(401, oldClient ? PAIRS_WITH_CODE : NOT_PAIRED);
   }
+  const via = 'pc';
   const header = clientOf(req);
   if (!header) throw new HttpError(403, OLD_PC, { code: 'other-client' });
-  if (via === 'pc' && header.id !== record.id) throw new HttpError(401, OTHER_PCS_TOKEN);
-  if (via === 'shared') record = find(header.id);
-  if (record) touch(record, header.name);
+  if (header.id !== record.id) throw new HttpError(401, OTHER_PCS_TOKEN);
+  touch(record, header.name);
   return { client: { ...header, via }, record, via };
 }
 
@@ -495,21 +474,9 @@ export function pairWithCode(client) {
   return { ...issued, previous: previous?.name || null };
 }
 
-// POST /token/rotate. Through the shared token: the PC's first own token.
-// Through its own token: a new one, and the old one stays valid for 7 days.
+// POST /token/rotate: a new token, and the old one stays valid for 7 days.
 // Returns { token, issuedAt }.
-export function rotate(client, via = client.via) {
-  if (via !== 'pc') {
-    // The shared token doesn't say which PC is calling: anyone who has it can
-    // claim any client id. So it only gets a PC its first own token; a PC that
-    // already has one keeps it (else a second client could lock it out and take
-    // its identity). A PC that went back to the shared token (re-paired by the
-    // Node CLI, say) keeps working on it.
-    if (find(client.id)?.tokenHash) {
-      throw new HttpError(409, 'This PC already has its own token for the Mac. Pair again with a code to get a new one: devbridge pair', { code: 'has-own-token' });
-    }
-    return issueToken(client, 'shared');
-  }
+export function rotate(client) {
   const rec = find(client.id);
   const token = newToken();
   rec.prevTokenHash = rec.tokenHash;
@@ -546,15 +513,5 @@ export function publicRecord(pc, extra = {}) {
     id: pc.id, name: pc.name, via: pc.via, pairedAt: pc.pairedAt, lastSeenAt: pc.lastSeenAt,
     tokenIssuedAt: pc.tokenIssuedAt, ownToken: Boolean(pc.tokenHash), ...extra,
   };
-}
-
-// Deletes the shared token (agent.json and memory). PCs still on it get 401
-// from now on, and 4001 on the connections they have open. True when there was one.
-export function revokeShared() {
-  const had = removeSharedToken() || Boolean(sharedToken);
-  sharedToken = null;
-  for (const id of conns.keys()) disconnect(id, 4001, UNPAIRED_REASON, { via: 'shared' });
-  if (had) log('the shared token was revoked');
-  return had;
 }
 

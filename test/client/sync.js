@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import * as tar from 'tar';
-import { IGNORE_ANYWHERE, IGNORE_AT_ROOT, globToRegExp, mapLimit, sha1, sha1File } from '../common.js';
+import { IGNORE_ANYWHERE, IGNORE_AT_ROOT, globToRegExp, mapLimit, sha1, sha1File } from '../../src/common.js';
 import { configDir } from './config.js';
 import { request, requestJson } from './http.js';
 

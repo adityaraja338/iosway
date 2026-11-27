@@ -40,7 +40,10 @@ const NO_BROWSER: &str = "The browser window was removed in devbridge 0.6. Use t
 
 /// Where the window was looked for and how to get it.
 fn missing_exe(looked: &[PathBuf]) -> Error {
-    let mut msg = format!("The simulator window ({}) isn't installed.", view_exe_name());
+    let mut msg = format!(
+        "The simulator window ({}) isn't installed.",
+        view_exe_name()
+    );
     for p in looked {
         msg.push_str(&format!("\n  Not found: {}", p.display()));
     }
@@ -273,15 +276,21 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     }
 
     let viewer = viewer_args(&plan, p.value("quality"));
-    let couldnt = |e: std::io::Error| Error::Other(format!("Couldn't start {}: {e}", exe.display()));
+    let couldnt =
+        |e: std::io::Error| Error::Other(format!("Couldn't start {}: {e}", exe.display()));
     #[cfg(windows)]
     platform::spawn_detached(&exe, &viewer, None).map_err(couldnt)?;
     // Off Windows a window that can't start has nowhere to say so but stderr.
     #[cfg(not(windows))]
     {
         let log = store.dir().join("view.log");
-        if let Some(why) = platform::spawn_watched(&exe, &viewer, &log, Duration::from_millis(1500)).map_err(couldnt)? {
-            return Err(Error::Other(format!("The simulator window couldn't start: {why}\n  Full output: {}", log.display())));
+        if let Some(why) = platform::spawn_watched(&exe, &viewer, &log, Duration::from_millis(1500))
+            .map_err(couldnt)?
+        {
+            return Err(Error::Other(format!(
+                "The simulator window couldn't start: {why}\n  Full output: {}",
+                log.display()
+            )));
         }
     }
     match &plan.label {
@@ -442,7 +451,14 @@ mod tests {
 
     #[test]
     fn view_exe_name_per_os() {
-        assert_eq!(view_exe_name(), if cfg!(windows) { "devbridge-view.exe" } else { "devbridge-view" });
+        assert_eq!(
+            view_exe_name(),
+            if cfg!(windows) {
+                "devbridge-view.exe"
+            } else {
+                "devbridge-view"
+            }
+        );
     }
 
     #[test]
@@ -461,8 +477,15 @@ mod tests {
         );
 
         let e = find_exe(&c).unwrap_err().to_string();
-        assert!(e.starts_with(&format!("The simulator window ({}) isn't installed.", view_exe_name())));
-        assert!(e.contains(if cfg!(windows) { "install.ps1 | iex" } else { "cargo build --release -p devbridge-view" }));
+        assert!(e.starts_with(&format!(
+            "The simulator window ({}) isn't installed.",
+            view_exe_name()
+        )));
+        assert!(e.contains(if cfg!(windows) {
+            "install.ps1 | iex"
+        } else {
+            "cargo build --release -p devbridge-view"
+        }));
         assert!(e.contains(&override_exe.display().to_string()));
 
         std::fs::write(next_to.join(view_exe_name()), b"").unwrap();

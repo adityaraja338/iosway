@@ -162,6 +162,17 @@ test('DEVBRIDGE_EXTRA_PATH from the calling shell carries into the plist', () =>
   assert.equal(envVars(xml).DEVBRIDGE_EXTRA_PATH, extra);
 });
 
+test('install again keeps the plist\'s DEVBRIDGE_TUNNEL_PORT_OFFSET and EXTRA_PATH unless the shell sets them', () => {
+  const box = sandbox({ DEVBRIDGE_TUNNEL_PORT_OFFSET: '10000', DEVBRIDGE_EXTRA_PATH: '/a & b' });
+  assert.equal(box.run('install').status, 0);
+  delete box.env.DEVBRIDGE_TUNNEL_PORT_OFFSET;
+  box.env.DEVBRIDGE_EXTRA_PATH = '/new';
+  assert.equal(box.run('install').status, 0);
+  const env = envVars(fs.readFileSync(box.plist, 'utf8'));
+  assert.equal(env.DEVBRIDGE_TUNNEL_PORT_OFFSET, '10000');
+  assert.equal(env.DEVBRIDGE_EXTRA_PATH, '/new');
+});
+
 test('install rejects a port that is not a number', () => {
   const box = sandbox();
   assert.equal(box.run('install', '--port', 'abc').status, 64);

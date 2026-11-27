@@ -1,6 +1,6 @@
 // The Mac-local admin API, /admin/* (docs/protocol.md, "Mac-local admin API";
 // not part of the client protocol). Used by `devbridge-host pair`, `pcs`,
-// `unpair` and `token --revoke` while the agent runs.
+// `unpair` while the agent runs.
 // - The socket must come from 127.0.0.1 or ::1 (else 403), and
 //   `authorization: Bearer <adminToken>` (agent.json) must match (else 401).
 // - POST /admin/pairing { seconds? } → { code, expiresAt, attemptsLeft }
@@ -8,7 +8,6 @@
 // - DELETE /admin/pairing → closes the window
 // - GET /admin/pcs → { pcs: [{ ..., active, connected, tunnel }] }
 // - DELETE /admin/pcs/:id → unpairs one PC (4001, sockets destroyed, tunnel closed)
-// - POST /admin/token/revoke → deletes the shared token
 import crypto from 'node:crypto';
 import * as clients from './clients.js';
 import * as pairing from './pairing.js';
@@ -81,7 +80,6 @@ export async function handle(req, res, { url = new URL(req.url, 'http://agent'),
       if (!removed) return send(res, 404, { error: `No paired PC has the id ${pc[1]}.` });
       return send(res, 200, { ok: true, pc: clients.publicRecord(removed) });
     }
-    if (route === 'POST /admin/token/revoke') return send(res, 200, { ok: true, revoked: clients.revokeShared() });
     return send(res, 404, { error: `No route ${route}` });
   } catch (err) {
     return send(res, err.status || 500, { error: err.message, ...(err.body || {}) });

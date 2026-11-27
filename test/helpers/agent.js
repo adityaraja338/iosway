@@ -21,11 +21,11 @@ const fakesDir = path.join(testDir, 'fakes');
 http.globalAgent = new http.Agent({ keepAlive: false });
 
 // Options:
-// - sharedToken: an agent.json with a shared token, as on a Mac upgraded from
-//   0.6 (default true: the Node client pairs with it). false: a fresh install.
+// - sharedToken: an agent.json with a 0.6 shared token (which 0.8 deletes at
+//   start). Default false: a fresh install.
 // - env: more environment for the agent (DEVBRIDGE_PAIRING_MS, ...).
 // - files: { name: object } written as JSON into the agent's folder first (client.json, ...).
-export async function startTestAgent({ sharedToken = true, env = {}, files = {} } = {}) {
+export async function startTestAgent({ sharedToken = false, env = {}, files = {} } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-test-'));
   const fakeLog = path.join(tmp, 'fake-calls.jsonl');
   // Must be set before the agent and client modules are imported: they read it once.
@@ -78,14 +78,13 @@ export async function startTestAgent({ sharedToken = true, env = {}, files = {} 
     agentJson,
     client,
     agentHome: path.join(tmp, 'agent'),
-    // The way "devbridge pair" does it: health, pair, info, then save the config.
-    async pair({ clientId = client.config.newClientId(), force = false } = {}) {
-      const cfg = { host: '127.0.0.1', port, token, clientId };
-      await client.http.requestJson(cfg, 'GET', '/health');
-      await client.http.requestJson(cfg, 'POST', '/pair', { json: { force } });
-      await client.http.requestJson(cfg, 'GET', '/info');
-      client.config.saveConfig(cfg);
-      return cfg;
+    // Pairs a PC with a code and saves its config (the test client's
+    // config.json), as "devbridge pair" does.
+    async pair({ clientId = client.config.newClientId(), force = false, name = 'PC-TEST' } = {}) {
+      const r = await this.pairWithCode({ clientId, name, force });
+      if (r.status !== 200) throw new Error(`pairing answered ${r.status}: ${JSON.stringify(r.body)}`);
+      client.config.saveConfig(r.cfg);
+      return r.cfg;
     },
     // A Mac-local admin call: { status, body }.
     admin(method, pathname, json) {
@@ -164,9 +163,9 @@ export function api(port, method, pathname, { headers = {}, json } = {}) {
 
 async function clientModules() {
   return {
-    config: await import('../../src/client/config.js'),
-    http: await import('../../src/client/http.js'),
-    sync: await import('../../src/client/sync.js'),
+    config: await import('../client/config.js'),
+    http: await import('../client/http.js'),
+    sync: await import('../client/sync.js'),
   };
 }
 

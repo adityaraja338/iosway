@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn openh264_checksum_mismatch_rejected() {
         let dir = std::env::temp_dir().join(format!("devbridge-oh264-test-{}", std::process::id()));
-        let err = save_checked(&dir, b"not the library", BUILD.1).err().expect("rejected");
+        let err = save_checked(&dir, b"not the library", BUILD.1).expect_err("rejected");
         assert!(err.starts_with("openh264 download failed: checksum mismatch"), "{err}");
         assert!(!dir.join(BUILD.0).exists());
     }

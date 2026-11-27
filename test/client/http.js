@@ -1,7 +1,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
-import { VERSION } from '../common.js';
+import { VERSION } from '../../src/common.js';
 
 // The protocol this (deprecated) Node client speaks. It sends no
 // x-devbridge-protocol header, so a 0.7 agent treats it as protocol 1, exactly

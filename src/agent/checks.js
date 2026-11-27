@@ -224,7 +224,7 @@ export const CHECKS = [
       if (major < MIN_NODE) return { ok: false, detail: `Node ${process.versions.node} is too old; devbridge-host needs Node ${MIN_NODE} or later.` };
       return { ok: true, detail: `Node ${process.versions.node}` };
     },
-    manual: 'Update Node: brew upgrade node',
+    manual: 'Update Node: brew upgrade node, or install the latest LTS from nodejs.org',
   },
   {
     id: 'xcode-app',
