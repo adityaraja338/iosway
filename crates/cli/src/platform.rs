@@ -143,6 +143,53 @@ fn keep_std_handles_to_ourselves() {
 
 #[cfg(not(windows))]
 fn detach(cmd: &mut Command) -> io::Result<u32> {
+    let child = detach_child(cmd)?;
+    let pid = child.id();
+    reap(child);
+    Ok(pid)
+}
+
+// Reaps it if it exits while this process still runs, so it doesn't stay
+// a zombie (which `pid_alive` would count as gone anyway).
+#[cfg(not(windows))]
+fn reap(mut child: std::process::Child) {
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+}
+
+/// Like `spawn_detached`, but its stderr goes to `log` and it is watched for
+/// `wait`: if it exits with an error by then, gives its last stderr line (or
+/// its exit status), so a window that couldn't start (no display, no GPU) is
+/// reported instead of silently gone. Unix only (Windows' window shows its
+/// own error box).
+#[cfg(not(windows))]
+pub fn spawn_watched(exe: &Path, args: &[impl AsRef<OsStr>], log: &Path, wait: std::time::Duration) -> io::Result<Option<String>> {
+    let mut cmd = Command::new(exe);
+    cmd.args(args);
+    quiet(&mut cmd);
+    if let Ok(f) = std::fs::File::create(log) {
+        cmd.stderr(f);
+    }
+    let mut child = detach_child(&mut cmd)?;
+    let until = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < until {
+        if let Some(status) = child.try_wait()? {
+            if status.success() {
+                return Ok(None);
+            }
+            let text = std::fs::read_to_string(log).unwrap_or_default();
+            let last = text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string());
+            return Ok(Some(last.unwrap_or_else(|| format!("it exited ({status})"))));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    reap(child);
+    Ok(None)
+}
+
+#[cfg(not(windows))]
+fn detach_child(cmd: &mut Command) -> io::Result<std::process::Child> {
     use std::os::unix::process::CommandExt;
     extern "C" {
         fn setsid() -> i32;
@@ -158,14 +205,7 @@ fn detach(cmd: &mut Command) -> io::Result<u32> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn()?;
-    let pid = child.id();
-    // Reaps it if it exits while this process still runs, so it doesn't stay
-    // a zombie (which `pid_alive` would count as gone anyway).
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(pid)
+    cmd.spawn()
 }
 
 /// Ends a process (`devbridge tunnel stop`, after the helper ignored `stop`
@@ -234,5 +274,24 @@ mod tests {
         kill(pid).unwrap();
         child.wait().unwrap();
         assert!(!pid_alive(pid));
+    }
+
+    // A window that dies at start (no display, no GPU) says why instead of the
+    // CLI claiming it opened.
+    #[cfg(unix)]
+    #[test]
+    fn an_early_exit_is_reported_with_its_stderr() {
+        let dir = std::env::temp_dir().join(format!("devbridge-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("view.log");
+        let sh = Path::new("/bin/sh");
+        let wait = std::time::Duration::from_secs(2);
+        let failed = spawn_watched(sh, &["-c", "echo no display >&2; exit 1"], &log, wait).unwrap();
+        assert_eq!(failed.as_deref(), Some("no display"));
+        assert_eq!(spawn_watched(sh, &["-c", "exit 0"], &log, wait).unwrap(), None);
+        let t = std::time::Instant::now();
+        assert_eq!(spawn_watched(sh, &["-c", "sleep 5"], &log, std::time::Duration::from_millis(300)).unwrap(), None);
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -272,8 +272,18 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         }
     }
 
-    platform::spawn_detached(&exe, &viewer_args(&plan, p.value("quality")), None)
-        .map_err(|e| Error::Other(format!("Couldn't start {}: {e}", exe.display())))?;
+    let viewer = viewer_args(&plan, p.value("quality"));
+    let couldnt = |e: std::io::Error| Error::Other(format!("Couldn't start {}: {e}", exe.display()));
+    #[cfg(windows)]
+    platform::spawn_detached(&exe, &viewer, None).map_err(couldnt)?;
+    // Off Windows a window that can't start has nowhere to say so but stderr.
+    #[cfg(not(windows))]
+    {
+        let log = store.dir().join("view.log");
+        if let Some(why) = platform::spawn_watched(&exe, &viewer, &log, Duration::from_millis(1500)).map_err(couldnt)? {
+            return Err(Error::Other(format!("The simulator window couldn't start: {why}\n  Full output: {}", log.display())));
+        }
+    }
     match &plan.label {
         Some(l) => out::ok(format!("Opened the simulator window ({l}).")),
         None => out::ok("Opened the simulator window."),
