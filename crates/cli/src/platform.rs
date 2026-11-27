@@ -1,7 +1,7 @@
 //! The few OS calls the CLI needs: the console, process checks, detached
 //! processes (the window and the tunnel helper) and ending a process. Each has
-//! a Unix version too: the CLI builds and tests on Linux, where `view` says the
-//! window is Windows-only but the tunnel helper runs (Linux e2e).
+//! a Unix version too: the CLI runs on Linux and macOS, where `view` starts the
+//! winit window and the tunnel helper runs (Linux e2e).
 
 use std::ffi::OsStr;
 use std::io;
@@ -88,7 +88,7 @@ fn quiet(cmd: &mut Command) -> &mut Command {
 /// Starts `exe` with `args`, detached from this console (DETACHED_PROCESS and a
 /// new process group) with no stdio, and doesn't wait: Node's
 /// `spawn(exe, args, { detached: true, stdio: 'ignore' }).unref()`. On Unix: its
-/// own process group (`process_group(0)`) and null stdio. `cwd`: its working
+/// own session (`setsid`) and null stdio. `cwd`: its working
 /// folder (else this one's). Gives its pid.
 pub fn spawn_detached(
     exe: &Path,
@@ -144,7 +144,21 @@ fn keep_std_handles_to_ourselves() {
 #[cfg(not(windows))]
 fn detach(cmd: &mut Command) -> io::Result<u32> {
     use std::os::unix::process::CommandExt;
-    let mut child = cmd.process_group(0).spawn()?;
+    extern "C" {
+        fn setsid() -> i32;
+    }
+    // Its own session: no controlling terminal, so closing the terminal (SIGHUP)
+    // doesn't take the window or the tunnel helper with it.
+    // SAFETY: setsid is async-signal-safe, as pre_exec requires.
+    unsafe {
+        cmd.pre_exec(|| {
+            if setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
     let pid = child.id();
     // Reaps it if it exits while this process still runs, so it doesn't stay
     // a zombie (which `pid_alive` would count as gone anyway).

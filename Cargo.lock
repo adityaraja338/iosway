@@ -468,6 +468,7 @@ dependencies = [
  "embed-resource",
  "futures-util",
  "glyphon",
+ "libloading",
  "reqwest",
  "serde_json",
  "tokio",
