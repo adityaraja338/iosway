@@ -2,7 +2,7 @@
 // fake Mac tools in test/fakes/. Each run is a child process (modules read
 // DEVBRIDGE_HOME and HOME at import), with its own fake state and call log.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -429,4 +429,22 @@ test('cocoapods with gem --user-install when brew is missing', async () => {
   assert.ok(calls.some((c) => c.cmd === 'gem' && c.args.join(' ') === 'install --user-install cocoapods'), calls.map((c) => c.cmd).join(' '));
   assert.deepEqual(sudoCalls(calls), [], 'no admin password');
   assert.ok(extraPath(m).includes('/Users/adi/.gem/ruby/2.6.0/bin'), 'the gem bin folder is on the agent\'s PATH');
+});
+
+// ---- install-host.sh ------------------------------------------------------------
+
+test('install.sh equals install-host.sh (old links keep working)', () => {
+  const root = path.resolve(here, '..');
+  assert.ok(fs.readFileSync(path.join(root, 'install.sh')).equals(fs.readFileSync(path.join(root, 'install-host.sh'))));
+});
+
+test('install-host.sh --dry-run with no node: Node, npm, setup, pair, in order', { skip: process.platform !== 'darwin' && 'macOS script' }, () => {
+  const r = spawnSync('/bin/bash', [path.resolve(here, '..', 'install-host.sh'), '--dry-run'], {
+    encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmpRoot, NO_COLOR: '1', DEVBRIDGE_NO_BREW: '1' },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const want = ['Installing Node.js', 'npm i -g devbridge-host', 'devbridge-host setup', 'devbridge-host pair'];
+  const at = want.map((s) => r.stdout.indexOf(s));
+  assert.ok(at.every((i) => i >= 0), r.stdout);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, r.stdout);
 });
