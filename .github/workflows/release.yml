@@ -5,13 +5,12 @@ name: Release
 # devbridge-view.exe) and the macOS and Linux client tarballs, then test, npm
 # pack, publish devbridge-host to npm (with the NPM_TOKEN secret), create the
 # GitHub release with the tgz, the install scripts, the client archives and
-# their .sha256 files, and update the devbridge-host formula in
-# adityaraja338/homebrew-devbridge.
+# their .sha256 files.
 #
 # The release job runs on Ubuntu: nothing there needs a Mac (tests use fake Mac
 # tools, npm pack and gh are platform independent, and the sha256 is computed
 # by Node), and Linux runners start faster and cost a tenth of macOS minutes.
-# The formula itself is exercised on macOS by the CI workflow's macos-agent job.
+# The host itself is exercised on macOS by the CI workflow's macos-agent job.
 
 on:
   push:
@@ -133,7 +132,6 @@ jobs:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Secrets can't be read in `if:`, so expose whether they exist.
-      HAS_TAP_TOKEN: ${{ secrets.TAP_TOKEN != '' }}
       HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +196,7 @@ jobs:
 
       - name: GitHub release
         run: |
-          ASSETS=("$TGZ" install-host.sh install.sh install-client.sh packaging/windows/install.ps1 dist/*)
+          ASSETS=("$TGZ" install-host.sh install-client.sh packaging/windows/install.ps1 dist/*)
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG exists; replacing its assets."
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
@@ -206,42 +204,3 @@ jobs:
             gh release create "$TAG" "${ASSETS[@]}" --title "devbridge $VERSION" --generate-notes
           fi
 
-      - name: Render the formula
-        run: |
-          node scripts/render-formula.mjs \
-            "https://github.com/adityaraja338/devbridge/releases/download/$TAG/$TGZ" \
-            "$TGZ" devbridge-host.rb
-          cat devbridge-host.rb
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: devbridge-host-formula
-          path: devbridge-host.rb
-
-      - name: No TAP_TOKEN, so the tap isn't updated
-        if: env.HAS_TAP_TOKEN != 'true'
-        run: echo "::warning::The TAP_TOKEN secret isn't set, so adityaraja338/homebrew-devbridge wasn't updated. Copy the devbridge-host-formula artifact to Formula/devbridge-host.rb in the tap by hand."
-
-      - name: Check out the tap
-        if: env.HAS_TAP_TOKEN == 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: adityaraja338/homebrew-devbridge
-          token: ${{ secrets.TAP_TOKEN }}
-          path: tap
-
-      - name: Update the tap
-        if: env.HAS_TAP_TOKEN == 'true'
-        working-directory: tap
-        run: |
-          mkdir -p Formula
-          cp ../devbridge-host.rb Formula/devbridge-host.rb
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/devbridge-host.rb
-          if git diff --cached --quiet; then
-            echo "The tap already has this formula."
-          else
-            git commit -m "devbridge-host $VERSION"
-            git push
-          fi

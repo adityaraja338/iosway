@@ -116,12 +116,12 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [gui] Dev server status (Metro on 8081 for Expo), with an optional "Start Metro" for the selected project.
 - [ ] [gui] Backend ports to tunnel (`reverse`), as a list.
 - [ ] [gui] "Copy diagnostics": versions, doctor results and recent logs from both machines in one bundle.
-- [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`devbridge-agent clean`).
+- [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`devbridge-host clean`).
 - [ ] [installer] Tauri's MSI/NSIS built in CI, signed exes, Windows Firewall rule added where still needed, auto-update, "Add the CLI to PATH" option. Published on winget.
 - [x] [gui] Retire the Node client (`src/client/`, the Windows half of `src/cli.js`). Done in 0.8: the CLI is gone; `test/client/` is the npm tests' driver.
 - [ ] [setup] Install Xcode for the user (`setup` only says to get it from the App Store today). Moved from M1.
 - [ ] [setup] Offer to turn on automatic login, where FileVault allows it (`doctor` only warns today). Moved from M1.
-- [ ] [setup] Delete old simulator runtimes in `devbridge-agent clean` (today: Xcode > Settings > Components). Moved from M1.
+- [ ] [setup] Delete old simulator runtimes in `devbridge-host clean` (today: Xcode > Settings > Components). Moved from M1.
 - [x] [packaging] Publish to npm: `devbridge-host` (0.8, release.yml with the NPM_TOKEN secret).
 
 ## M5. AI agents drive the simulator

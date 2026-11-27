@@ -7,7 +7,6 @@
 # official installer from nodejs.org: one admin password prompt), then
 # `npm i -g devbridge-host`, runs `devbridge-host setup` (which also starts the
 # agent at every login) and shows a pairing code for your computer. Safe to run again.
-# install.sh is the same file, for old links.
 #
 # Options:
 #   --dry-run           print the steps, change nothing
@@ -106,19 +105,8 @@ main() {
   fi
 
   step "devbridge-host"
-  # Installed with Homebrew by the old install.sh: npm would clash with brew's
-  # bin link and make a second install, so upgrade the formula instead.
-  local formula=""
-  if [ "${DEVBRIDGE_NO_BREW:-}" != "1" ] && command -v brew >/dev/null 2>&1; then
-    for f in devbridge-host devbridge-agent; do
-      if brew list --formula "$f" >/dev/null 2>&1; then formula="$f"; break; fi
-    done
-  fi
-  if [ -n "$formula" ]; then
-    echo "devbridge-host came from Homebrew ($formula), so Homebrew updates it."
-    run brew upgrade "$formula" </dev/null || true
   # The .pkg's global folder (/usr/local) belongs to root; Homebrew's is yours.
-  elif [ "$DRY_RUN" = 0 ] && [ ! -w "$(npm prefix -g)/lib" ]; then
+  if [ "$DRY_RUN" = 0 ] && [ ! -w "$(npm prefix -g)/lib" ]; then
     run sudo npm i -g "$PACKAGE"
   else
     run npm i -g "$PACKAGE"

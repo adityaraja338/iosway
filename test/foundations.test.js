@@ -140,12 +140,10 @@ test('paths honour the env overrides', () => {
   assert.equal(paths.LOG_FILE, path.join(tmp, 'agent.log'));
   assert.equal(paths.STATUS_FILE, path.join(home, 'agent-status.json'));
   assert.equal(paths.LAUNCH_AGENTS_DIR, path.join(os.homedir(), 'Library', 'LaunchAgents'));
-  assert.equal(paths.LEGACY_LABEL, 'com.devbridge.agent');
-  assert.deepEqual(paths.BREW_LABELS, ['sh.brew.devbridge-host', 'homebrew.mxcl.devbridge-host', 'sh.brew.devbridge-agent', 'homebrew.mxcl.devbridge-agent']);
+  assert.equal(paths.AGENT_LABEL, 'com.devbridge.agent');
   assert.equal(typeof paths.uid(), 'number');
   if (!process.getuid) assert.equal(paths.uid(), 501);
   assert.equal(paths.isMac(), true, 'fakes on counts as macOS');
-  assert.equal(paths.installedViaBrew(), false);
 });
 
 test('writeStatus merges, debounces and flushes; clearStatus removes the file', async () => {

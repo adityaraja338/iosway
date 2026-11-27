@@ -40,7 +40,6 @@ function sandbox(extraEnv = {}) {
   return {
     env,
     plist: path.join(launchAgents, 'com.devbridge.agent.plist'),
-    brewPlist: path.join(launchAgents, 'sh.brew.devbridge-host.plist'),
     run: (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env, timeout: 30000 }),
     calls: () => {
       try {
@@ -103,41 +102,15 @@ test('install twice boots the old job out first', () => {
   assert.equal(box.run('install').status, 0);
   const r = box.run('install');
   assert.equal(r.status, 0, r.stderr + r.stdout);
-  const subs = box.calls().map((a) => a[0]).filter((s) => s !== 'print'); // print: looking for a brew services agent
+  const subs = box.calls().map((a) => a[0]);
   assert.deepEqual(subs, ['bootout', 'bootstrap', 'bootout', 'bootstrap']);
   assert.deepEqual(programArguments(fs.readFileSync(box.plist, 'utf8')).slice(2), ['serve']);
   assert.ok(box.loaded()['com.devbridge.agent']);
 });
 
-test('install no longer refuses under brew: it stops the brew service, then bootstraps its own', () => {
-  const box = sandbox();
-  fs.mkdirSync(path.dirname(box.brewPlist), { recursive: true });
-  fs.writeFileSync(box.brewPlist, '<plist/>');
-  fs.writeFileSync(box.env.DEVBRIDGE_FAKE_STATE, JSON.stringify({ launchctl: { 'sh.brew.devbridge-host': { domain: 'gui/501', plist: box.brewPlist, pid: 41000 } } }));
-  const r = box.run('install');
-  assert.equal(r.status, 0, r.stderr + r.stdout);
-  const log = fs.readFileSync(box.env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  const steps = log.filter((c) => (c.cmd === 'brew' && c.args[0] === 'services') || (c.cmd === 'launchctl' && c.args[0] === 'bootstrap'))
-    .map((c) => `${c.cmd} ${c.args[0]} ${c.args[1]}`);
-  assert.deepEqual(steps, ['brew services stop', `launchctl bootstrap gui/${process.getuid?.() ?? 501}`]);
-  assert.deepEqual(Object.keys(box.loaded()), ['com.devbridge.agent']);
-});
-
-test('install boots out a brew agent that brew services stop left loaded', () => {
-  const box = sandbox();
-  // brew resolves the formula to sh.brew.devbridge-agent (not started: a warning, exit 0),
-  // while the 0.7 agent runs under homebrew.mxcl.devbridge-agent.
-  fs.writeFileSync(box.env.DEVBRIDGE_FAKE_STATE, JSON.stringify({ launchctl: { 'homebrew.mxcl.devbridge-agent': { domain: 'gui/501', plist: 'x', pid: 41000 } } }));
-  const r = box.run('install');
-  assert.equal(r.status, 0, r.stderr + r.stdout);
-  assert.deepEqual(Object.keys(box.loaded()), ['com.devbridge.agent']);
-});
-
 test('stablePath: a Homebrew Cellar path becomes its opt link, so upgrades keep the plist valid', async () => {
   const { stablePath } = await import('../src/agent/service.js');
   assert.equal(stablePath('/opt/homebrew/Cellar/node/25.1.0/bin/node'), '/opt/homebrew/opt/node/bin/node');
-  assert.equal(stablePath('/usr/local/Cellar/devbridge-host/0.8.0/libexec/lib/node_modules/devbridge-host/bin/devbridge-host.js'),
-    '/usr/local/opt/devbridge-host/libexec/lib/node_modules/devbridge-host/bin/devbridge-host.js');
   assert.equal(stablePath('/Users/adi/.nvm/versions/node/v22.1.0/bin/node'), '/Users/adi/.nvm/versions/node/v22.1.0/bin/node');
 });
 

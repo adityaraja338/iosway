@@ -5,12 +5,10 @@
   "type": "module",
   "bin": {
     "devbridge-host": "bin/devbridge-host.js",
-    "dbh": "bin/devbridge-host.js",
-    "devbridge-agent": "bin/devbridge-agent.js"
+    "dbh": "bin/devbridge-host.js"
   },
   "files": [
     "bin/devbridge-host.js",
-    "bin/devbridge-agent.js",
     "src/agent/",
     "src/common.js",
     "proto/",

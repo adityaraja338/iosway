@@ -136,10 +136,9 @@ export function agentHealth(port = agentPort(), timeoutMs = 1500) {
 export const isAgentHealth = (h) => h?.status === 200 && HOST_NAMES.includes(h.name);
 
 // The version installed on disk now: package.json next to the running bin
-// (process.argv[1], as launchd gave it, so a Homebrew opt link follows upgrades),
-// else next to this module. Read each call; null when unreadable.
+// (process.argv[1], as launchd gave it), else next to this module. Read each call; null when unreadable.
 export function installedVersion() {
-  const fromBin = process.argv[1] && /bin[\\/]devbridge-(host|agent)\.js$/.test(process.argv[1]) ? path.resolve(path.dirname(process.argv[1]), '..') : null;
+  const fromBin = process.argv[1] && /bin[\\/]devbridge-host\.js$/.test(process.argv[1]) ? path.resolve(path.dirname(process.argv[1]), '..') : null;
   const root = fromBin || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   try {
     return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version || null;
@@ -148,7 +147,7 @@ export function installedVersion() {
   }
 }
 
-// After `npm i -g devbridge-host@latest` (or a brew upgrade) the running agent is
+// After `npm i -g devbridge-host@latest` the running agent is
 // old. Every intervalMs, once the installed version differs and the agent is
 // idle, it logs and exits 0; the LaunchAgent (KeepAlive) starts the new one.
 export function watchForUpgrade({ isBusy, exit, intervalMs = 60000 }) {

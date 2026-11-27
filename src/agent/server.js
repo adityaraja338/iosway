@@ -556,7 +556,7 @@ export function startAgent({ port } = {}) {
       console.error(color.red(`The agent could not listen on port ${listenPort}: ${err.message}`));
       process.exit(1);
     }
-    // Only one agent at a time: a second one (brew service plus a manual
+    // Only one agent at a time: a second one (the LaunchAgent plus a manual
     // `serve`, say) leaves quietly; anything else on the port is an error.
     if (isAgentHealth(await agentHealth(listenPort, 2000))) {
       console.log(`Another devbridge-host is already running on port ${listenPort}.`);

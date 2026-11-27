@@ -65,15 +65,14 @@ jobs:
             exit 0
           fi
           git diff --name-only HEAD^1 HEAD | tee changed.txt
-          if grep -Eq '^(packaging/|src/agent/|src/common\.js$|bin/|scripts/|install(-host)?\.sh$|package(-lock)?\.json$|\.github/workflows/ci\.yml$)' changed.txt; then
+          if grep -Eq '^(src/agent/|src/common\.js$|bin/|scripts/|install-host\.sh$|package(-lock)?\.json$|\.github/workflows/ci\.yml$)' changed.txt; then
             echo "agent=true" >> "$GITHUB_OUTPUT"
           else
             echo "agent=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The Homebrew install, as a user gets it, from a local tap: the `npm pack`
-  # tgz stands in for the release asset (file:// url), and the formula is the
-  # same template the release workflow renders.
+  # The host as a user gets it: the `npm pack` tgz, installed globally with npm,
+  # stands in for the registry package.
   macos-agent:
     needs: changes
     if: needs.changes.outputs.agent == 'true'
@@ -83,16 +82,6 @@ jobs:
       run:
         shell: bash # bash -eo pipefail, so `cmd | tee` fails when cmd does
     env:
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
-      HOMEBREW_NO_ENV_HINTS: '1'
-      HOMEBREW_NO_ANALYTICS: '1'
-      # HOMEBREW_NO_INSTALL_FROM_API is deliberately not set: it would make brew
-      # clone all of homebrew/core (not tapped on hosted runners) to resolve
-      # node and cocoapods. A local tap's own formula never comes from the API,
-      # so the API being on doesn't change what is tested here.
-      TAP: local/devbridge
-      FORMULA: local/devbridge/devbridge-host
       AGENT_URL: http://127.0.0.1:7878
     steps:
       - uses: actions/checkout@v4
@@ -118,45 +107,12 @@ jobs:
           shasum -a 256 "$TGZ"
           echo "TGZ=$TGZ" >> "$GITHUB_ENV"
 
-      # --no-git: the tap is a plain folder; nothing here needs its history.
-      - name: Local tap with the rendered formula
+      # setup-node's global prefix belongs to the runner, so no sudo.
+      - name: npm i -g the packed tgz
         run: |
-          brew --version
-          brew tap-new --no-git "$TAP"
-          TAP_DIR="$(brew --repository "$TAP")"
-          mkdir -p "$TAP_DIR/Formula"
-          node scripts/render-formula.mjs "file://$PWD/$TGZ" "$TGZ" "$TAP_DIR/Formula/devbridge-host.rb"
-          cat "$TAP_DIR/Formula/devbridge-host.rb"
-          cp "$TAP_DIR/Formula/devbridge-host.rb" "$OUT/"
-          echo "TAP_DIR=$TAP_DIR" >> "$GITHUB_ENV"
-
-      # brew downloads file:// urls with curl like any other url. The formula has
-      # no bottle, so brew builds it from source without --build-from-source
-      # (which would also be wrong here: node and cocoapods should come as bottles).
-      - name: brew install
-        run: brew install --formula --verbose "$FORMULA"
-
-      - name: brew test
-        run: brew test --verbose "$FORMULA"
-
-      # Advisory in M1: the file:// url and the local tap draw complaints that the
-      # real tap won't have. Read the output; it doesn't fail the job.
-      - name: brew audit (advisory)
-        run: brew audit --strict --formula "$FORMULA" 2>&1 | tee "$OUT/audit.txt" || true
-
-      # std_npm_args decides where the package lands; the LaunchAgent's opt path
-      # and the bin symlink both depend on this exact path.
-      - name: Installed layout and version
-        run: |
-          PREFIX="$(brew --prefix)"
-          ls -l "$PREFIX/opt/devbridge-host/libexec/lib/node_modules/devbridge-host/bin/devbridge-host.js"
-          ls -l "$PREFIX/opt/devbridge-host/bin/"
-          command -v devbridge-host
-          test "$(command -v devbridge-host)" = "$PREFIX/bin/devbridge-host"
-          # The bin starts with `#!/usr/bin/env node`, so it runs under the first node
-          # on PATH (setup-node's here, not necessarily brew's). Print both.
-          head -1 "$PREFIX/bin/devbridge-host"
-          echo "node on PATH: $(command -v node) $(node --version); brew node: $("$(brew --prefix node)/bin/node" --version)"
+          npm i -g "./$TGZ"
+          hash -r
+          test "$(command -v devbridge-host)" = "$(npm prefix -g)/bin/devbridge-host"
           GOT="$(devbridge-host --version)"
           echo "devbridge-host --version: $GOT (package.json: $VERSION)"
           test "$GOT" = "$VERSION"
@@ -191,8 +147,8 @@ jobs:
         run: devbridge-host doctor --json | tee "$OUT/doctor.json" || true
 
       # ---- the LaunchAgent ------------------------------------------------------
-      # Since 0.8 the formula has no service: `devbridge-host install` (which
-      # setup runs) writes the com.devbridge.agent LaunchAgent for every install.
+      # `devbridge-host install` (which setup runs) writes the
+      # com.devbridge.agent LaunchAgent.
       # continue-on-error on this group: whether a hosted runner's launchd GUI
       # domain (gui/<uid>) behaves like a logged-in Mac's is unproven. Failures
       # show as warnings on the run; read them.
@@ -236,8 +192,8 @@ jobs:
           cp "$PLIST" "$OUT/"
           ! grep -q '<key>SuccessfulExit</key>' "$PLIST"
           grep -q "$HOME/Library/Logs/devbridge-agent.log" "$PLIST"
-          # The opt path, not a Cellar/<version> one, so brew upgrade keeps it valid.
-          grep -q '/opt/devbridge-host/' "$PLIST"
+          # The globally installed bin, not this checkout's.
+          grep -q "$(npm prefix -g)/lib/node_modules/devbridge-host/bin/devbridge-host.js" "$PLIST"
 
       # Not continue-on-error: one agent at a time is a hard rule. If the service
       # didn't come up, a foreground `serve` stands in as the first agent.
@@ -293,7 +249,7 @@ jobs:
           DEVBRIDGE_NO_SETUP: '1'
           DEVBRIDGE_NO_BREW: '1'
         run: |
-          brew uninstall --formula "$FORMULA"
+          npm uninstall -g devbridge-host
           bash install-host.sh
           hash -r
           command -v devbridge-host

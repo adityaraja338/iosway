@@ -10,16 +10,16 @@ Expo is the only supported framework today. The project is young, so bug reports
 |---|---|
 | `src/agent/` | The Mac agent: HTTP and WebSocket server, sync, native builds, simulator control, live view. Since 0.7 also `clients.js` (the paired PCs and their tokens), `pairing.js` (the pairing code), `admin.js` (the Mac-local admin API), `tunnel.js` (the tunnel) and `bonjour.js` (advertising with `dns-sd`) |
 | `src/agent/cli.js` | The `devbridge-host` command. Its subcommands live next to it: `setup.js` (setup and doctor), `checks.js` (what they check), `service.js` (`install`/`uninstall`), `clean.js`, `awake.js` (keep-awake), `paths.js`, `runtime.js` (the status file) and `macinfo.js` |
-| `bin/devbridge-host.js` | The `devbridge-host` (and `dbh`) command on the Mac. `bin/devbridge-agent.js` is the deprecated `devbridge-agent` name for it |
+| `bin/devbridge-host.js` | The `devbridge-host` (and `dbh`) command on the Mac. |
 | `Cargo.toml`, `Cargo.lock` | The Rust workspace: `crates/core`, `crates/cli` and `desktop`. Builds go to `target/` |
 | `crates/core/` | `devbridge-core`: the Rust client (config, pairing, doctor, session, sync, run, devices, discovery, netif, wake, tunnel and tunnel_files). No OS-only code |
 | `crates/cli/` | `devbridge-cli`, which builds `devbridge` (`devbridge.exe` on Windows; `db` is its short alias): pairing, `doctor`, `run`, `reverse`, `tunnel`, `wake`, the interactive session and the rest |
 | `desktop/` | `devbridge-view`, the simulator window for Windows, macOS and Linux, built on the core. `src/core/` is shared; Windows uses its Win32 + Direct3D 11 renderer in `src/win/`, macOS and Linux use winit + wgpu in `src/gpu/` |
 | `proto/` | `idb.proto`, copied from Meta's idb, for talking to idb_companion |
-| `packaging/` | The Homebrew formula template (`packaging/homebrew/devbridge-host.rb.tmpl`), and the Windows installer and zip README (`packaging/windows/install.ps1`, `README.txt`) |
-| `scripts/` | `test.mjs` (runs the tests), `render-formula.mjs` (fills the formula template for a release) and `client-golden.mjs` (what `test/client/sync.js` sees, for the Rust golden tests) |
+| `packaging/` | The Windows installer and zip README (`packaging/windows/install.ps1`, `README.txt`) |
+| `scripts/` | `test.mjs` (runs the tests) and `client-golden.mjs` (what `test/client/sync.js` sees, for the Rust golden tests) |
 | `test/client/` | The old Node client's pairing config, HTTP, session and sync. Only a test driver now: the host's npm tests use it as a PC, and its sync is the reference for the Rust golden tests |
-| `install-host.sh` | The one-line Mac installer: Node if missing, `npm i -g devbridge-host`, setup (which starts the agent at login), pairing. `install.sh` is the same file, for old links |
+| `install-host.sh` | The one-line Mac installer: Node if missing, `npm i -g devbridge-host`, setup (which starts the agent at login), pairing. |
 | `docs/` | Protocol and design docs |
 
 ## Development setup
@@ -36,7 +36,7 @@ On the Mac, run the host from your checkout in a terminal:
 node bin/devbridge-host.js serve
 ```
 
-Only one agent runs at a time: a second `serve` exits when one already answers on the port, so stop an installed one first (`devbridge-host uninstall`), or pass `--port`. Or run it at login from your checkout with `node bin/devbridge-host.js install` (`uninstall` removes it). That writes the LaunchAgent `com.devbridge.agent` for your checkout, replacing the installed one, and stops an agent `brew services` runs (0.7 and before) itself.
+Only one agent runs at a time: a second `serve` exits when one already answers on the port, so stop an installed one first (`devbridge-host uninstall`), or pass `--port`. Or run it at login from your checkout with `node bin/devbridge-host.js install` (`uninstall` removes it). That writes the LaunchAgent `com.devbridge.agent` for your checkout, replacing the installed one.
 
 ## Running tests
 
@@ -105,26 +105,11 @@ The golden tests (`crates/core/tests/golden.rs`) check that the Rust sync sees a
 
 CI runs `cargo fmt --check` and `cargo clippy` on `devbridge-core` and `devbridge-cli` only. Never run `cargo fmt` on the desktop crate as a whole: it has hand-formatted code. Match the formatting around your change instead.
 
-## Testing the Homebrew formula on a Mac
-
-Build the package and install it from a local tap:
-
-```bash
-npm pack                                   # writes devbridge-<version>.tgz
-brew tap-new local/devbridge
-node scripts/render-formula.mjs "file://$PWD/devbridge-0.5.0.tgz" devbridge-0.5.0.tgz \
-  "$(brew --repository local/devbridge)/Formula/devbridge-host.rb"
-brew install local/devbridge/devbridge-host
-devbridge-host --version
-```
-
-Use the version from `package.json` in the file names. Remove it afterwards with `brew uninstall devbridge-host` and `brew untap local/devbridge`.
-
 ## Releasing
 
 1. Bump the version in `package.json`, `VERSION` in `src/common.js` and `version` under `[workspace.package]` in `Cargo.toml`. They must match. Run `cargo check` so `Cargo.lock` picks up the new version (CI builds with `--locked`).
 2. Commit, then tag and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. `.github/workflows/release.yml` checks that the tag matches the versions. On Windows it builds `devbridge.exe` and `devbridge-view.exe` and zips them with `LICENSE`, `packaging/windows/README.txt` and `install.ps1` into `devbridge-windows-x64.zip`, plus its `.sha256`. Then it runs the tests, packs the tgz, creates the GitHub release with the tgz, `install.sh`, the zip, its `.sha256` and `install.ps1`, and renders the formula. If the `TAP_TOKEN` secret is set, it commits the formula to `adityaraja338/homebrew-devbridge`. Without it, the formula is attached to the workflow run as an artifact to copy into the tap by hand.
+3. `.github/workflows/release.yml` checks that the tag matches the versions. On Windows it builds `devbridge.exe` and `devbridge-view.exe` and zips them with `LICENSE`, `packaging/windows/README.txt` and `install.ps1` into `devbridge-windows-x64.zip`, plus its `.sha256`. Then it runs the tests, packs the tgz, creates the GitHub release with the tgz, `install-host.sh`, the zip, its `.sha256` and `install.ps1`.
 
 ## Making a change
 

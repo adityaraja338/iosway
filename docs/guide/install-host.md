@@ -31,8 +31,6 @@ devbridge-host pair
 
 `dbh` is a short name for `devbridge-host`; `dbh setup` works the same.
 
-With Homebrew, `brew install adityaraja338/devbridge/devbridge-host` instead of the npm line works too. Then run `devbridge-host setup` the same way.
-
 ## What setup does
 
 `devbridge-host setup` checks:
@@ -57,7 +55,7 @@ Next: [pair your computer](pairing.md).
 npm i -g devbridge-host@latest
 ```
 
-The running host notices the new version and restarts itself as soon as it's idle, never in the middle of a sync or build. With Homebrew, `brew upgrade devbridge-host` does the same. `devbridge-host status` shows the running version.
+The running host notices the new version and restarts itself as soon as it's idle, never in the middle of a sync or build. `devbridge-host status` shows the running version.
 
 ## Mac commands
 
@@ -100,19 +98,6 @@ Your pairings, settings and build caches are in `~/.devbridge`; delete that fold
 
 ## Upgrading from 0.7
 
-In 0.8 the host always runs as the LaunchAgent `com.devbridge.agent`, however you installed it. If 0.7 ran under `brew services`, run this once after upgrading:
-
-```bash
-brew upgrade devbridge-host
-devbridge-host setup
-```
-
-If Homebrew says there's no `devbridge-host` to upgrade, your 0.7 install used the old formula name: run `brew uninstall devbridge-agent`, then `npm i -g devbridge-host` and `devbridge-host setup`.
-
-Setup finds the `brew services` agent, stops it and moves it to the LaunchAgent, so two hosts never fight over port 7878. Don't start it with `brew services` again. Your pairings and build caches stay in `~/.devbridge`, so your computer doesn't pair again.
-
-You can switch from Homebrew to npm at the same time: `brew uninstall devbridge-host`, then `npm i -g devbridge-host` and `devbridge-host setup`.
-
-The command used to be called `devbridge-agent`. That name still works in 0.8, prints a notice and runs `devbridge-host`; it goes away in a later version. The host's log keeps its old name, `~/Library/Logs/devbridge-agent.log`, so existing setups need no changes.
+0.7 and earlier came from Homebrew as `devbridge-agent`. That formula is gone: run `brew services stop devbridge-agent` and `brew uninstall devbridge-agent`, then install as above. Your pairings and build caches stay in `~/.devbridge`. The host's log keeps its old name, `~/Library/Logs/devbridge-agent.log`.
 
 The 0.6 shared token is gone in 0.8 (`devbridge-host token` no longer exists). A computer that still pairs with it has to pair again with a code.

@@ -1,4 +1,4 @@
-// devbridge-host: the Mac side of devbridge, as a command (installed with npm or Homebrew).
+// devbridge-host: the Mac side of devbridge, as a command (installed with npm).
 // main(argv) returns the exit code; bin/devbridge-host.js sets it.
 import fs from 'node:fs';
 import http from 'node:http';
@@ -6,7 +6,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { parseArgs } from 'node:util';
 import { DEFAULT_PORT, VERSION, color } from '../common.js';
-import { LEGACY_LABEL, LOG_FILE, isBrewLabel, isMac } from './paths.js';
+import { AGENT_LABEL, LOG_FILE, isMac } from './paths.js';
 import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, watchForUpgrade, writeStatus } from './runtime.js';
 import { loadAgentConfig, readAgentConfigSafe } from './state.js';
 
@@ -126,8 +126,7 @@ async function runningAgent(port) {
 
 
 function managerOf(env = process.env) {
-  if (isBrewLabel(env.XPC_SERVICE_NAME)) return 'brew';
-  if (env.XPC_SERVICE_NAME === LEGACY_LABEL) return 'launchd';
+  if (env.XPC_SERVICE_NAME === AGENT_LABEL) return 'launchd';
   return 'foreground';
 }
 
@@ -157,10 +156,10 @@ async function serveCmd(args) {
     return USAGE;
   }
 
-  // One agent at a time: a second one (a terminal while brew runs it, say) steps aside.
+  // One agent at a time: a second one (a terminal while the LaunchAgent runs it, say) steps aside.
   const prev = readStatus();
   if (prev && prev.pid !== process.pid && pidAlive(prev.pid) && prev.port && await runningAgent(prev.port)) {
-    const how = { brew: 'by brew services', launchd: 'by the LaunchAgent', foreground: 'in a terminal' }[prev.manager] || 'elsewhere';
+    const how = { launchd: 'by the LaunchAgent', foreground: 'in a terminal' }[prev.manager] || 'elsewhere';
     console.log(`Another devbridge-host is already running ${how} (pid ${prev.pid}, port ${prev.port}).`);
     console.log('  Use the running one, or stop it first: devbridge-host uninstall.');
     return 0;
@@ -207,10 +206,10 @@ async function serveCmd(args) {
   else server.once('listening', listening);
   // Restart into a newer install, never during a sync or build or while a screen is
   // watched. Only as the LaunchAgent: its KeepAlive starts the new version, while
-  // a terminal's serve or brew's old plist (KeepAlive only on failure) would stay down.
+  // a terminal's serve would stay down.
   const { liveStatus } = await import('./live.js');
   const { fallbackViewers } = await import('./screen.js');
-  if (process.env.XPC_SERVICE_NAME === LEGACY_LABEL) watchForUpgrade({
+  if (process.env.XPC_SERVICE_NAME === AGENT_LABEL) watchForUpgrade({
     isBusy: () => Boolean(readStatus()?.busy) || liveStatus().some((l) => l.viewers > 0) || fallbackViewers() > 0,
     exit: (code) => process.exit(code),
     intervalMs: Number(process.env.DEVBRIDGE_UPGRADE_CHECK_MS) || undefined,
@@ -533,7 +532,7 @@ async function statusCmd(args) {
     ['Version', running && out.version.running !== VERSION ? `${out.version.running} running, ${VERSION} installed (restart the agent to update)` : VERSION],
     running && ['Pid', out.pid ?? 'unknown'],
     running && ['Uptime', formatUptime(uptimeSeconds) ?? 'unknown'],
-    running && ['Started by', out.manager === 'brew' ? 'brew services (run devbridge-host setup once to move it to its own LaunchAgent)' : out.manager],
+    running && ['Started by', out.manager],
     ['Log', out.logFile],
     ['Active PC', active ? `${active.name}${live && active.connected ? ' (connected)' : ''}` : 'none (run devbridge-host pair)'],
     ['Paired PCs', `${pcs.length} (devbridge-host pcs)`],

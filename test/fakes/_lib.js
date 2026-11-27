@@ -38,7 +38,6 @@ export const DEFAULT_STATE = {
   autoLogin: 'adi', // null: no autoLoginUser
   podInstalled: true,
   idbInstalled: true,
-  brewLabelPrefix: 'sh.brew.', // brew services' launchd label prefix (homebrew.mxcl. in older Homebrew)
   diskFreeKB: 200 * 1024 * 1024, // 200 GB
   macosVersion: '26.0',
   macosBuild: '25A354',

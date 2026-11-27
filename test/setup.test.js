@@ -19,7 +19,6 @@ const fakesDir = path.join(here, 'fakes');
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-setup-'));
 
 const AGENT_JOB = { 'com.devbridge.agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/com.devbridge.agent.plist', pid: 41000 } };
-const BREW_JOB = { 'sh.brew.devbridge-host': { domain: 'gui/501', plist: '~/Library/LaunchAgents/sh.brew.devbridge-host.plist', pid: 41000 } };
 const FRESH = {
   xcodeSelected: false, license: false, firstLaunch: false, runtime: false,
   podInstalled: false, idbInstalled: false, devices: {}, womp: 0,
@@ -111,7 +110,7 @@ const show = (res) => `exit ${res.code}\n${res.stdout}\n${res.stderr}`;
 // inner fake logs its own call too, so each fix appears once here.
 const MUTATING = [
   /^xcode-select -s/, /^xcodebuild -license accept/, /^xcodebuild -runFirstLaunch/, /^xcodebuild -downloadPlatform/,
-  /^brew (install|tap|trust --formula)/, /^brew services (start|restart)/, /^xcrun simctl create/, /^pmset -[abcu] /, /^launchctl (bootstrap|bootout)/,
+  /^brew (install|tap|trust --formula)/, /^xcrun simctl create/, /^pmset -[abcu] /, /^launchctl (bootstrap|bootout)/,
 ];
 const fixCalls = (calls) => calls.map((c) => [c.cmd, ...c.args].join(' ')).filter((l) => MUTATING.some((re) => re.test(l)));
 const sudoCalls = (calls) => calls.filter((c) => c.cmd === 'sudo').map((c) => c.args.join(' '));
@@ -128,7 +127,7 @@ test('doctor on a set-up Mac: exit 0, every check ok or warn', async () => {
     assert.deepEqual(Object.keys(c).sort(), ['detail', 'fix', 'id', 'manual', 'status', 'title']);
   }
   for (const id of ['macos', 'node', 'xcode-app', 'xcode-select', 'xcode-license', 'xcode-first-launch', 'ios-runtime',
-    'cocoapods', 'idb-companion', 'default-simulator', 'legacy-agent', 'service', 'agent-version', 'wake-for-network', 'disk']) {
+    'cocoapods', 'idb-companion', 'default-simulator', 'service', 'agent-version', 'wake-for-network', 'disk']) {
     assert.equal(checks[id]?.status, 'ok', `${id}: ${checks[id]?.detail}`);
   }
   assert.equal(checks['reboot-login'].status, 'ok', 'FileVault off and auto-login set: no warning');
@@ -328,37 +327,17 @@ test('doctor: no agent running is a service fail and exit 1', async () => {
   const c = byId(json(res));
   assert.equal(c.service.status, 'fail');
   assert.match(c.service.detail, /not running/);
-  // From a checkout (not the brew Cellar) the fix is devbridge-host install, by node's full path.
+  // The fix is devbridge-host install, by node's full path.
   assert.deepEqual(c.service.fix.commands, [[process.execPath, path.resolve(here, '..', 'bin', 'devbridge-host.js'), 'install']]);
   assert.equal(c['agent-version'].status, 'skipped');
 });
 
-test('doctor: a brew services agent is the legacy one now, with a fix that stops it', async () => {
-  const m = mac({ launchctl: BREW_JOB });
-  const c = byId(json(await m.run('doctor', ['--json'])));
-  assert.equal(c['legacy-agent'].status, 'warn');
-  assert.match(c['legacy-agent'].detail, /brew services/);
-  assert.deepEqual(c['legacy-agent'].fix.commands, [['brew', 'services', 'stop', 'devbridge-host']]);
-  assert.notEqual(c.service.status, 'ok', 'brew services no longer counts as the service');
-  assert.deepEqual(c.service.fix.commands, [[process.execPath, path.resolve(here, '..', 'bin', 'devbridge-host.js'), 'install']]);
-});
-
-test('doctor: a brew plist left behind without brew is removed by hand', async () => {
-  const m = mac({ missing: ['brew'] });
-  const dir = path.join(m.home, 'Library', 'LaunchAgents');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'homebrew.mxcl.devbridge-agent.plist'), '<plist/>');
-  const c = byId(json(await m.run('doctor', ['--json'])));
-  assert.equal(c['legacy-agent'].status, 'warn');
-  assert.deepEqual(c['legacy-agent'].fix.commands, [['rm', '-f', path.join(dir, 'homebrew.mxcl.devbridge-agent.plist')]]);
-});
-
-const launchCalls = (calls) => calls.filter((c) => (c.cmd === 'launchctl' && c.args[0] === 'bootstrap') || (c.cmd === 'brew' && c.args[0] === 'services'))
+const launchCalls = (calls) => calls.filter((c) => c.cmd === 'launchctl' && c.args[0] === 'bootstrap')
   .map((c) => [c.cmd, ...c.args.slice(0, 3)].join(' '));
 
 test('setup installs the LaunchAgent when nothing runs it', async () => {
   const m = mac({ launchctl: {} });
-  const res = await m.run('setup', ['--yes', '--only', 'legacy-agent,service']);
+  const res = await m.run('setup', ['--yes', '--only', 'service']);
   assert.equal(res.code, 0, show(res));
   const plist = path.join(m.home, 'Library', 'LaunchAgents', 'com.devbridge.agent.plist');
   const xml = fs.readFileSync(plist, 'utf8');
@@ -367,17 +346,6 @@ test('setup installs the LaunchAgent when nothing runs it', async () => {
   const uid = process.getuid?.() ?? 501;
   assert.deepEqual(launchCalls(m.calls()), [`launchctl bootstrap gui/${uid} ${plist}`]);
   assert.ok(m.state().launchctl['com.devbridge.agent']);
-});
-
-test('setup moves a brew services agent', async () => {
-  const old = { 'homebrew.mxcl.devbridge-agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/homebrew.mxcl.devbridge-agent.plist', pid: 41000 } };
-  const m = mac({ launchctl: old, brewLabelPrefix: 'homebrew.mxcl.' });
-  const res = await m.run('setup', ['--yes', '--only', 'legacy-agent,service']);
-  assert.equal(res.code, 0, show(res));
-  const uid = process.getuid?.() ?? 501;
-  const plist = path.join(m.home, 'Library', 'LaunchAgents', 'com.devbridge.agent.plist');
-  assert.deepEqual(launchCalls(m.calls()), ['brew services stop devbridge-agent', `launchctl bootstrap gui/${uid} ${plist}`]);
-  assert.deepEqual(Object.keys(m.state().launchctl), ['com.devbridge.agent'], 'only one agent left');
 });
 
 test('setup refuses to run as root', async () => {
@@ -441,11 +409,6 @@ test('setup on a fresh Mac (no agent.json yet) leaves agent.json with a port', a
 });
 
 // ---- install-host.sh ------------------------------------------------------------
-
-test('install.sh equals install-host.sh (old links keep working)', () => {
-  const root = path.resolve(here, '..');
-  assert.ok(fs.readFileSync(path.join(root, 'install.sh')).equals(fs.readFileSync(path.join(root, 'install-host.sh'))));
-});
 
 test('install-host.sh --dry-run with no node: Node, npm, setup, pair, in order', { skip: process.platform !== 'darwin' && 'macOS script' }, () => {
   const r = spawnSync('/bin/bash', [path.resolve(here, '..', 'install-host.sh'), '--dry-run'], {

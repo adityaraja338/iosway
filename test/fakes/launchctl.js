@@ -1,5 +1,4 @@
-// Fake `launchctl`. Loaded jobs live in state.launchctl ({ label: { domain, plist, pid } }),
-// shared with the fake `brew services`.
+// Fake `launchctl`. Loaded jobs live in state.launchctl ({ label: { domain, plist, pid } }).
 //   bootstrap <domain> <plist>   load it (Label read from the plist); exit 5 if already loaded, 2 if no file
 //   bootout <domain>/<label> | <domain> <plist>   unload; exit 3 if not loaded
 //   load [-w] <plist> / unload [-w] <plist>       the legacy forms of the same

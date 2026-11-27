@@ -19,7 +19,7 @@ import { run } from './exec.js';
 import { loadAgentConfig, saveAgentConfig } from './state.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
-import { AGENT_LABEL, BREW_LABELS, HOST_BIN, HOST_NAMES, LOG_FILE, brewFormulaOf, brewPlist, isMac, uid } from './paths.js';
+import { AGENT_LABEL, HOST_BIN, HOST_NAMES, LOG_FILE, isMac, uid } from './paths.js';
 import { agentHealth as health, agentPort, readStatus } from './runtime.js';
 import { listDevices } from './sim.js';
 
@@ -151,16 +151,9 @@ async function findXcodeApps() {
   return list.map(({ app, version }) => ({ app, version }));
 }
 
-// launchctl print gui/<uid>/<label> answers 0 for a loaded job. (service.js has
-// the same, as isLoaded(label); this copy keeps checks.js independent of it.)
+// launchctl print gui/<uid>/<label> answers 0 for a loaded job.
 async function launchdLoaded(label) {
   return (await tryRun('launchctl', ['print', `gui/${uid()}/${label}`])).code === 0;
-}
-
-// The brew service's label if launchd has it loaded (either name), else null.
-async function loadedBrewLabel() {
-  const loaded = await Promise.all(BREW_LABELS.map(launchdLoaded));
-  return BREW_LABELS.find((_, i) => loaded[i]) || null;
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -397,36 +390,6 @@ export const CHECKS = [
       : null),
   },
   {
-    // Before 0.8 Homebrew ran the agent with `brew services`; now the LaunchAgent
-    // does for every install. A brew-run agent would fight it for the port.
-    id: 'legacy-agent',
-    title: 'Old brew service',
-    in: BOTH,
-    needs: ['macos'],
-    level: 'warn',
-    async check() {
-      const [label, brew] = await Promise.all([loadedBrewLabel(), brewPresent()]);
-      const file = brewPlist();
-      if (!label && !file) return { ok: true, detail: 'None' };
-      return {
-        ok: false,
-        detail: `brew services runs the agent (${label || path.basename(file)}). Since 0.8 it runs as the ${AGENT_LABEL} LaunchAgent instead; setup moves it.`,
-        data: { label, file, brew },
-      };
-    },
-    fix: {
-      sudo: false,
-      what: 'Stop the agent brew services runs (the LaunchAgent takes over)',
-      commands: (ctx, { data }) => {
-        if (data.label && data.brew) return [['brew', 'services', 'stop', brewFormulaOf(data.label)]];
-        return [
-          ...(data.label ? [['launchctl', 'bootout', `gui/${uid()}/${data.label}`]] : []),
-          ...(data.file ? [['rm', '-f', data.file]] : []),
-        ];
-      },
-    },
-  },
-  {
     id: 'service',
     title: 'Agent service',
     in: BOTH,
@@ -434,13 +397,12 @@ export const CHECKS = [
     level: 'fail',
     async check() {
       const port = agentPort();
-      const [h, brewLabel, loaded] = await Promise.all([health(port), loadedBrewLabel(), launchdLoaded(AGENT_LABEL)]);
+      const [h, loaded] = await Promise.all([health(port), launchdLoaded(AGENT_LABEL)]);
       const data = { port, loaded, running: h?.version || null };
       if (h && !HOST_NAMES.includes(h.name)) {
         return { ok: false, detail: `Port ${port} is used by something else, not devbridge-host.`, data };
       }
       if (h && loaded) return { ok: true, detail: `Running on port ${port} (LaunchAgent)`, data };
-      if (h && brewLabel) return { ok: false, status: 'warn', detail: `Running on port ${port} under brew services, not the ${AGENT_LABEL} LaunchAgent.`, data };
       if (h) return { ok: false, status: 'warn', detail: `Running on port ${port}, but not as a service, so it won't start at login.`, data };
       if (loaded) return { ok: false, detail: `${AGENT_LABEL} is loaded but nothing answers on port ${port}. See ${LOG_FILE}.`, data };
       return { ok: false, detail: `The agent is not running (nothing answers on port ${port}).`, data };
@@ -449,7 +411,7 @@ export const CHECKS = [
       sudo: false,
       what: 'Start the agent at login (the LaunchAgent)',
       settleMs: 15000, // the agent takes a moment to answer /health
-      // install writes the plist, stops a brew services agent, and (re)loads it:
+      // install writes the plist and (re)loads it:
       // also the cure for a loaded job that exited because another agent held the port.
       commands: () => [[process.execPath, AGENT_BIN, 'install']],
     },

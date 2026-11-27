@@ -1,14 +1,13 @@
-// How the agent keeps running, for npm and Homebrew installs alike: a LaunchAgent
-// (com.devbridge.agent) in your logged-in session, not a system daemon. The
-// simulator and code signing both need that session. Before 0.8 Homebrew ran it
-// with `brew services`; install moves such an agent over.
+// How the agent keeps running: a LaunchAgent (com.devbridge.agent) in your
+// logged-in session, not a system daemon. The simulator and code signing both
+// need that session.
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { color } from '../common.js';
 import { run, spawnTool } from './exec.js';
-import { BREW_LABELS, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewFormulaOf, brewPlist, uid } from './paths.js';
+import { AGENT_LABEL, LAUNCH_AGENTS_DIR, LOG_FILE, uid } from './paths.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-host.js');
 
@@ -34,20 +33,11 @@ export const stablePath = (p) => p.replace(/\/Cellar\/([^/]+)\/[^/]+\//, '/opt/$
 export const plistPath = (label) => path.join(LAUNCH_AGENTS_DIR, `${label}.plist`);
 const domain = () => `gui/${uid()}`;
 
-// True when launchd has the job loaded in this user's GUI session.
-export async function isLoaded(label) {
-  try {
-    return (await run('launchctl', ['print', `${domain()}/${label}`])).code === 0;
-  } catch {
-    return false;
-  }
-}
-
 const xml = (s) => String(s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
-export function renderPlist({ label = LEGACY_LABEL, programArguments, env = {}, logFile = LOG_FILE }) {
+export function renderPlist({ label = AGENT_LABEL, programArguments, env = {}, logFile = LOG_FILE }) {
   const strings = (items, indent) => items.map((s) => `${indent}<string>${xml(s)}</string>`).join('\n');
   const envLines = Object.entries(env).map(([k, v]) => `    <key>${xml(k)}</key><string>${xml(v)}</string>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -82,27 +72,13 @@ async function bootout(label) {
   return res.code === 0;
 }
 
-// Stops an agent `brew services` runs (0.7 and before), so two agents don't fight
-// over the port: brew services stop when brew is there (it also removes brew's
-// plist), else launchctl bootout and the plist removed by hand.
-async function stopBrewAgents() {
-  for (const label of BREW_LABELS) {
-    if (!(await isLoaded(label))) continue;
-    console.log(`Stopping the agent brew services ran (${label}); the LaunchAgent takes over.`);
-    await run('brew', ['services', 'stop', brewFormulaOf(label)]).catch(() => {});
-    // brew can exit 0 and leave it loaded (the formula resolves to another label).
-    if (await isLoaded(label)) await bootout(label);
-  }
-  for (let file = brewPlist(); file; file = brewPlist()) fs.rmSync(file, { force: true });
-}
-
 export async function installCmd(args = []) {
   const { values } = parseArgs({ args, options: { port: { type: 'string' }, json: { type: 'boolean' } } });
   if (values.port !== undefined && !/^\d+$/.test(values.port)) {
     console.error(`--port must be a number, not "${values.port}".`);
     return 64;
   }
-  const file = plistPath(LEGACY_LABEL);
+  const file = plistPath(AGENT_LABEL);
   let kept = {};
   try { kept = plistEnv(fs.readFileSync(file, 'utf8')); } catch { /* no plist yet */ }
   const env = { LANG: 'en_US.UTF-8', ...kept };
@@ -112,10 +88,8 @@ export async function installCmd(args = []) {
   fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
   fs.writeFileSync(file, renderPlist({ programArguments, env }));
 
-  // Two services for one agent would fight over the port.
-  await stopBrewAgents();
   // bootstrap refuses a job that is already loaded, so unload the old one first.
-  await bootout(LEGACY_LABEL);
+  await bootout(AGENT_LABEL);
   const res = await run('launchctl', ['bootstrap', domain(), file]);
   if (res.code !== 0) {
     console.error(color.red(`launchctl bootstrap failed (exit ${res.code}): ${res.tail.join(' ')}`));
@@ -131,8 +105,8 @@ export async function installCmd(args = []) {
 
 export async function uninstallCmd(args = []) {
   parseArgs({ args, options: { port: { type: 'string' }, json: { type: 'boolean' } } });
-  const file = plistPath(LEGACY_LABEL);
-  const wasLoaded = await bootout(LEGACY_LABEL);
+  const file = plistPath(AGENT_LABEL);
+  const wasLoaded = await bootout(AGENT_LABEL);
   const hadFile = fs.existsSync(file);
   fs.rmSync(file, { force: true });
   if (!wasLoaded && !hadFile) {
