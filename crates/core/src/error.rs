@@ -124,14 +124,26 @@ impl Error {
         }
     }
 
-    /// Lines to print under the message (the build tail of an agent error).
-    pub fn tail(&self) -> &[String] {
-        match self {
-            Error::Agent { tail, .. } => tail,
-            _ => &[],
-        }
+    /// Lines to print under the message: the build tail of an agent error, or
+    /// the fix for an error raised here, so the user doesn't have to look it up.
+    pub fn tail(&self) -> Vec<String> {
+        let fix = match self {
+            Error::Agent { tail, .. } => return tail.clone(),
+            Error::Unreachable { .. } => UNREACHABLE_FIX,
+            Error::Timeout { .. } => TIMEOUT_FIX,
+            Error::NoProject => NO_PROJECT_FIX,
+            Error::RunLost => RUN_LOST_FIX,
+            _ => return vec![],
+        };
+        vec![fix.to_string()]
     }
 }
+
+pub const UNREACHABLE_FIX: &str = "  On the Mac, check that the host runs: devbridge-host status (start it with devbridge-host setup). Keep the Mac logged in.";
+pub const TIMEOUT_FIX: &str = "  The Mac may be asleep or on another network. devbridge wake wakes it; devbridge doctor checks the connection.";
+pub const NO_PROJECT_FIX: &str =
+    "  cd into your app's folder (the one with package.json) and run it again.";
+pub const RUN_LOST_FIX: &str = "  A native build in progress still finishes and is cached on the Mac. Run the same command again.";
 
 /// The Node errno name for the connect failures that Node reports as
 /// "Can't reach the Mac agent": ECONNREFUSED, EHOSTUNREACH and ETIMEDOUT.
@@ -243,7 +255,43 @@ mod tests {
         );
         assert_eq!(e.to_string(), "Project has not been synced yet");
         assert_eq!(e.tail(), ["a".to_string()]);
-        assert_eq!(Error::NotPaired.tail().len(), 0);
+        assert!(Error::NotPaired.tail().is_empty());
+    }
+
+    #[test]
+    fn errors_print_their_fix() {
+        let unreachable = Error::Unreachable {
+            host: "mac".into(),
+            port: 7878,
+            code: "ECONNREFUSED",
+        };
+        assert_eq!(unreachable.tail(), [UNREACHABLE_FIX]);
+        assert_eq!(
+            UNREACHABLE_FIX,
+            "  On the Mac, check that the host runs: devbridge-host status (start it with devbridge-host setup). Keep the Mac logged in."
+        );
+        let timeout = Error::Timeout {
+            host: "mac".into(),
+            port: 7878,
+        };
+        assert_eq!(timeout.tail(), [TIMEOUT_FIX]);
+        assert_eq!(
+            TIMEOUT_FIX,
+            "  The Mac may be asleep or on another network. devbridge wake wakes it; devbridge doctor checks the connection."
+        );
+        assert_eq!(Error::NoProject.tail(), [NO_PROJECT_FIX]);
+        assert_eq!(
+            NO_PROJECT_FIX,
+            "  cd into your app's folder (the one with package.json) and run it again."
+        );
+        assert_eq!(Error::RunLost.tail(), [RUN_LOST_FIX]);
+        assert_eq!(
+            RUN_LOST_FIX,
+            "  A native build in progress still finishes and is cached on the Mac. Run the same command again."
+        );
+        // An agent error's tail is the agent's own lines, nothing added.
+        let agent = Error::agent(500, None, vec!["build line".into()], None);
+        assert_eq!(agent.tail(), ["build line"]);
     }
 
     #[test]
