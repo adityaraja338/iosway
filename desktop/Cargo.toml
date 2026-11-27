@@ -22,6 +22,8 @@ winit = "0.30"
 [target.'cfg(not(windows))'.dependencies]
 glyphon = "0.12"
 wgpu = "30"
+# Fallback-mode JPEGs, decoded in Rust so no system library is needed.
+zune-jpeg = "0.4"
 
 # Linux's decoders are loaded at runtime (nothing H.264 is linked).
 [target.'cfg(target_os = "linux")'.dependencies]

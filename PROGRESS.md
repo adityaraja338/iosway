@@ -440,7 +440,7 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
     - macOS uses VideoToolbox.
     - Linux tries libavcodec.so.58–62 first, then Cisco openh264 2.7.0. openh264 is downloaded into `~/.local/share/devbridge/` and its pinned SHA-256 is checked. Both are loaded with dlopen.
     - If neither works, the window uses JPEG fallback mode and shows why, e.g. "libavcodec not found; openh264 download failed: …".
-    - The Linux JPEG fallback needs libturbojpeg.
+    - Fallback-mode JPEGs are decoded in Rust with zune-jpeg on macOS and Linux, so they need no system library.
   - `devbridge view` (Rust CLI) starts the window on every OS (`devbridge-view` on macOS/Linux, `.exe` on Windows). On Unix it detaches with `setsid`.
   - Windows still uses the Win32/D3D11/D2D window, which is unchanged.
 - Verified on this Mac (debug build, against a temporary host on port 7979):
@@ -468,7 +468,7 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
     - The window itself on X11 and Wayland.
     - libavcodec decode: `ffmpeg_decodes_sample` skips when libavcodec is missing.
     - openh264 download and decode: run `cargo test -p devbridge-view -- --ignored`.
-    - libturbojpeg fallback.
+    - The JPEG fallback mode on a real Linux desktop.
     - Clipboard via wl-copy, xclip or xsel.
     - Detaching with `setsid`.
   - **Windows:**
@@ -482,9 +482,9 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
   - The `DEVBRIDGE_VIEW_SNAPSHOT` frame dump is debug-only (release neither reads it nor asks for a copyable surface).
   - Off Windows, `devbridge view` watches the window for 1.5 s. If it exits with an error (no display, no GPU, bad config), the CLI prints its last stderr line and points to `view.log` in the config folder, instead of saying "Opened".
   - Deferred minors: the fallback reason drops out of the status line after the first frame; the ffmpeg load error is hidden; no size cap on the openh264 download; the Linux socket is in a shared /tmp (should be `$XDG_RUNTIME_DIR`); the socket accept has no read timeout; full-range YUV is drawn as video range.
-- Pending: the orchestrating session asked for zune-jpeg as the JPEG fallback decoder on macOS and Linux, so the Linux fallback needs no libturbojpeg. That adds a dependency, and the user hasn't approved it yet, so the fallback still uses ImageIO and libturbojpeg.
+- zune-jpeg 0.4 added to desktop/ (macOS and Linux) for fallback JPEGs. The orchestrating session asked for it and the user approved it. It replaces ImageIO on macOS and the libturbojpeg loader on Linux, so Review Focus item 5 works with no system library.
 - Rulings (full list in the Stream C report):
-  - No Rust JPEG crate, no sha2, no bzip2 and no bytemuck. The OS decoders are used, SHA-256 is hand-written, and the system's bunzip2 unpacks the download.
+  - No sha2, no bzip2 and no bytemuck. SHA-256 is hand-written and the system's bunzip2 unpacks the download.
   - The menu and the question are drawn inside the window.
   - ⌘W closes a window on macOS.
   - There is no live aspect lock while resizing.
@@ -492,7 +492,7 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
   - **Windows:** move Windows onto `gpu/`: Media Foundation behind `Decoder`, the Windows clipboard and single instance. Then delete `win/` and D2D once the screenshots match. This needs a person on Windows.
   - **Node:** `src/cli.js` `view` still refuses to run off Windows. `crates/cli/tests/e2e.rs` `transcript_basics` skips the unpaired `view` line off Windows until Node catches up; remove that gate after.
   - **CI and packaging:**
-    - CI should build devbridge-view and run `cargo test -p devbridge-view` on macOS and Linux. The Linux job should install libavcodec and libturbojpeg and run the `--ignored` test.
+    - CI should build devbridge-view and run `cargo test -p devbridge-view` on macOS and Linux. The Linux job should install libavcodec and run the `--ignored` test.
     - Package devbridge-view next to the CLI in the macOS and Linux installs (brew, install.sh).
   - **Shared files:**
     - Cargo.lock: this branch adds libloading for devbridge-view. Stream B adds crossterm and libc, so expect a lock-file merge.
