@@ -1333,7 +1333,7 @@ fn transcript_basics() {
             "$ devbridge --help\n[exit 0]\nout| devbridge 0.8.0 — ",
             "out|   devbridge pair                    Find the Mac on this network and pair with the code that\n",
             "out|   devbridge doctor                  Check the Mac, Metro and the network\n",
-            "$ devbridge frobnicate\n[exit 0]\nout| devbridge 0.8.0 — ",
+            "$ devbridge frobnicate\n[exit 1]\nerr| ✗ Unknown command 'frobnicate'. Run devbridge --help for the list.\n",
             &format!("$ devbridge pair\n{no_terminal}"),
             &format!("$ devbridge pair 127.0.0.1\n{no_terminal}"),
             &usage("pair h t --bogus"),

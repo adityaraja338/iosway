@@ -83,7 +83,7 @@ impl Parsed {
     }
 }
 
-fn usage(msg: String) -> Error {
+pub fn usage(msg: String) -> Error {
     Error::Usage(msg)
 }
 

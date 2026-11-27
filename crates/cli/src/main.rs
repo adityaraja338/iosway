@@ -1,12 +1,11 @@
-//! devbridge.exe: the Windows CLI, a drop-in for the Node CLI (`src/cli.js`) with
-//! the same commands, flags, wording and exit codes.
+//! devbridge: the client CLI on Windows, macOS and Linux.
 //!
-//! Exit codes, as Node:
-//! - 0: success, `--help` / no command outside a project or a terminal / an
-//!   unknown command (all print the help), the session (`devbridge` alone),
-//!   `-v` / `--version`, and `doctor` whatever it finds
-//! - 1: any error (printed as red "âœ— {msg}" on stderr, plus the tail), a failed
-//!   run, a lost session, no frames in stream-test, the Mac-only commands
+//! Exit codes:
+//! - 0: success, `--help` / no command outside a project or a terminal (both
+//!   print the help), the session (`devbridge` alone), `-v` / `--version`, and
+//!   `doctor` whatever it finds
+//! - 1: any error (printed as red "✗ {msg}" on stderr, plus the tail), an
+//!   unknown command, a failed run, a lost session, no frames in stream-test
 //! - `run android`: the child's exit code
 
 mod args;
@@ -82,9 +81,12 @@ fn dispatch(argv: Vec<String>) -> Result<i32> {
             println!("{VERSION}");
             Ok(0)
         }
-        _ => {
+        "" | "help" | "-h" | "--help" => {
             println!("{}", help::help());
             Ok(0)
         }
+        other => Err(args::usage(format!(
+            "Unknown command '{other}'. Run devbridge --help for the list."
+        ))),
     }
 }
