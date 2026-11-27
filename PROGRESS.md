@@ -430,3 +430,35 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
   - `viewer.rs:1657`: plain-text paste is typed key by key, so iOS autocorrect rewrites it
   - `viewer.rs:322`: `keep_aspect` near the toolbar-stacking threshold
   - `chrome.rs:112`: duplicated measure code
+
+## 0.8 Stream A: host without Homebrew (branch claude/charming-burnell-1fbee3, 2026-11-27)
+
+Plan: `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`, tasks A1–A4. Placed at the end (not the top of "Log") as the stream brief asked; move it when merging.
+
+- **A1 (d99c14a):** without brew, setup downloads idb_companion from the facebook/idb v1.7.8 release (`idb-companion.macos-arm64.tar.gz`, checked against its `.sha256` asset, unpacked into `~/.devbridge/bin`, `paths.HOST_BIN`). Intel Macs without brew get a manual step. CocoaPods without brew: `gem install --user-install cocoapods`; setup asks `ruby -e 'print Gem.user_dir'` and puts `<dir>/bin` on the agent's PATH. Both folders reach `agentEnv()` through `agent.json` `extraPath` (no exec.js change). A fix step may now be `{ text, run }` (in-process work) beside argv arrays. New fakes: `curl`, `gem`, `ruby`, `uname`; the existing `idb_companion` fake counts as installed when `$DEVBRIDGE_HOME/bin/idb_companion` is on PATH (needed for "check then passes").
+- **A2 (ca2e98b):** one LaunchAgent (`com.devbridge.agent`) for npm and brew installs. `install` no longer refuses under brew: it stops a `brew services` agent (`brew services stop <formula>`, else `launchctl bootout` + plist removed), then bootstraps its own. `legacy-agent` is flipped (brew's labels are legacy, title "Old brew service"); `service`'s fix is always `devbridge-host install`. The plist names Homebrew's `opt` paths instead of `Cellar/<version>` paths (`stablePath`), so upgrades keep it valid. Formula: no `service do` block, caveat `Run: devbridge-host setup`. CLI messages say `devbridge-host setup` instead of `brew services start`; `status` on a brew-run agent says to run setup once. `retireLegacyJob` is a no-op now.
+- **A3 (b2e8997):** `runtime.installedVersion()` reads `package.json` beside `process.argv[1]` (the opt link under brew); `runtime.watchForUpgrade()` exits 0 with `upgraded to X, restarting` when idle (no `busy` sync/build, no live-screen viewer). `serve` runs it every 60 s (`DEVBRIDGE_UPGRADE_CHECK_MS` in tests). The plist has plain `KeepAlive true`.
+- **A4:** `install-host.sh`: Node via brew if present, else the official nodejs.org `.pkg` of the newest Node 24 (checked against `SHASUMS256.txt`, `sudo installer`, the one admin prompt); then `npm i -g devbridge-host` (with sudo only when the global folder isn't writable, as after the .pkg); `devbridge-host setup`; `devbridge-host pair`. `--dry-run` prints the steps; `DEVBRIDGE_NO_BREW=1` ignores Homebrew. `install.sh` is a byte-identical copy (a test enforces it).
+- **Review fixes (final whole-branch review):** setup's `extraPath` write goes through `loadAgentConfig`, so a fresh Mac's agent.json gets a port (before, an agent set up without brew could never listen); `install` boots out a brew job that `brew services stop` left loaded; only the LaunchAgent (`XPC_SERVICE_NAME=com.devbridge.agent`) restarts itself after an upgrade; `install-host.sh` runs `brew upgrade` instead of `npm i -g` when the formula (devbridge-host or devbridge-agent) is installed.
+- **Tests:** npm 256 (255 pass, 1 skipped). `stalls.test.js`'s CPU-time assertion failed once under full-suite load and passes alone; not touched here.
+
+**Only checked with fakes (check on a real Mac in Phase 2):**
+- The real idb_companion tarball: its layout (flat: `idb_companion` with `.bundle` folders beside it) and its `.sha256` format were checked by downloading them; running the unpacked binary was not (blocked here). Check `~/.devbridge/bin/idb_companion --version` and the live view after setup on a Mac without brew.
+- `gem install --user-install cocoapods` on the system Ruby (2.6 on current macOS): not run. CocoaPods' dependencies may need a newer Ruby; if it fails, the fallback is Homebrew.
+- launchd's behaviour with `KeepAlive true`: restart after the upgrade exit, and a stepped-aside `serve` being restarted every ~10 s while another agent holds the port.
+- Moving a real `brew services` agent (the 0.7 one on this Mac was not touched).
+- `install-host.sh` beyond `--dry-run`: the .pkg path, `sudo npm i -g`, setup and pair.
+
+- System Ruby 2.6 and CocoaPods: the reviewer expects `gem install --user-install cocoapods` to fail on activesupport needing Ruby ≥ 2.7. If so, pin `activesupport -v '~> 6.1'` and `concurrent-ruby -v 1.3.4` first, or show the Homebrew manual step for Ruby < 2.7.
+
+**Deferred minors (from the review):** a throwing `{ run }` step crashes setup instead of failing the fix; doctor's `Fix:` line for the idb download looks like a shell command; the sha256 could be pinned as a constant; `uname -m` says x86_64 for an x64 Node under Rosetta (use `sysctl -n hw.optional.arm64`); install-host.sh: a SHASUMS file with no `.pkg` line exits silently under pipefail, `$tmp` isn't removed on die, `sudo npm` without a tty fails with sudo's raw message; the upgrade exit skips server.js's SIGTERM cleanup; the formula caveat should say to run `devbridge-host uninstall` before uninstalling (the KeepAlive plist would otherwise retry a deleted path forever).
+
+**Handoffs (files Stream A doesn't own):**
+- `src/agent/screen.js`: export a count of JPEG-fallback viewers (sum of `hub.clients.size`) so `isBusy` in `cli.js` serve can block the self-restart during a fallback stream too (today only `/live` viewers count).
+- Stream B (`GET /doctor`): `fix.commands` items can now be `{ text }` objects, not only argv arrays.
+- The tap: install-host.sh upgrades an installed `devbridge-agent` formula; the tap needs the rename to `devbridge-host` (formula_renames or an alias) for that to reach 0.8.
+- `src/agent/server.js`: drop the `retireLegacyJob` import and call (line ~560); it is a no-op now.
+- `.github/workflows/ci.yml`: the brew job runs `brew services start/stop devbridge-host` and checks the service plist, but the formula has no service now. Use `devbridge-host install` / `uninstall` (or `setup --yes --only legacy-agent,service`). The "install.sh against the local tap" step now installs from npm, not the tap: point it at the packed tgz or drop it. Run shellcheck on `install-host.sh` too.
+- `.github/workflows/release.yml`: upload `install-host.sh` beside `install.sh`.
+- `src/agent/exec.js` (unowned): `agentEnv()` could add `~/.devbridge/bin` itself instead of relying on `extraPath`; not needed today.
+- README / docs (Stream D): host install is `curl -fsSL …/install-host.sh | bash` or `npm i -g devbridge-host && devbridge-host setup`; Homebrew users upgrading from 0.7 run `devbridge-host setup` once.

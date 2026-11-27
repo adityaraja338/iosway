@@ -29,32 +29,19 @@ class DevbridgeHost < Formula
 
   def caveats
     <<~EOS
-      Finish setting up the Mac (Xcode, simulator runtime, idb_companion):
-        devbridge-host setup
-      Then start the agent, now and at every login:
-        brew services start devbridge-host
-      And pair your PC:
+      Run: devbridge-host setup
+      It finishes setting up the Mac (Xcode, simulator runtime, idb_companion) and
+      starts the agent at login as a LaunchAgent (com.devbridge.agent). Upgrading
+      from an agent `brew services` ran? Run it once: it moves that agent over.
+      Then pair your PC:
         devbridge-host pair
 
-      Never run `brew services` with sudo: the agent must run as you, in your
-      login session, to reach the Simulator.
       Logs: ~/Library/Logs/devbridge-agent.log
     EOS
   end
 
-  service do
-    # Node by its full path, so the service doesn't depend on the PATH launchd gives it.
-    run [formula_opt_bin("node")/"node", opt_libexec/"lib/node_modules/devbridge-host/bin/devbridge-host.js", "serve"]
-    # Restart on crashes; a clean exit (e.g. another agent already running) stays down.
-    keep_alive successful_exit: false
-    # Interactive: the agent drives Xcode and the Simulator, so launchd shouldn't throttle it.
-    process_type :interactive
-    environment_variables PATH: std_service_path_env, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8"
-    # Dir.home is evaluated when `brew services start` writes the plist, i.e. as the
-    # user running it (another reason not to use sudo).
-    log_path "#{Dir.home}/Library/Logs/devbridge-agent.log"
-    error_log_path "#{Dir.home}/Library/Logs/devbridge-agent.log"
-  end
+  # No `service do` block: setup installs the same LaunchAgent for npm and brew
+  # installs, so there is one way the agent runs and it restarts itself on upgrade.
 
   test do
     assert_match version.to_s, shell_output("#{bin}/devbridge-host --version")

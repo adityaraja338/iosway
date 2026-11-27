@@ -9,13 +9,19 @@ const home = os.homedir();
 
 export const LOG_FILE = process.env.DEVBRIDGE_LOG_FILE || path.join(home, 'Library', 'Logs', 'devbridge-agent.log');
 export const STATUS_FILE = path.join(agentHome, 'agent-status.json');
+// Tools setup installs without Homebrew (idb_companion). On the agent's PATH
+// through agent.json extraPath (addExtraPath in checks.js).
+export const HOST_BIN = path.join(agentHome, 'bin');
 export const LAUNCH_AGENTS_DIR = path.join(home, 'Library', 'LaunchAgents');
-export const LEGACY_LABEL = 'com.devbridge.agent';
-// The launchd label `brew services` gives the agent: sh.brew.<formula> in newer
-// Homebrew, homebrew.mxcl.<formula> before. Both are recognised; the first is
-// the current one.
+// The agent's LaunchAgent, written by setup/install for every install (npm or brew).
+export const AGENT_LABEL = 'com.devbridge.agent';
+export const LEGACY_LABEL = AGENT_LABEL; // its name before 0.8, still imported elsewhere
+// The launchd labels `brew services` gave the agent before 0.8 (sh.brew.<formula>
+// in newer Homebrew, homebrew.mxcl.<formula> before). Legacy now: setup moves
+// such an agent to AGENT_LABEL.
 export const BREW_LABELS = ['sh.brew.devbridge-host', 'homebrew.mxcl.devbridge-host', 'sh.brew.devbridge-agent', 'homebrew.mxcl.devbridge-agent'];
 export const isBrewLabel = (label) => BREW_LABELS.includes(label);
+export const brewFormulaOf = (label) => label.replace(/^(sh\.brew\.|homebrew\.mxcl\.)/, '');
 // The brew service's plist in ~/Library/LaunchAgents, or null when brew hasn't
 // written one (`brew services start` has never run).
 export const brewPlist = () => BREW_LABELS.map((l) => path.join(LAUNCH_AGENTS_DIR, `${l}.plist`)).find((f) => fs.existsSync(f)) || null;

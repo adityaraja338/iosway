@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { DEFAULT_PORT } from '../common.js';
+import { fileURLToPath } from 'node:url';
+import { DEFAULT_PORT, VERSION } from '../common.js';
 import { HOST_NAMES, STATUS_FILE } from './paths.js';
 import { readAgentConfigSafe } from './state.js';
 
@@ -133,3 +134,31 @@ export function agentHealth(port = agentPort(), timeoutMs = 1500) {
 }
 
 export const isAgentHealth = (h) => h?.status === 200 && HOST_NAMES.includes(h.name);
+
+// The version installed on disk now: package.json next to the running bin
+// (process.argv[1], as launchd gave it, so a Homebrew opt link follows upgrades),
+// else next to this module. Read each call; null when unreadable.
+export function installedVersion() {
+  const fromBin = process.argv[1] && /bin[\\/]devbridge-(host|agent)\.js$/.test(process.argv[1]) ? path.resolve(path.dirname(process.argv[1]), '..') : null;
+  const root = fromBin || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version || null;
+  } catch {
+    return null; // mid-upgrade: try again next time
+  }
+}
+
+// After `npm i -g devbridge-host@latest` (or a brew upgrade) the running agent is
+// old. Every intervalMs, once the installed version differs and the agent is
+// idle, it logs and exits 0; the LaunchAgent (KeepAlive) starts the new one.
+export function watchForUpgrade({ isBusy, exit, intervalMs = 60000 }) {
+  const timer = setInterval(() => {
+    const v = installedVersion();
+    if (!v || v === VERSION || isBusy()) return;
+    clearInterval(timer);
+    console.log(`upgraded to ${v}, restarting`);
+    exit(0);
+  }, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}

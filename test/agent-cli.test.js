@@ -95,14 +95,14 @@ async function waitFor(fn, ms = 20000) {
 }
 
 // A sandbox with `serve` running on a free port (set in agent.json, as a user would).
-async function serving(extraEnv = {}) {
+async function serving(extraEnv = {}, agentBin = bin) {
   const box = sandbox();
   Object.assign(box.env, extraEnv);
   const port = await freePort();
   fs.mkdirSync(box.env.DEVBRIDGE_HOME, { recursive: true });
   fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ token: 'test-token-123', port }));
   fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'client.json'), JSON.stringify({ id: 'pc-test-0001', name: 'TEST-PC', pairedAt: '2026-10-01T00:00:00.000Z' }));
-  const child = spawn(process.execPath, [bin, 'serve'], { env: box.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [agentBin, 'serve'], { env: box.env, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
   let output = '';
   child.stdout.on('data', (d) => { output += d; });
@@ -120,6 +120,7 @@ async function serving(extraEnv = {}) {
     port,
     child,
     exited,
+    output: () => output,
     async stop() {
       child.kill();
       await exited;
@@ -236,7 +237,7 @@ test('pair exits 2 and says how to start the agent when it is not running', asyn
   fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ token: 't', port: await freePort() }));
   const r = box.run('pair');
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /brew services start devbridge-host/);
+  assert.match(r.stderr, /devbridge-host setup/);
   assert.match(r.stderr, /devbridge-host serve/);
 });
 
@@ -318,48 +319,67 @@ test('a second serve that loses the port leaves the running agent\'s status file
   assert.equal(JSON.parse(before).pid, agent.child.pid);
 });
 
-test('the old com.devbridge.agent job retires itself when brew runs the agent', async (t) => {
+test('the com.devbridge.agent job steps aside but never retires itself, even next to a brew plist', async (t) => {
   const agent = await serving();
   t.after(() => agent.stop());
   const launchAgents = path.join(agent.env.HOME, 'Library', 'LaunchAgents');
-  const legacy = path.join(launchAgents, 'com.devbridge.agent.plist');
-  const brewPlist = path.join(launchAgents, 'sh.brew.devbridge-host.plist');
+  const ours = path.join(launchAgents, 'com.devbridge.agent.plist');
   fs.mkdirSync(launchAgents, { recursive: true });
-  const legacyEnv = { ...agent.env, XPC_SERVICE_NAME: 'com.devbridge.agent' };
-  const serveAsLegacy = () => spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: legacyEnv, timeout: 30000 });
-  const bootouts = () => {
-    let lines = [];
-    try { lines = fs.readFileSync(agent.env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean); } catch { /* none yet */ }
-    return lines.map((l) => JSON.parse(l)).filter((c) => c.cmd === 'launchctl' && c.args[0] === 'bootout');
-  };
-  const original = fs.readFileSync(agent.statusFile, 'utf8');
-
-  // Not brew-managed: just step aside, as before.
-  fs.writeFileSync(legacy, '<plist/>');
-  let r = serveAsLegacy();
+  fs.writeFileSync(ours, '<plist/>');
+  fs.writeFileSync(path.join(launchAgents, 'sh.brew.devbridge-host.plist'), '<plist/>');
+  const r = spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: { ...agent.env, XPC_SERVICE_NAME: 'com.devbridge.agent' }, timeout: 30000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.doesNotMatch(r.stdout, /Removed the old/);
-  assert.ok(fs.existsSync(legacy));
-  assert.equal(bootouts().length, 0);
+  assert.match(r.stdout, /Another devbridge agent is already running/);
+  assert.equal(fs.readFileSync(ours, 'utf8'), '<plist/>', 'our LaunchAgent stays');
+  let calls = [];
+  try { calls = fs.readFileSync(agent.env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { /* none */ }
+  assert.equal(calls.filter((c) => c.cmd === 'launchctl' && c.args[0] === 'bootout').length, 0);
+});
 
-  // Brew-managed, found through the status file, then through EADDRINUSE.
-  fs.writeFileSync(brewPlist, '<plist/>');
-  for (const via of ['status', 'port']) {
-    fs.rmSync(`${legacy}.disabled`, { force: true });
-    fs.writeFileSync(legacy, '<plist/>');
-    if (via === 'port') {
-      const { port: _port, ...noPort } = JSON.parse(original);
-      fs.writeFileSync(agent.statusFile, JSON.stringify(noPort));
-    }
-    const before = bootouts().length;
-    r = serveAsLegacy();
-    assert.equal(r.status, 0, `${via}: ${r.stderr}`);
-    assert.match(r.stdout, /Removed the old com\.devbridge\.agent LaunchAgent; Homebrew runs the agent now\./, via);
-    assert.ok(!fs.existsSync(legacy), `${via}: the plist is moved aside`);
-    assert.equal(fs.readFileSync(`${legacy}.disabled`, 'utf8'), '<plist/>');
-    await waitFor(() => bootouts().length > before, 5000);
-    assert.match(bootouts().at(-1).args[1], /^gui\/\d+\/com\.devbridge\.agent$/);
-  }
+// A copy of the package (as npm i -g leaves it), so the test can upgrade its package.json.
+function packageCopy() {
+  const root = path.join(testDir, '..');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-pkg-'));
+  temps.push(dir);
+  for (const item of ['package.json', 'bin', 'src', 'proto']) fs.cpSync(path.join(root, item), path.join(dir, item), { recursive: true });
+  fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
+  return dir;
+}
+
+test('restarts when idle after upgrade', { timeout: 30000 }, async (t) => {
+  const pkg = packageCopy();
+  const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50', XPC_SERVICE_NAME: 'com.devbridge.agent' }, path.join(pkg, 'bin', 'devbridge-host.js'));
+  t.after(() => agent.child.kill());
+  // A sync upload whose body hasn't ended holds the agent busy.
+  const upload = http.request({
+    host: '127.0.0.1', port: agent.port, method: 'POST', path: '/sync/upload?project=upgrade-test',
+    headers: { authorization: 'Bearer test-token-123', 'x-devbridge-client': 'pc-test-0001', 'content-type': 'application/x-tar' },
+  });
+  upload.on('error', () => {});
+  const answered = new Promise((resolve) => upload.on('response', (res) => { res.resume(); resolve(res.statusCode); }));
+  upload.flushHeaders();
+  await waitFor(() => JSON.parse(fs.readFileSync(agent.statusFile, 'utf8')).busy === 'sync', 5000);
+
+  const file = path.join(pkg, 'package.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), version: '0.8.1' }));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(agent.child.exitCode, null, 'still running while busy');
+
+  upload.end(); // the sync ends (its result doesn't matter here)
+  await answered;
+  const [code] = await agent.exited;
+  assert.equal(code, 0, agent.output());
+  assert.match(agent.output(), /upgraded to 0\.8\.1, restarting/);
+});
+
+test('only the LaunchAgent restarts itself: a serve in a terminal keeps running after an upgrade', { timeout: 30000 }, async (t) => {
+  const pkg = packageCopy();
+  const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50' }, path.join(pkg, 'bin', 'devbridge-host.js'));
+  t.after(() => agent.stop());
+  const file = path.join(pkg, 'package.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), version: '0.8.1' }));
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(agent.child.exitCode, null, agent.output());
 });
 
 // Windows has no signals between processes: child.kill('SIGTERM') ends the

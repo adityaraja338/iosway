@@ -5,16 +5,21 @@
 // A check: { id, title, in: ['setup','doctor'], needs: [ids], level: 'fail'|'warn',
 //   check(ctx) -> { ok, detail, data?, status? }   (status overrides the level when not ok)
 //   manual?: string | (ctx, result) -> string       what the user has to do by hand
-//   fix?: { sudo, slow?, confirm?, what, commands(ctx, result) -> [[cmd, ...args]] | null } }
+//   fix?: { sudo, slow?, confirm?, what, commands(ctx, result) -> [[cmd, ...args] | step] | null } }
+//   A step is { text, run: async () => exitCode }: work done in-process (a checked
+//   download), shown as `text`.
 // `ctx.results` holds the results so far by id, so a check can use an earlier one's data.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from '../common.js';
 import { run } from './exec.js';
+import { loadAgentConfig, saveAgentConfig } from './state.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
-import { BREW_LABELS, HOST_NAMES, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, isBrewLabel, isMac, uid } from './paths.js';
+import { AGENT_LABEL, BREW_LABELS, HOST_BIN, HOST_NAMES, LOG_FILE, brewFormulaOf, brewPlist, isMac, uid } from './paths.js';
 import { agentHealth as health, agentPort, readStatus } from './runtime.js';
 import { listDevices } from './sim.js';
 
@@ -37,6 +42,67 @@ async function tryRun(cmd, args) {
 
 const brewPresent = async () => (await tryRun('brew', ['--version'])).code === 0;
 const IDB_FORMULA = 'facebook/fb/idb-companion';
+// Apple silicon only: facebook/idb publishes no Intel build outside Homebrew.
+const IDB_URL = 'https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz';
+const NO_BREW_INTEL = 'idb_companion has no download for Intel Macs. Install Homebrew, then run devbridge-host setup again: https://brew.sh';
+
+// Adds a folder to agent.json extraPath, which agentEnv() puts on every tool's PATH.
+function addExtraPath(dir) {
+  // loadAgentConfig, not a bare read: on a fresh Mac setup runs before the agent
+  // ever has, and an agent.json without a port would leave it unable to listen.
+  const cfg = loadAgentConfig();
+  const list = [].concat(cfg.extraPath || []);
+  if (!list.includes(dir)) saveAgentConfig({ ...cfg, extraPath: [...list, dir] });
+}
+
+// The idb_companion release tarball, checked against its .sha256 asset, unpacked into HOST_BIN.
+async function downloadIdbCompanion() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-idb-'));
+  const tgz = path.join(tmp, 'idb.tar.gz');
+  const sum = path.join(tmp, 'idb.sha256');
+  try {
+    for (const [file, url] of [[tgz, IDB_URL], [sum, `${IDB_URL}.sha256`]]) {
+      const r = await run('curl', ['-fsSL', '-o', file, url]);
+      if (r.code !== 0) {
+        console.log(`  Could not download ${url} (curl exited with ${r.code}).`);
+        return r.code || 1;
+      }
+    }
+    const want = fs.readFileSync(sum, 'utf8').trim().split(/\s+/)[0].toLowerCase();
+    const got = crypto.createHash('sha256').update(fs.readFileSync(tgz)).digest('hex');
+    if (want !== got) {
+      console.log(`  The download's checksum (${got}) does not match the published one (${want}); nothing was installed.`);
+      return 1;
+    }
+    const staging = `${HOST_BIN}.new`;
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true });
+    const r = await run('tar', ['-xzf', tgz, '-C', staging]);
+    if (r.code !== 0) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      console.log(`  Could not unpack the download (tar exited with ${r.code}).`);
+      return r.code;
+    }
+    // ponytail: HOST_BIN holds only idb_companion and its bundles, so it is replaced whole.
+    fs.rmSync(HOST_BIN, { recursive: true, force: true });
+    fs.renameSync(staging, HOST_BIN);
+    addExtraPath(HOST_BIN);
+    return 0;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// `gem install --user-install` puts pod in Gem.user_dir/bin; that folder goes on the agent's PATH.
+async function addGemBin() {
+  const r = await tryRun('ruby', ['-e', 'print Gem.user_dir']);
+  if (r.code !== 0 || !r.out) {
+    console.log("  Could not ask Ruby where it installs user gems (ruby -e 'print Gem.user_dir').");
+    return r.code || 1;
+  }
+  addExtraPath(path.join(r.out, 'bin'));
+  return 0;
+}
 
 async function simctlJson(kind) {
   const r = await tryRun('xcrun', ['simctl', 'list', kind, '-j']);
@@ -97,7 +163,6 @@ async function loadedBrewLabel() {
   return BREW_LABELS.find((_, i) => loaded[i]) || null;
 }
 
-const plistFile = (label) => path.join(LAUNCH_AGENTS_DIR, `${label}.plist`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // The newest non-Pro/Max iPhone the newest iOS runtime supports, e.g. "iPhone 17".
@@ -257,9 +322,11 @@ export const CHECKS = [
     fix: {
       sudo: false,
       what: 'Install CocoaPods',
-      commands: (ctx, result) => (result.data?.brew === false ? null : [['brew', 'install', 'cocoapods']]),
+      // Without Homebrew: the system Ruby's user gems, so no admin password.
+      commands: (ctx, result) => (result.data?.brew === false
+        ? [['gem', 'install', '--user-install', 'cocoapods'], { text: "add Ruby's user gem bin folder to the agent's PATH", run: addGemBin }]
+        : [['brew', 'install', 'cocoapods']]),
     },
-    manual: (ctx, result) => (result.data?.brew === false ? 'Install Homebrew (brew.sh), then run: brew install cocoapods' : null),
   },
   {
     id: 'idb-companion',
@@ -273,20 +340,23 @@ export const CHECKS = [
       const brew = await brewPresent();
       // Homebrew since 2026-05 refuses formulae from a tap nobody trusted.
       const trust = brew && (await tryRun('brew', ['trust', '--help'])).code === 0;
-      return { ok: false, detail: 'idb_companion is not installed, so devbridge view has no live screen.', data: { brew, trust } };
+      const intel = !brew && (await tryRun('uname', ['-m'])).out === 'x86_64';
+      return { ok: false, detail: 'idb_companion is not installed, so devbridge view has no live screen.', data: { brew, trust, intel } };
     },
     fix: {
       sudo: false,
-      what: 'Install idb_companion (trusting only that formula from the facebook/fb tap)',
-      commands: (ctx, result) => (result.data?.brew === false ? null : [
-        ['brew', 'tap', 'facebook/fb'],
-        ...(result.data?.trust ? [['brew', 'trust', '--formula', IDB_FORMULA]] : []),
-        ['brew', 'install', IDB_FORMULA],
-      ]),
+      what: 'Install idb_companion',
+      commands: (ctx, result) => {
+        if (result.data?.intel) return null;
+        if (result.data?.brew === false) return [{ text: `curl -fsSL ${IDB_URL} (checksum checked) into ~/.devbridge/bin`, run: downloadIdbCompanion }];
+        return [
+          ['brew', 'tap', 'facebook/fb'],
+          ...(result.data?.trust ? [['brew', 'trust', '--formula', IDB_FORMULA]] : []),
+          ['brew', 'install', IDB_FORMULA],
+        ];
+      },
     },
-    manual: (ctx, result) => (result.data?.brew === false
-      ? `Install Homebrew (brew.sh), then run: brew tap facebook/fb && brew trust --formula ${IDB_FORMULA} && brew install ${IDB_FORMULA}`
-      : null),
+    manual: (ctx, result) => (result.data?.intel ? NO_BREW_INTEL : null),
   },
   {
     id: 'default-simulator',
@@ -327,30 +397,33 @@ export const CHECKS = [
       : null),
   },
   {
+    // Before 0.8 Homebrew ran the agent with `brew services`; now the LaunchAgent
+    // does for every install. A brew-run agent would fight it for the port.
     id: 'legacy-agent',
-    title: 'Old LaunchAgent',
+    title: 'Old brew service',
     in: BOTH,
     needs: ['macos'],
     level: 'warn',
     async check() {
-      const legacy = plistFile(LEGACY_LABEL);
-      // Installed with brew but not started as a service yet counts too: the old
-      // agent would keep answering, and the brew one would never take over.
-      const brewManaged = installedViaBrew() || Boolean(brewPlist());
-      if (!brewManaged || !fs.existsSync(legacy)) return { ok: true, detail: 'None' };
+      const [label, brew] = await Promise.all([loadedBrewLabel(), brewPresent()]);
+      const file = brewPlist();
+      if (!label && !file) return { ok: true, detail: 'None' };
       return {
         ok: false,
-        detail: `Homebrew installs the agent now, but the old ${LEGACY_LABEL} LaunchAgent is still there; two agents would fight over the port.`,
-        data: { legacy, loaded: await launchdLoaded(LEGACY_LABEL) },
+        detail: `brew services runs the agent (${label || path.basename(file)}). Since 0.8 it runs as the ${AGENT_LABEL} LaunchAgent instead; setup moves it.`,
+        data: { label, file, brew },
       };
     },
     fix: {
       sudo: false,
-      what: `Remove the old ${LEGACY_LABEL} LaunchAgent`,
-      commands: (ctx, result) => [
-        ...(result.data?.loaded ? [['launchctl', 'bootout', `gui/${uid()}/${LEGACY_LABEL}`]] : []),
-        ['rm', '-f', result.data?.legacy || plistFile(LEGACY_LABEL)],
-      ],
+      what: 'Stop the agent brew services runs (the LaunchAgent takes over)',
+      commands: (ctx, { data }) => {
+        if (data.label && data.brew) return [['brew', 'services', 'stop', brewFormulaOf(data.label)]];
+        return [
+          ...(data.label ? [['launchctl', 'bootout', `gui/${uid()}/${data.label}`]] : []),
+          ...(data.file ? [['rm', '-f', data.file]] : []),
+        ];
+      },
     },
   },
   {
@@ -361,38 +434,26 @@ export const CHECKS = [
     level: 'fail',
     async check() {
       const port = agentPort();
-      const [h, brewLoaded, legacyLoaded, brew] = await Promise.all([
-        health(port), loadedBrewLabel(), launchdLoaded(LEGACY_LABEL), brewPresent(),
-      ]);
-      const label = brewLoaded || (legacyLoaded ? LEGACY_LABEL : null);
-      const data = { port, label, brew, running: h?.version || null };
+      const [h, brewLabel, loaded] = await Promise.all([health(port), loadedBrewLabel(), launchdLoaded(AGENT_LABEL)]);
+      const data = { port, loaded, running: h?.version || null };
       if (h && !HOST_NAMES.includes(h.name)) {
         return { ok: false, detail: `Port ${port} is used by something else, not devbridge-host.`, data };
       }
-      if (h && label) return { ok: true, detail: `Running on port ${port} (${brewLoaded ? 'brew services' : 'LaunchAgent'})`, data };
-      if (h) {
-        return { ok: false, status: 'warn', detail: `Running on port ${port}, but not as a service, so it won't start at login.`, data };
-      }
-      if (label) return { ok: false, detail: `${label} is loaded but nothing answers on port ${port}. See ${LOG_FILE}.`, data };
+      if (h && loaded) return { ok: true, detail: `Running on port ${port} (LaunchAgent)`, data };
+      if (h && brewLabel) return { ok: false, status: 'warn', detail: `Running on port ${port} under brew services, not the ${AGENT_LABEL} LaunchAgent.`, data };
+      if (h) return { ok: false, status: 'warn', detail: `Running on port ${port}, but not as a service, so it won't start at login.`, data };
+      if (loaded) return { ok: false, detail: `${AGENT_LABEL} is loaded but nothing answers on port ${port}. See ${LOG_FILE}.`, data };
       return { ok: false, detail: `The agent is not running (nothing answers on port ${port}).`, data };
     },
     fix: {
       sudo: false,
-      what: 'Start the agent at login',
+      what: 'Start the agent at login (the LaunchAgent)',
       settleMs: 15000, // the agent takes a moment to answer /health
-      commands: (ctx, result) => {
-        // Loaded but not answering: often it exited because another agent held
-        // the port (a clean exit, so launchd left it down). Restart it.
-        if (isBrewLabel(result.data?.label)) return [['brew', 'services', 'restart', 'devbridge-host']];
-        if (result.data?.label) return [[process.execPath, AGENT_BIN, 'install']];
-        return result.data?.brew && installedViaBrew()
-          ? [['brew', 'services', 'start', 'devbridge-host']]
-          : [[process.execPath, AGENT_BIN, 'install']];
-      },
+      // install writes the plist, stops a brew services agent, and (re)loads it:
+      // also the cure for a loaded job that exited because another agent held the port.
+      commands: () => [[process.execPath, AGENT_BIN, 'install']],
     },
-    manual: (ctx, result) => (isBrewLabel(result.data?.label)
-      ? `Look at ${LOG_FILE}, then run: brew services restart devbridge-host`
-      : result.data?.label ? `Look at ${LOG_FILE}, then run: devbridge-host install` : null),
+    manual: (ctx, result) => (result.data?.loaded ? `Look at ${LOG_FILE}, then run: devbridge-host install` : null),
   },
   {
     id: 'agent-version',
@@ -406,7 +467,7 @@ export const CHECKS = [
       if (running === VERSION) return { ok: true, detail: VERSION };
       return { ok: false, detail: `The running agent is ${running}, but ${VERSION} is installed.`, data: { running } };
     },
-    manual: () => (installedViaBrew() ? 'Restart it: brew services restart devbridge-host' : 'Restart it: devbridge-host install'),
+    manual: 'Restart it: devbridge-host install',
   },
   {
     // What the running agent wrote to its status file (bonjour.js). Whether
@@ -426,7 +487,7 @@ export const CHECKS = [
       if (b.state === 'starting') return { ok: false, detail: 'Not registered yet: PCs can\'t find this Mac by itself.', data: { state: b.state } };
       return { ok: false, detail: `Registering "${b.name || 'this Mac'}" failed, so PCs can't find this Mac by itself.`, data: { state: b.state } };
     },
-    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-host. '
+    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: devbridge-host install. '
       + 'Or pair by address from the PC: devbridge pair <mac-ip>',
   },
   {

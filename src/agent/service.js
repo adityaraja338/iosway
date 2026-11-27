@@ -1,20 +1,24 @@
-// The non-brew way to keep the agent running: a LaunchAgent (com.devbridge.agent)
-// in your logged-in session, not a system daemon. The simulator and code signing
-// both need that session. Brew users get the same from `brew services`.
+// How the agent keeps running, for npm and Homebrew installs alike: a LaunchAgent
+// (com.devbridge.agent) in your logged-in session, not a system daemon. The
+// simulator and code signing both need that session. Before 0.8 Homebrew ran it
+// with `brew services`; install moves such an agent over.
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { color } from '../common.js';
 import { run, spawnTool } from './exec.js';
-import { LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, uid } from './paths.js';
-import { readStatus } from './runtime.js';
+import { BREW_LABELS, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewFormulaOf, brewPlist, uid } from './paths.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'devbridge-host.js');
 
 // Settings a user may have exported when running `install`; the service should
 // see the same ones, since launchd starts it with an almost empty environment.
 const CARRIED_ENV = ['DEVBRIDGE_EXTRA_PATH', 'DEVBRIDGE_HOME', 'DEVBRIDGE_LOG_FILE'];
+
+// A Homebrew Cellar path names one version (…/Cellar/node/25.1.0/…), gone after
+// `brew upgrade`; its opt link (…/opt/node/…) follows upgrades.
+export const stablePath = (p) => p.replace(/\/Cellar\/([^/]+)\/[^/]+\//, '/opt/$1/');
 
 export const plistPath = (label) => path.join(LAUNCH_AGENTS_DIR, `${label}.plist`);
 const domain = () => `gui/${uid()}`;
@@ -45,10 +49,7 @@ export function renderPlist({ label = LEGACY_LABEL, programArguments, env = {}, 
 ${strings(programArguments, '    ')}
   </array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key><false/>
-  </dict>
+  <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>${xml(logFile)}</string>
   <key>StandardErrorPath</key><string>${xml(logFile)}</string>
@@ -70,27 +71,25 @@ async function bootout(label) {
   return res.code === 0;
 }
 
-// The 0.4 LaunchAgent has KeepAlive true and now runs `serve`. With brew's agent
-// on the port, serve steps aside (exit 0) and launchd restarts it every 10 s,
-// forever. When this process is that job and brew runs the other agent, move the
-// plist aside (the user's file, so not deleted) and unload the job. bootout ends
-// this process too, so it goes last, detached. Returns true when it retired it.
-export function retireLegacyJob(other = readStatus()) {
-  if (process.env.XPC_SERVICE_NAME !== LEGACY_LABEL) return false;
-  if (other?.manager !== 'brew' && !brewPlist()) return false;
-  const file = plistPath(LEGACY_LABEL);
-  try {
-    if (fs.existsSync(file)) fs.renameSync(file, `${file}.disabled`);
-  } catch (err) {
-    console.error(`Could not move ${file} aside: ${err.message}`);
+// Before 0.8 server.js and serve called this to retire the 0.4 LaunchAgent when
+// brew ran the agent. Since 0.8 that LaunchAgent is the one service, so nothing
+// is retired; kept until server.js drops the call.
+export function retireLegacyJob() {
+  return false;
+}
+
+// Stops an agent `brew services` runs (0.7 and before), so two agents don't fight
+// over the port: brew services stop when brew is there (it also removes brew's
+// plist), else launchctl bootout and the plist removed by hand.
+async function stopBrewAgents() {
+  for (const label of BREW_LABELS) {
+    if (!(await isLoaded(label))) continue;
+    console.log(`Stopping the agent brew services ran (${label}); the LaunchAgent takes over.`);
+    await run('brew', ['services', 'stop', brewFormulaOf(label)]).catch(() => {});
+    // brew can exit 0 and leave it loaded (the formula resolves to another label).
+    if (await isLoaded(label)) await bootout(label);
   }
-  console.log(`Removed the old ${LEGACY_LABEL} LaunchAgent; Homebrew runs the agent now.`);
-  try {
-    const child = spawnTool('launchctl', ['bootout', `${domain()}/${LEGACY_LABEL}`], { detached: true, stdio: 'ignore' });
-    child.on('error', () => {});
-    child.unref();
-  } catch { /* launchd restarts us; the moved plist stops it at next login */ }
-  return true;
+  for (let file = brewPlist(); file; file = brewPlist()) fs.rmSync(file, { force: true });
 }
 
 export async function installCmd(args = []) {
@@ -99,21 +98,16 @@ export async function installCmd(args = []) {
     console.error(`--port must be a number, not "${values.port}".`);
     return 64;
   }
-  // Two services for one agent would fight over the port.
-  if (installedViaBrew() || brewPlist()) {
-    console.error(color.yellow('Homebrew manages this agent, so a separate LaunchAgent isn\'t needed.'));
-    console.error(`Start it with: ${color.cyan('brew services start devbridge-host')}`);
-    return 1;
-  }
-
   const env = { LANG: 'en_US.UTF-8' };
   for (const key of CARRIED_ENV) if (process.env[key]) env[key] = process.env[key];
   const file = plistPath(LEGACY_LABEL);
-  const programArguments = [process.execPath, BIN, 'serve', ...(values.port ? ['--port', values.port] : [])];
+  const programArguments = [stablePath(process.execPath), stablePath(BIN), 'serve', ...(values.port ? ['--port', values.port] : [])];
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
   fs.writeFileSync(file, renderPlist({ programArguments, env }));
 
+  // Two services for one agent would fight over the port.
+  await stopBrewAgents();
   // bootstrap refuses a job that is already loaded, so unload the old one first.
   await bootout(LEGACY_LABEL);
   const res = await run('launchctl', ['bootstrap', domain(), file]);
@@ -140,9 +134,6 @@ export async function uninstallCmd(args = []) {
   } else {
     console.log(color.green('Agent stopped and removed.'));
     if (hadFile) console.log(`  Removed ${file}`);
-  }
-  if (brewPlist()) {
-    console.log(`Homebrew still manages an agent. Stop it with: ${color.cyan('brew services stop devbridge-host')}`);
   }
   return 0;
 }
