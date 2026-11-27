@@ -82,7 +82,8 @@ test('install writes the LaunchAgent and bootstraps it in the GUI session', () =
   const xml = fs.readFileSync(box.plist, 'utf8');
   assert.match(xml, /<key>Label<\/key><string>com\.devbridge\.agent<\/string>/);
   assert.deepEqual(programArguments(xml), [stableNode, path.resolve(bin), 'serve', '--port', '7999']);
-  assert.match(xml, /<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key><false\/>\s*<\/dict>/);
+  // Plain KeepAlive: the agent exits 0 to restart itself after an upgrade.
+  assert.match(xml, /<key>KeepAlive<\/key><true\/>/);
   assert.match(xml, /<key>RunAtLoad<\/key><true\/>/);
   assert.match(xml, /<key>ProcessType<\/key><string>Interactive<\/string>/);
   const log = box.env.DEVBRIDGE_LOG_FILE;

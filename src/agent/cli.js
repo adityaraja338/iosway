@@ -7,7 +7,7 @@ import readline from 'node:readline';
 import { parseArgs } from 'node:util';
 import { DEFAULT_PORT, VERSION, color } from '../common.js';
 import { LEGACY_LABEL, LOG_FILE, isBrewLabel, isMac } from './paths.js';
-import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, writeStatus } from './runtime.js';
+import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, watchForUpgrade, writeStatus } from './runtime.js';
 import { loadAgentConfig, pairCommand, readAgentConfigSafe, removeSharedToken } from './state.js';
 
 // Exit codes (sysexits where one fits).
@@ -205,6 +205,13 @@ async function serveCmd(args) {
   };
   if (server.listening) listening();
   else server.once('listening', listening);
+  // Restart into a newer install, never during a sync or build or while a screen is watched.
+  const { liveStatus } = await import('./live.js');
+  watchForUpgrade({
+    isBusy: () => Boolean(readStatus()?.busy) || liveStatus().some((l) => l.viewers > 0),
+    exit: (code) => process.exit(code),
+    intervalMs: Number(process.env.DEVBRIDGE_UPGRADE_CHECK_MS) || undefined,
+  });
   // Runs until a signal; resolves only if the server closes on its own.
   return new Promise((resolve) => server.once('close', () => resolve(0)));
 }

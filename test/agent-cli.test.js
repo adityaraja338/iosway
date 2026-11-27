@@ -95,14 +95,14 @@ async function waitFor(fn, ms = 20000) {
 }
 
 // A sandbox with `serve` running on a free port (set in agent.json, as a user would).
-async function serving(extraEnv = {}) {
+async function serving(extraEnv = {}, agentBin = bin) {
   const box = sandbox();
   Object.assign(box.env, extraEnv);
   const port = await freePort();
   fs.mkdirSync(box.env.DEVBRIDGE_HOME, { recursive: true });
   fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ token: 'test-token-123', port }));
   fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'client.json'), JSON.stringify({ id: 'pc-test-0001', name: 'TEST-PC', pairedAt: '2026-10-01T00:00:00.000Z' }));
-  const child = spawn(process.execPath, [bin, 'serve'], { env: box.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [agentBin, 'serve'], { env: box.env, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
   let output = '';
   child.stdout.on('data', (d) => { output += d; });
@@ -120,6 +120,7 @@ async function serving(extraEnv = {}) {
     port,
     child,
     exited,
+    output: () => output,
     async stop() {
       child.kill();
       await exited;
@@ -333,6 +334,42 @@ test('the com.devbridge.agent job steps aside but never retires itself, even nex
   let calls = [];
   try { calls = fs.readFileSync(agent.env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { /* none */ }
   assert.equal(calls.filter((c) => c.cmd === 'launchctl' && c.args[0] === 'bootout').length, 0);
+});
+
+// A copy of the package (as npm i -g leaves it), so the test can upgrade its package.json.
+function packageCopy() {
+  const root = path.join(testDir, '..');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-pkg-'));
+  temps.push(dir);
+  for (const item of ['package.json', 'bin', 'src', 'proto']) fs.cpSync(path.join(root, item), path.join(dir, item), { recursive: true });
+  fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
+  return dir;
+}
+
+test('restarts when idle after upgrade', { timeout: 30000 }, async (t) => {
+  const pkg = packageCopy();
+  const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50' }, path.join(pkg, 'bin', 'devbridge-host.js'));
+  t.after(() => agent.child.kill());
+  // A sync upload whose body hasn't ended holds the agent busy.
+  const upload = http.request({
+    host: '127.0.0.1', port: agent.port, method: 'POST', path: '/sync/upload?project=upgrade-test',
+    headers: { authorization: 'Bearer test-token-123', 'x-devbridge-client': 'pc-test-0001', 'content-type': 'application/x-tar' },
+  });
+  upload.on('error', () => {});
+  const answered = new Promise((resolve) => upload.on('response', (res) => { res.resume(); resolve(res.statusCode); }));
+  upload.flushHeaders();
+  await waitFor(() => JSON.parse(fs.readFileSync(agent.statusFile, 'utf8')).busy === 'sync', 5000);
+
+  const file = path.join(pkg, 'package.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), version: '0.8.1' }));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(agent.child.exitCode, null, 'still running while busy');
+
+  upload.end(); // the sync ends (its result doesn't matter here)
+  await answered;
+  const [code] = await agent.exited;
+  assert.equal(code, 0, agent.output());
+  assert.match(agent.output(), /upgraded to 0\.8\.1, restarting/);
 });
 
 // Windows has no signals between processes: child.kill('SIGTERM') ends the
