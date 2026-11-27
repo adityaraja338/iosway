@@ -4,7 +4,7 @@ The client, `devbridge`, runs on Windows, macOS and Linux. It syncs your project
 
 It's a single native program: it doesn't need Node.js. Your project's own tools (Metro, Expo, your backend) still need whatever they need, usually Node.js 20 or newer.
 
-Both machines must be on the same network (wired is best).
+Both machines must be on the same network (wired is best). For an Expo project, it must use `expo-dev-client`.
 
 ## Windows
 

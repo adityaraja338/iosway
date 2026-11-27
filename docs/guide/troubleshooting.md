@@ -6,6 +6,10 @@ Most errors print their fix on the line below them, so start there. This page co
 
 **The host doesn't start, or starts without access to the screen.** The host must run as you, in your login session. Never start it with `sudo`. Starting it over SSH can also put it in a session without access to the screen, so run `devbridge-host setup` from a terminal on the Mac's own desktop. `devbridge-host doctor` reports when the LaunchAgent is loaded but not answering.
 
+**"Another devbridge agent is already running."** Only one host runs at a time, so a second one (say, `devbridge-host serve` in a terminal while the LaunchAgent runs it) says which one is running and exits. Use the running one, or stop it first (`devbridge-host uninstall`). If the port is used by another program instead, stop that program or give the host another port with `--port`.
+
+**"Port 8081 is in use on the Mac…"** Something on the Mac already listens on that port, often a Metro started on the Mac itself. Stop it, or run with `--direct`. The same goes for ports you add with `devbridge reverse`.
+
 **The window stays on "waiting for the screen" in live mode.** Quit Device Hub or Simulator on the Mac; the window also tells you when it sees one of them. If that's not it, run `devbridge-host logs` on the Mac and look for lines starting with `live:`, which include idb_companion's own messages.
 
 **Touches don't land.** Xcode releases change the simulator's input path, so update the host and idb_companion: `npm i -g devbridge-host@latest`, then `devbridge-host setup`. The host's log records each input error.

@@ -107,6 +107,8 @@ brew upgrade devbridge-host
 devbridge-host setup
 ```
 
+If Homebrew says there's no `devbridge-host` to upgrade, your 0.7 install used the old formula name: run `brew uninstall devbridge-agent`, then `npm i -g devbridge-host` and `devbridge-host setup`.
+
 Setup finds the `brew services` agent, stops it and moves it to the LaunchAgent, so two hosts never fight over port 7878. Don't start it with `brew services` again. Your pairings and build caches stay in `~/.devbridge`, so your computer doesn't pair again.
 
 You can switch from Homebrew to npm at the same time: `brew uninstall devbridge-host`, then `npm i -g devbridge-host` and `devbridge-host setup`.
