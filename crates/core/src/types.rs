@@ -71,6 +71,9 @@ pub struct Health {
     /// True while a pairing code window is open on the Mac.
     #[serde(default)]
     pub pairing: bool,
+    /// From 0.8: what the agent can do beyond its protocol (`"doctor"`: `GET /doctor`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 /// `GET /info`: what the Mac has. Numbers are f64 because the agent sends JS
@@ -368,4 +371,30 @@ pub struct ErrorBody {
     pub tail: Option<Vec<String>>,
     #[serde(default)]
     pub code: Option<String>,
+}
+
+/// `GET /doctor` (0.8 agents with `features: ["doctor"]`): the host's own checks.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HostDoctor {
+    #[serde(default)]
+    pub checks: Vec<HostCheck>,
+}
+
+/// One host check as `checks.publicResult` sends it. `fix` is
+/// `{ commands: [[argv…]] | null, sudo, slow }` or null.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HostCheck {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    /// "ok" | "warn" | "fail" | "skipped".
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub fix: Option<Value>,
+    #[serde(default)]
+    pub manual: Option<String>,
 }

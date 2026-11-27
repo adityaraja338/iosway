@@ -2,7 +2,8 @@
 //! the same commands, flags, wording and exit codes.
 //!
 //! Exit codes, as Node:
-//! - 0: success, `--help` / no command / an unknown command (all print the help),
+//! - 0: success, `--help` / no command outside a project or a terminal / an
+//!   unknown command (all print the help), the session (`devbridge` alone),
 //!   `-v` / `--version`, and `doctor` whatever it finds
 //! - 1: any error (printed as red "âœ— {msg}" on stderr, plus the tail), a failed
 //!   run, a lost session, no frames in stream-test, the Mac-only commands
@@ -45,8 +46,21 @@ fn block_on<F: Future<Output = Result<i32>>>(f: F) -> Result<i32> {
         .block_on(f)
 }
 
+/// `devbridge` alone opens the key-driven session when a person is at a
+/// terminal inside a project; otherwise it prints the help, as before.
+fn wants_session() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && std::env::current_dir()
+            .is_ok_and(|d| devbridge_core::sync::find_project_root(&d).is_ok())
+}
+
 /// `main(argv)` of cli.js: the first word picks the command.
 fn dispatch(argv: Vec<String>) -> Result<i32> {
+    if argv.is_empty() && wants_session() {
+        return block_on(cmd::session::run());
+    }
     let mut it = argv.into_iter();
     let cmd = it.next().unwrap_or_default();
     let rest: Vec<String> = it.collect();

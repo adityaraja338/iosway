@@ -13,7 +13,7 @@ use crate::discovery;
 use crate::error::Result;
 use crate::metro;
 use crate::sync::{detect_cng, find_project_root};
-use crate::types::{Health, Info};
+use crate::types::{Health, HostCheck, HostDoctor, Info};
 use crate::version::{agent_protocol, protocol_problem, Features, PROTOCOL, VERSION};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -345,6 +345,77 @@ async fn connection_checks<F: FnMut(&DoctorLine)>(
     Ok(())
 }
 
+/// `GET /doctor` on a 0.8 host (check `Features::host_doctor` first): the
+/// host's own checks as lines, mapped by [`host_lines`].
+pub async fn host_checks(client: &Client) -> Result<Vec<DoctorLine>> {
+    let r: HostDoctor = client.json(reqwest::Method::GET, "/doctor", None).await?;
+    Ok(host_lines(&r.checks))
+}
+
+/// ok → Ok, warn → Warn, fail → Bad, skipped dropped. The text is
+/// "{title}: {detail}"; the detail line is the check's `manual` text, else its
+/// fix's commands as `devbridge-host setup --check` prints them ("Fix: a && b").
+pub fn host_lines(checks: &[HostCheck]) -> Vec<DoctorLine> {
+    checks
+        .iter()
+        .filter_map(|c| {
+            let level = match c.status.as_str() {
+                "ok" => Level::Ok,
+                "warn" => Level::Warn,
+                "fail" => Level::Bad,
+                _ => return None,
+            };
+            let text = if c.detail.is_empty() {
+                c.title.clone()
+            } else {
+                format!("{}: {}", c.title, c.detail)
+            };
+            let hint = truthy(&c.manual)
+                .map(str::to_string)
+                .or_else(|| fix_text(c.fix.as_ref()?));
+            let details = match (level, hint) {
+                (Level::Ok, _) | (_, None) => vec![],
+                (_, Some(h)) => vec![format!("  {h}")],
+            };
+            Some(DoctorLine {
+                level,
+                text,
+                details,
+            })
+        })
+        .collect()
+}
+
+/// "Fix: cmd args && cmd args" (with "sudo " when the fix needs it), None
+/// without commands.
+fn fix_text(fix: &serde_json::Value) -> Option<String> {
+    let sudo = if fix["sudo"].as_bool() == Some(true) {
+        "sudo "
+    } else {
+        ""
+    };
+    let cmds: Vec<String> = fix["commands"]
+        .as_array()?
+        .iter()
+        .filter_map(|argv| {
+            let words: Vec<String> = argv
+                .as_array()?
+                .iter()
+                .filter_map(|w| w.as_str())
+                .map(|w| {
+                    if w.contains(char::is_whitespace) {
+                        format!("'{w}'")
+                    } else {
+                        w.to_string()
+                    }
+                })
+                .collect();
+            Some(format!("{sudo}{}", words.join(" ")))
+        })
+        .collect();
+    (!cmds.is_empty()).then(|| format!("Fix: {}", cmds.join(" && ")))
+}
+
 /// Node's `remote.error || remote.status`.
 fn probe_why(remote: &crate::types::Probe) -> String {
     match truthy(&remote.error) {
@@ -450,6 +521,39 @@ mod tests {
         assert_eq!(truthy(&Some(String::new())), None);
         assert_eq!(truthy(&None), None);
         assert_eq!(js_opt(&None), "null");
+    }
+
+    #[test]
+    fn host_checks_map_to_lines() {
+        let checks: crate::types::HostDoctor = serde_json::from_value(serde_json::json!({ "checks": [
+            { "id": "xcode", "title": "Xcode", "status": "ok", "detail": "Xcode 26.1", "fix": null, "manual": null },
+            { "id": "pods", "title": "CocoaPods", "status": "fail", "detail": "Not found",
+              "fix": { "commands": [["gem", "install", "cocoapods"]], "sudo": false, "slow": true }, "manual": null },
+            { "id": "idb", "title": "idb_companion", "status": "warn", "detail": "Missing",
+              "fix": { "commands": [["brew", "install", "idb-companion"]], "sudo": true }, "manual": "Install it by hand." },
+            { "id": "sim", "title": "Simulator", "status": "skipped", "detail": "Waiting for: Xcode", "fix": null, "manual": null },
+        ]})).unwrap();
+        let lines = host_lines(&checks.checks);
+        assert_eq!(
+            lines,
+            vec![
+                DoctorLine {
+                    level: Level::Ok,
+                    text: "Xcode: Xcode 26.1".into(),
+                    details: vec![]
+                },
+                DoctorLine {
+                    level: Level::Bad,
+                    text: "CocoaPods: Not found".into(),
+                    details: vec!["  Fix: gem install cocoapods".into()]
+                },
+                DoctorLine {
+                    level: Level::Warn,
+                    text: "idb_companion: Missing".into(),
+                    details: vec!["  Install it by hand.".into()]
+                },
+            ]
+        );
     }
 
     #[tokio::test]
