@@ -9,6 +9,9 @@ const home = os.homedir();
 
 export const LOG_FILE = process.env.DEVBRIDGE_LOG_FILE || path.join(home, 'Library', 'Logs', 'devbridge-agent.log');
 export const STATUS_FILE = path.join(agentHome, 'agent-status.json');
+// Tools setup installs without Homebrew (idb_companion). On the agent's PATH
+// through agent.json extraPath (addExtraPath in checks.js).
+export const HOST_BIN = path.join(agentHome, 'bin');
 export const LAUNCH_AGENTS_DIR = path.join(home, 'Library', 'LaunchAgents');
 export const LEGACY_LABEL = 'com.devbridge.agent';
 // The launchd label `brew services` gives the agent: sh.brew.<formula> in newer

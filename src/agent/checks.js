@@ -5,16 +5,21 @@
 // A check: { id, title, in: ['setup','doctor'], needs: [ids], level: 'fail'|'warn',
 //   check(ctx) -> { ok, detail, data?, status? }   (status overrides the level when not ok)
 //   manual?: string | (ctx, result) -> string       what the user has to do by hand
-//   fix?: { sudo, slow?, confirm?, what, commands(ctx, result) -> [[cmd, ...args]] | null } }
+//   fix?: { sudo, slow?, confirm?, what, commands(ctx, result) -> [[cmd, ...args] | step] | null } }
+//   A step is { text, run: async () => exitCode }: work done in-process (a checked
+//   download), shown as `text`.
 // `ctx.results` holds the results so far by id, so a check can use an earlier one's data.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from '../common.js';
 import { run } from './exec.js';
+import { readAgentConfigSafe, saveAgentConfig } from './state.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
-import { BREW_LABELS, HOST_NAMES, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, isBrewLabel, isMac, uid } from './paths.js';
+import { BREW_LABELS, HOST_BIN, HOST_NAMES, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, isBrewLabel, isMac, uid } from './paths.js';
 import { agentHealth as health, agentPort, readStatus } from './runtime.js';
 import { listDevices } from './sim.js';
 
@@ -37,6 +42,65 @@ async function tryRun(cmd, args) {
 
 const brewPresent = async () => (await tryRun('brew', ['--version'])).code === 0;
 const IDB_FORMULA = 'facebook/fb/idb-companion';
+// Apple silicon only: facebook/idb publishes no Intel build outside Homebrew.
+const IDB_URL = 'https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz';
+const NO_BREW_INTEL = 'idb_companion has no download for Intel Macs. Install Homebrew, then run devbridge-host setup again: https://brew.sh';
+
+// Adds a folder to agent.json extraPath, which agentEnv() puts on every tool's PATH.
+function addExtraPath(dir) {
+  const cfg = readAgentConfigSafe();
+  const list = [].concat(cfg.extraPath || []);
+  if (!list.includes(dir)) saveAgentConfig({ ...cfg, extraPath: [...list, dir] });
+}
+
+// The idb_companion release tarball, checked against its .sha256 asset, unpacked into HOST_BIN.
+async function downloadIdbCompanion() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-idb-'));
+  const tgz = path.join(tmp, 'idb.tar.gz');
+  const sum = path.join(tmp, 'idb.sha256');
+  try {
+    for (const [file, url] of [[tgz, IDB_URL], [sum, `${IDB_URL}.sha256`]]) {
+      const r = await run('curl', ['-fsSL', '-o', file, url]);
+      if (r.code !== 0) {
+        console.log(`  Could not download ${url} (curl exited with ${r.code}).`);
+        return r.code || 1;
+      }
+    }
+    const want = fs.readFileSync(sum, 'utf8').trim().split(/\s+/)[0].toLowerCase();
+    const got = crypto.createHash('sha256').update(fs.readFileSync(tgz)).digest('hex');
+    if (want !== got) {
+      console.log(`  The download's checksum (${got}) does not match the published one (${want}); nothing was installed.`);
+      return 1;
+    }
+    const staging = `${HOST_BIN}.new`;
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true });
+    const r = await run('tar', ['-xzf', tgz, '-C', staging]);
+    if (r.code !== 0) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      console.log(`  Could not unpack the download (tar exited with ${r.code}).`);
+      return r.code;
+    }
+    // ponytail: HOST_BIN holds only idb_companion and its bundles, so it is replaced whole.
+    fs.rmSync(HOST_BIN, { recursive: true, force: true });
+    fs.renameSync(staging, HOST_BIN);
+    addExtraPath(HOST_BIN);
+    return 0;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// `gem install --user-install` puts pod in Gem.user_dir/bin; that folder goes on the agent's PATH.
+async function addGemBin() {
+  const r = await tryRun('ruby', ['-e', 'print Gem.user_dir']);
+  if (r.code !== 0 || !r.out) {
+    console.log("  Could not ask Ruby where it installs user gems (ruby -e 'print Gem.user_dir').");
+    return r.code || 1;
+  }
+  addExtraPath(path.join(r.out, 'bin'));
+  return 0;
+}
 
 async function simctlJson(kind) {
   const r = await tryRun('xcrun', ['simctl', 'list', kind, '-j']);
@@ -257,9 +321,11 @@ export const CHECKS = [
     fix: {
       sudo: false,
       what: 'Install CocoaPods',
-      commands: (ctx, result) => (result.data?.brew === false ? null : [['brew', 'install', 'cocoapods']]),
+      // Without Homebrew: the system Ruby's user gems, so no admin password.
+      commands: (ctx, result) => (result.data?.brew === false
+        ? [['gem', 'install', '--user-install', 'cocoapods'], { text: "add Ruby's user gem bin folder to the agent's PATH", run: addGemBin }]
+        : [['brew', 'install', 'cocoapods']]),
     },
-    manual: (ctx, result) => (result.data?.brew === false ? 'Install Homebrew (brew.sh), then run: brew install cocoapods' : null),
   },
   {
     id: 'idb-companion',
@@ -273,20 +339,23 @@ export const CHECKS = [
       const brew = await brewPresent();
       // Homebrew since 2026-05 refuses formulae from a tap nobody trusted.
       const trust = brew && (await tryRun('brew', ['trust', '--help'])).code === 0;
-      return { ok: false, detail: 'idb_companion is not installed, so devbridge view has no live screen.', data: { brew, trust } };
+      const intel = !brew && (await tryRun('uname', ['-m'])).out === 'x86_64';
+      return { ok: false, detail: 'idb_companion is not installed, so devbridge view has no live screen.', data: { brew, trust, intel } };
     },
     fix: {
       sudo: false,
-      what: 'Install idb_companion (trusting only that formula from the facebook/fb tap)',
-      commands: (ctx, result) => (result.data?.brew === false ? null : [
-        ['brew', 'tap', 'facebook/fb'],
-        ...(result.data?.trust ? [['brew', 'trust', '--formula', IDB_FORMULA]] : []),
-        ['brew', 'install', IDB_FORMULA],
-      ]),
+      what: 'Install idb_companion',
+      commands: (ctx, result) => {
+        if (result.data?.intel) return null;
+        if (result.data?.brew === false) return [{ text: `curl -fsSL ${IDB_URL} (checksum checked) into ~/.devbridge/bin`, run: downloadIdbCompanion }];
+        return [
+          ['brew', 'tap', 'facebook/fb'],
+          ...(result.data?.trust ? [['brew', 'trust', '--formula', IDB_FORMULA]] : []),
+          ['brew', 'install', IDB_FORMULA],
+        ];
+      },
     },
-    manual: (ctx, result) => (result.data?.brew === false
-      ? `Install Homebrew (brew.sh), then run: brew tap facebook/fb && brew trust --formula ${IDB_FORMULA} && brew install ${IDB_FORMULA}`
-      : null),
+    manual: (ctx, result) => (result.data?.intel ? NO_BREW_INTEL : null),
   },
   {
     id: 'default-simulator',

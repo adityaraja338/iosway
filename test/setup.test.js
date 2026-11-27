@@ -79,6 +79,7 @@ function mac(state = {}, { agent = true } = {}) {
   });
   return {
     home,
+    agentHome,
     state: () => JSON.parse(fs.readFileSync(stateFile, 'utf8')),
     calls: () => fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)),
     clearCalls: () => fs.writeFileSync(logFile, ''),
@@ -364,4 +365,49 @@ test('setup refuses to run as root', async () => {
   const res = await mac().run('setup', ['--check'], { extraEnv: { DEVBRIDGE_TEST_UID: '0' } });
   assert.equal(res.code, 1, show(res));
   assert.match(res.stderr, /Don't run setup with sudo; it asks when it needs to\./);
+});
+
+// ---- without Homebrew (0.8) ----------------------------------------------------
+
+const IDB_URL = 'https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz';
+const NO_BREW = { missing: ['brew'] };
+const extraPath = (m) => JSON.parse(fs.readFileSync(path.join(m.agentHome, 'agent.json'), 'utf8')).extraPath || [];
+const curlUrls = (calls) => calls.filter((c) => c.cmd === 'curl').map((c) => c.args.at(-1));
+
+test('idb_companion from GitHub when brew is missing', async () => {
+  const m = mac({ ...NO_BREW, idbInstalled: false });
+  const res = await m.run('setup', ['--yes', '--only', 'idb-companion']);
+  assert.equal(res.code, 0, show(res));
+  assert.deepEqual(curlUrls(m.calls()), [IDB_URL, `${IDB_URL}.sha256`]);
+  const bin = path.join(m.agentHome, 'bin');
+  assert.ok(fs.existsSync(path.join(bin, 'idb_companion')), 'unpacked into ~/.devbridge/bin');
+  assert.ok(extraPath(m).includes(bin), 'that folder is on the agent\'s PATH');
+  const c = byId(json(await m.run('setup', ['--check', '--json', '--only', 'idb-companion'])));
+  assert.equal(c['idb-companion'].status, 'ok', c['idb-companion'].detail);
+});
+
+test('idb_companion download with a wrong checksum is refused', async () => {
+  const m = mac({ ...NO_BREW, idbInstalled: false, curlBadChecksum: true });
+  const res = await m.run('setup', ['--yes', '--only', 'idb-companion']);
+  assert.equal(res.code, 1, show(res));
+  assert.match(res.stdout, /checksum/);
+  const bin = path.join(m.agentHome, 'bin');
+  assert.deepEqual(fs.existsSync(bin) ? fs.readdirSync(bin) : [], [], 'nothing left in ~/.devbridge/bin');
+  assert.equal(byId(json(await m.run('setup', ['--check', '--json', '--only', 'idb-companion'])))['idb-companion'].status, 'warn');
+});
+
+test('Intel Mac without brew: idb_companion is a manual step', async () => {
+  const c = byId(json(await mac({ ...NO_BREW, idbInstalled: false, arch: 'x86_64' }).run('setup', ['--check', '--json'])));
+  assert.equal(c['idb-companion'].fix, null);
+  assert.match(c['idb-companion'].manual, /Install Homebrew, then run devbridge-host setup again/);
+});
+
+test('cocoapods with gem --user-install when brew is missing', async () => {
+  const m = mac({ ...NO_BREW, podInstalled: false, gemUserDir: '/Users/adi/.gem/ruby/2.6.0' });
+  const res = await m.run('setup', ['--yes', '--only', 'cocoapods']);
+  assert.equal(res.code, 0, show(res));
+  const calls = m.calls();
+  assert.ok(calls.some((c) => c.cmd === 'gem' && c.args.join(' ') === 'install --user-install cocoapods'), calls.map((c) => c.cmd).join(' '));
+  assert.deepEqual(sudoCalls(calls), [], 'no admin password');
+  assert.ok(extraPath(m).includes('/Users/adi/.gem/ruby/2.6.0/bin'), 'the gem bin folder is on the agent\'s PATH');
 });

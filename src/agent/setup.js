@@ -19,7 +19,7 @@ const SYMBOL = {
 };
 
 const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`);
-const commandText = (cmd, sudo) => `${sudo ? 'sudo ' : ''}${cmd.map(quote).join(' ')}`;
+const commandText = (cmd, sudo) => (cmd.text ?? `${sudo ? 'sudo ' : ''}${cmd.map(quote).join(' ')}`);
 
 function usage(msg, text = USAGE) {
   console.error(color.red(`✗ ${msg}`));
@@ -214,7 +214,8 @@ export async function setupCmd(args = []) {
     let code = 0;
     for (const cmd of r.fix.commands) {
       console.log(color.dim(`  $ ${commandText(cmd, fix.sudo)}`));
-      code = fix.sudo ? await runInteractive('sudo', cmd) : await runInteractive(cmd[0], cmd.slice(1));
+      if (cmd.run) code = await cmd.run();
+      else code = fix.sudo ? await runInteractive('sudo', cmd) : await runInteractive(cmd[0], cmd.slice(1));
       if (code !== 0) break;
     }
     changed = true;
