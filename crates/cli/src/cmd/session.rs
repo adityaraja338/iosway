@@ -206,6 +206,12 @@ fn spawn_reader(reader: Arc<Reader>, tx: mpsc::UnboundedSender<Input>) {
     });
 }
 
+/// What a SIGINT means: nothing while a child has the terminal (it's the
+/// child's), else quit.
+fn sigint_input(paused: bool) -> Option<Input> {
+    (!paused).then_some(Input::Interrupt)
+}
+
 /// Restores the terminal before any panic message, whichever thread panics.
 fn install_panic_hook() {
     let prev = std::panic::take_hook();
@@ -267,9 +273,17 @@ pub async fn run() -> Result<i32> {
             }
         }
     });
-    // A Ctrl+C while a child has the terminal goes to the child; this keeps it
-    // from also ending the session.
-    tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
+    // In raw mode Ctrl+C is a key. A SIGINT while a child has the terminal is
+    // the child's; any other (the terminal lost raw mode) quits the session.
+    let reader = Arc::new(Reader::default());
+    let (sig_reader, sig_tx) = (reader.clone(), tx.clone());
+    tokio::spawn(async move {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            if let Some(input) = sigint_input(sig_reader.paused.load(Ordering::SeqCst)) {
+                let _ = sig_tx.send(input);
+            }
+        }
+    });
 
     let mac = cfg
         .mac_name
@@ -285,7 +299,6 @@ pub async fn run() -> Result<i32> {
         out::bold(format!("devbridge {VERSION} · {project} · {mac}"))
     );
 
-    let reader = Arc::new(Reader::default());
     install_panic_hook();
     let mut raw = RawGuard::new(Crossterm {
         reader: reader.clone(),
@@ -316,8 +329,8 @@ async fn maybe<T>(f: &mut Option<LocalBoxFuture<'static, T>>) -> T {
 
 /// The loop: one input at a time, until `q` or Ctrl+C; exit code 0.
 ///
-/// `i` runs in the background so the connection and `q` stay live; other keys
-/// wait for it ("Busy"). `a` and `v` get the terminal to themselves (raw mode
+/// `i`, `d` and `r` run in the background so the connection and `q` stay
+/// live (the Mac may be slow to answer); other keys wait for them ("Busy"). `a` and `v` get the terminal to themselves (raw mode
 /// off) and the loop waits for them. `l` starts or stops the app's logs, which
 /// stream alongside everything else. Quitting during a run stops waiting; the
 /// Mac keeps building.
@@ -328,17 +341,24 @@ pub async fn session_loop<T: Term>(
     out: &mut dyn Write,
 ) -> Result<i32> {
     let mut conn = Conn::Unknown;
-    let mut ios: Option<LocalBoxFuture<'static, Result<i32>>> = None;
+    // The background action and its key.
+    let mut busy: Option<LocalBoxFuture<'static, Result<i32>>> = None;
+    let mut busy_key = Key::RunIos;
     let mut logs: Option<LocalBoxFuture<'static, Result<i32>>> = None;
     hint(out);
     loop {
         // Biased: a run that has ended is reported before the next key.
         let input = tokio::select! {
             biased;
-            r = maybe(&mut ios) => {
-                ios = None;
-                report(out, r);
-                hint(out);
+            r = maybe(&mut busy) => {
+                busy = None;
+                match (busy_key, r) {
+                    (Key::Reload, Ok(_)) => say(out, out::green("✓ Reloaded the app")),
+                    (_, r) => {
+                        report(out, r);
+                        hint(out);
+                    }
+                }
                 continue;
             }
             r = maybe(&mut logs) => {
@@ -359,17 +379,34 @@ pub async fn session_loop<T: Term>(
             Input::Key(k) => k,
         };
         if key == Key::Quit {
-            if ios.is_some() {
+            if busy.is_some() && busy_key == Key::RunIos {
                 say(out, out::dim("Stopped waiting. The build keeps going on the Mac; press i again later to pick it up."));
             }
             break;
         }
-        if ios.is_some() {
-            say(out, out::yellow("Busy: iOS run in progress"));
+        if busy.is_some() {
+            say(
+                out,
+                out::yellow(match busy_key {
+                    Key::RunIos => "Busy: iOS run in progress",
+                    Key::Doctor => "Busy: checking this PC and the Mac",
+                    _ => "Busy: reloading the app",
+                }),
+            );
             continue;
         }
         match key {
-            Key::RunIos => ios = Some(actions.run_ios()),
+            Key::RunIos | Key::Doctor | Key::Reload => {
+                busy_key = key;
+                busy = Some(match key {
+                    Key::RunIos => actions.run_ios(),
+                    Key::Doctor => actions.doctor(),
+                    _ => {
+                        let reload = actions.reload();
+                        Box::pin(async move { reload.await.map(|()| 0) })
+                    }
+                });
+            }
             Key::RunAndroid | Key::View => {
                 let r = {
                     let _child = raw.suspend();
@@ -382,15 +419,6 @@ pub async fn session_loop<T: Term>(
                 report(out, r);
                 hint(out);
             }
-            Key::Doctor => {
-                let r = actions.doctor().await;
-                report(out, r);
-                hint(out);
-            }
-            Key::Reload => match actions.reload().await {
-                Ok(()) => say(out, out::green("✓ Reloaded the app")),
-                Err(e) => report(out, Err(e)),
-            },
             Key::Logs if logs.is_some() => {
                 logs = None;
                 say(out, out::dim("Stopped following the app's logs."));
@@ -560,6 +588,7 @@ mod tests {
         out: Buf,
         ios_done: Option<oneshot::Receiver<()>>,
         android_code: i32,
+        doctor_hangs: bool,
     }
     impl Actions for Fake {
         fn run_ios(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
@@ -587,8 +616,11 @@ mod tests {
             Box::pin(async { Ok(0) })
         }
         fn doctor(&mut self) -> LocalBoxFuture<'static, Result<i32>> {
-            let out = self.out.clone();
+            let (out, hangs) = (self.out.clone(), self.doctor_hangs);
             Box::pin(async move {
+                if hangs {
+                    std::future::pending::<()>().await;
+                }
                 out.say("This PC\n✓ Paired\nThe Mac (Studio)\n✓ Xcode");
                 Ok(0)
             })
@@ -606,6 +638,7 @@ mod tests {
             out: out.clone(),
             ios_done: None,
             android_code: 0,
+            doctor_hangs: false,
         }
     }
 
@@ -684,5 +717,35 @@ mod tests {
             ["enable", "disable", "enable", "disable"]
         );
         assert!(out.text().contains("npx expo run:android"));
+    }
+
+    /// A Mac that never answers the checks mustn't hold the keys: q still quits.
+    #[tokio::test]
+    async fn q_quits_while_checks_hang() {
+        let out = Buf::default();
+        let mut actions = Fake {
+            doctor_hangs: true,
+            ..fake(&out)
+        };
+        let mut raw = RawGuard::new(FakeTerm::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        for k in [Key::Doctor, Key::Reload, Key::Quit] {
+            tx.send(Input::Key(k)).unwrap();
+        }
+        let mut sink = out.clone();
+        let run = session_loop(&mut rx, &mut actions, &mut raw, &mut sink);
+        let code = tokio::time::timeout(Duration::from_secs(5), run).await;
+        assert_eq!(code.expect("q was stuck behind the checks").unwrap(), 0);
+        assert!(
+            out.text().contains("Busy: checking this PC and the Mac"),
+            "{}",
+            out.text()
+        );
+    }
+
+    #[test]
+    fn ctrl_c_is_swallowed_only_while_a_child_has_the_terminal() {
+        assert_eq!(sigint_input(true), None);
+        assert_eq!(sigint_input(false), Some(Input::Interrupt));
     }
 }
