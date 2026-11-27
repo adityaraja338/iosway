@@ -96,8 +96,3 @@ npm uninstall -g devbridge-host
 
 Your pairings, settings and build caches are in `~/.devbridge`; delete that folder to remove them too.
 
-## Upgrading from 0.7
-
-0.7 and earlier came from Homebrew as `devbridge-agent`. That formula is gone: run `brew services stop devbridge-agent` and `brew uninstall devbridge-agent`, then install as above. Your pairings and build caches stay in `~/.devbridge`. The host's log keeps its old name, `~/Library/Logs/devbridge-agent.log`.
-
-The 0.6 shared token is gone in 0.8 (`devbridge-host token` no longer exists). A computer that still pairs with it has to pair again with a code.

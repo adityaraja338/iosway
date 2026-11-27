@@ -53,7 +53,7 @@ app loads JS from your dev server ◀─────────
 
 ## Guide
 
-- [Set up the Mac](docs/guide/install-host.md): requirements, what setup does, updating, Mac commands, upgrading from 0.7
+- [Set up the Mac](docs/guide/install-host.md): requirements, what setup does, updating, Mac commands
 - [Install the client](docs/guide/install-client.md): Windows, macOS and Linux
 - [Pairing](docs/guide/pairing.md): codes, several computers, lost connections, checks
 - [Daily use](docs/guide/daily-use.md): the interactive session, its keys, and every command

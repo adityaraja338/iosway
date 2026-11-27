@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for reporting. Please don't use this form for security problems; see SECURITY.md instead.
-        Before posting logs, remove anything private, such as the agent token, IP addresses you'd rather not share, and project names.
+        Before posting logs, remove anything private, such as tokens, IP addresses you'd rather not share, and project names.
 
   - type: textarea
     id: what-happened
@@ -38,24 +38,24 @@ body:
     id: version-pc
     attributes:
       label: devbridge version on the PC
-      description: Output of `devbridge --version` on Windows.
-      placeholder: "0.4.0"
+      description: Output of `devbridge --version` on your computer.
+      placeholder: "0.8.0"
     validations:
       required: true
 
   - type: input
     id: version-mac
     attributes:
-      label: devbridge version on the Mac
-      description: Output of `devbridge --version` on the Mac.
-      placeholder: "0.4.0"
+      label: devbridge-host version on the Mac
+      description: Output of `devbridge-host --version` on the Mac.
+      placeholder: "0.8.0"
     validations:
       required: true
 
   - type: input
     id: windows
     attributes:
-      label: Windows version
+      label: Your computer's OS and version
       placeholder: "Windows 11 24H2"
     validations:
       required: true
@@ -79,7 +79,7 @@ body:
     id: doctor
     attributes:
       label: Output of `devbridge doctor`
-      description: Run it on Windows from your project folder, with Metro running.
+      description: Run it on your computer from your project folder, with Metro running.
       render: text
 
   - type: textarea

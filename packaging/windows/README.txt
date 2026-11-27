@@ -58,12 +58,6 @@ PC". Click "More info", then "Run anyway". Or, in PowerShell, in this folder:
 
 install.ps1 does that for you after checking the download's sha256.
 
-If you used the Node CLI before
--------------------------------
-The Node CLI was removed in 0.8. devbridge.exe keeps its config in the same
-folder (%APPDATA%\devbridge), so there is no re-pairing. Remove the old one
-with: npm uninstall -g devbridge
-
 Uninstall
 ---------
 1. Run `devbridge tunnel stop`, which ends the background tunnel helper.

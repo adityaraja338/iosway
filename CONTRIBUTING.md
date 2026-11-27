@@ -8,7 +8,7 @@ Expo is the only supported framework today. The project is young, so bug reports
 
 | Path | What's there |
 |---|---|
-| `src/agent/` | The Mac agent: HTTP and WebSocket server, sync, native builds, simulator control, live view. Since 0.7 also `clients.js` (the paired PCs and their tokens), `pairing.js` (the pairing code), `admin.js` (the Mac-local admin API), `tunnel.js` (the tunnel) and `bonjour.js` (advertising with `dns-sd`) |
+| `src/agent/` | The Mac agent: HTTP and WebSocket server, sync, native builds, simulator control, live view. Also `clients.js` (the paired PCs and their tokens), `pairing.js` (the pairing code), `admin.js` (the Mac-local admin API), `tunnel.js` (the tunnel) and `bonjour.js` (advertising with `dns-sd`) |
 | `src/agent/cli.js` | The `devbridge-host` command. Its subcommands live next to it: `setup.js` (setup and doctor), `checks.js` (what they check), `service.js` (`install`/`uninstall`), `clean.js`, `awake.js` (keep-awake), `paths.js`, `runtime.js` (the status file) and `macinfo.js` |
 | `bin/devbridge-host.js` | The `devbridge-host` (and `dbh`) command on the Mac. |
 | `Cargo.toml`, `Cargo.lock` | The Rust workspace: `crates/core`, `crates/cli` and `desktop`. Builds go to `target/` |
@@ -48,7 +48,7 @@ npm test
 
 The tests replace Xcode, simctl, CocoaPods, brew, launchctl, pmset and the other Mac tools with fake Node scripts in `test/fakes/`, so they run on Windows, Linux or macOS without a real Mac. `DEVBRIDGE_FAKE_TOOLS` points the agent at that folder, and `DEVBRIDGE_FAKE_STATE` names a JSON file the fakes read and write, so a test can start from a Mac that isn't set up yet and see a fix take effect. [`test/fakes/_lib.js`](test/fakes/_lib.js) explains the state keys and their defaults (a fully set-up Mac). `DEVBRIDGE_FAKE_LOG` names a file where each fake records its call, and `DEVBRIDGE_FAKE_FAIL` lists fakes that should fail.
 
-Two fakes came with 0.7:
+Two fakes need a word more:
 
 - `test/fakes/dns-sd.js` stands in for Bonjour. It prints what the real `dns-sd -R` prints ("Registering Service …", then "Name now registered and active") and runs until it's killed or its parent is gone. It records its calls in the fake state (`dnssd`), not in `DEVBRIDGE_FAKE_LOG`, because every agent starts it right after listening and a late line would upset tests that check the exact call log. With `DEVBRIDGE_FAKE_MDNS_PORT` set it also answers mDNS queries for its registration on UDP `127.0.0.1:<port>`, so discovery can be tested end to end. The state's `dnssdConflict` makes it report a name conflict.
 - `test/fakes/scutil.js` answers `scutil --get ComputerName` with `Test Mac` (the state's `computerName` changes it).

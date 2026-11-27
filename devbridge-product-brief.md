@@ -6,7 +6,7 @@
 
 ## 1. Your role and how to work
 
-You are taking over **devbridge**, a working prototype at version **0.3.0**, and helping refine it into a robust product. Treat the code as the source of truth when this document and the code disagree, and say so when you find a discrepancy.
+You are taking over **devbridge**, a working prototype at version **0.8.0**, and helping refine it into a robust product. Treat the code as the source of truth when this document and the code disagree, and say so when you find a discrepancy.
 
 Constraints on how to work:
 
@@ -66,10 +66,10 @@ When explaining this to the user, be direct and brief; they understand it now, a
 ```
 Windows PC                                                Mac mini
 ──────────                                                ────────
-editor, Metro :8081 (Expo dev server),                    devbridge-agent (Node, brew service, port 7878)
+editor, Metro :8081 (Expo dev server),                    devbridge-host (Node, LaunchAgent, port 7878)
 Android emulator, backend                                   ├─ project mirror ~/.devbridge/projects/<id>/src
                                                             ├─ JS deps install (from lockfile)
-devbridge CLI (Node)                                        ├─ native build: expo prebuild → pod install → xcodebuild
+devbridge CLI (Rust)                                        ├─ native build: expo prebuild → pod install → xcodebuild
  ├─ run ios ──── HTTP: sync, build, install, launch ──────▶ ├─ simctl / devicectl: boot, install, launch, settings
  ├─ logs, sim, doctor, stream-test ─── HTTP ──────────────▶ ├─ live view: idb_companion per simulator (gRPC)
  └─ view: starts devbridge-view.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
@@ -81,26 +81,25 @@ devbridge CLI (Node)                                        ├─ native build:
 iOS dev build in the simulator loads JS from Metro on the PC: http://<pc-ip>:8081
 ```
 
-**Language and runtime:** Node.js 20+ on both machines, ES modules, one npm package (`devbridge`) with two commands. Since 0.5.0 the Mac gets `devbridge-agent`, installed by a Homebrew formula from the packed release tgz (`packaging/homebrew/`, `install.sh`); Windows gets `devbridge` with `npm install -g .` from a checkout. Node was chosen because every Expo developer already has it on both machines, and it lets one codebase serve as both the Mac agent and the Windows client.
+**Language and runtime:** The Mac host is Node.js 20+ (ES modules), the npm package `devbridge-host`, installed by `install-host.sh` (which runs `npm i -g devbridge-host` and `devbridge-host setup`). The clients, `devbridge` and the `devbridge-view` window, are Rust (`crates/`, `desktop/`) and run on Windows, macOS and Linux. Node was chosen for the host because every Expo developer already has it.
 
-**Dependencies:** `tar` (sync bundles), `ws` (WebSockets), `@grpc/grpc-js` and `@grpc/proto-loader` (talking to idb_companion). Mac-side tools it shells out to: Xcode command-line tools (`xcodebuild`, `xcrun simctl`, `plutil`), CocoaPods, npm/yarn/pnpm/bun, `idb_companion` (live view), and optionally `axe` (fallback view).
+**Dependencies:** `tar` (sync bundles), `ws` (WebSockets), `@grpc/grpc-js` and `@grpc/proto-loader` (talking to idb_companion). Mac-side tools it shells out to: Xcode command-line tools (`xcodebuild`, `xcrun simctl`, `plutil`), CocoaPods, npm/yarn/pnpm/bun and `idb_companion` (live view and input).
 
 ---
 
 ## 5. File map
 
 ```
-bin/devbridge.js            CLI entry; prints errors (and stack with DEVBRIDGE_DEBUG=1)
-bin/devbridge-agent.js      Mac agent command entry (devbridge-agent)
-src/cli.js                  Windows commands, argument parsing (node:util parseArgs), terminal output;
-                            on the Mac the old agent commands forward to devbridge-agent until 0.6
-src/agent/cli.js            devbridge-agent: serve, token, pair, status, logs; loads the others
-src/agent/setup.js          devbridge-agent setup (check, ask, sudo once, fix) and doctor
+bin/devbridge-host.js       Mac agent command entry (devbridge-host, alias dbh)
+crates/cli/                 The devbridge command (Windows, macOS, Linux): argument parsing, terminal output
+crates/core/                Client core: config, HTTP/WebSocket client, pairing, sync, tunnel, discovery, wake
+src/agent/cli.js            devbridge-host: serve, pair, pcs, unpair, status, logs; loads the others
+src/agent/setup.js          devbridge-host setup (check, ask, sudo once, fix) and doctor
 src/agent/checks.js         The setup/doctor checks, as data: probe, fix commands, manual hints
-src/agent/service.js        devbridge-agent install/uninstall: the non-brew LaunchAgent (com.devbridge.agent)
-src/agent/clean.js          devbridge-agent clean: old builds, idle DerivedData, unavailable simulators
+src/agent/service.js        devbridge-host install/uninstall: the LaunchAgent (com.devbridge.agent)
+src/agent/clean.js          devbridge-host clean: old builds, idle DerivedData, unavailable simulators
 src/agent/awake.js          Keeps the Mac awake (caffeinate -i) while a PC is connected or a build runs
-src/agent/paths.js          Log file, status file, LaunchAgent labels and folder, isMac, installedViaBrew
+src/agent/paths.js          Log file, status file, LaunchAgent label and folder, isMac
 src/agent/runtime.js        The running agent's status file (pid, port, manager, busy, awake)
 src/agent/macinfo.js        Mac probes: macOS and Xcode versions, developer dir, free disk
 src/common.js               Version, ports, ignore rules, lockfile→install command table, hashing,
@@ -114,20 +113,16 @@ src/agent/sim.js            simctl wrappers: list, resolve, boot, install, launc
 src/agent/build.js          Dependency install, native fingerprint, prebuild/pods/xcodebuild, build cache,
                             reading the built app's Info.plist
 src/agent/screen.js         Fallback view: simctl screenshot stream hub, structural JPEG splitter,
-                            coordinate mapping, input over idb_companion HID (AXe removed in 0.6)
+                            coordinate mapping, input over idb_companion HID
 src/agent/live.js           Live view: idb_companion lifecycle, H.264 access-unit assembly, shared
                             sessions, GOP cache, backpressure, live HID input, keyboard mapping
-src/client/config.js        Windows config (%APPDATA%\devbridge\config.json: host, port, token)
-src/client/http.js          HTTP client to the agent; finds the PC's own IP as seen by the Mac
-src/client/sync.js          Project discovery, project id, prebuild-mode detection, file listing,
-                            hash cache, manifest exchange, tar.gz upload
 desktop/                    The simulator window (Rust, devbridge-view.exe): live decoder, fallback decoder,
-                            input. It replaced the browser window (view.js, viewer.html), removed in 0.6
+                            input
 proto/idb.proto             Vendored from facebook/idb (MIT), unchanged apart from a header comment
 README.md                   User-facing setup and usage documentation
 ```
 
-The automated test suite is in `test/` (`npm test`). It runs the real agent against fake Mac tools in `test/fakes/`, so it works on Windows and Linux; CI also runs a macOS job that installs the Homebrew formula.
+The automated test suite is in `test/` (`npm test`). It runs the real agent against fake Mac tools in `test/fakes/`, so it works on Windows and Linux; CI also runs a macOS job that installs the packed npm package and the LaunchAgent.
 
 ---
 
@@ -135,10 +130,10 @@ The automated test suite is in `test/` (`npm test`). It runs the real agent agai
 
 ### Pairing and transport
 
-- `devbridge-agent serve` (normally run by `brew services`) listens on `0.0.0.0:7878` over plain HTTP. On first start it generates a random token (24 bytes, base64url) and saves it in `~/.devbridge/agent.json` with mode 0600.
-- `devbridge pair <mac-ip> <token>` on Windows checks `/health` and `/info`, then saves `{host, port, token}`.
-- Every request except `GET /health` needs `Authorization: Bearer <token>`, compared in constant time.
-- There's no TLS and no discovery: the user types the Mac's IP. Bonjour was proposed but not built.
+- `devbridge-host serve` (run by the LaunchAgent) listens on `0.0.0.0:7878` over plain HTTP and advertises itself with Bonjour.
+- `devbridge-host pair` on the Mac shows a 6-digit code; `devbridge pair` on the PC finds the Mac (or takes `<mac-ip>`), sends the code and gets the PC's own token (24 bytes, base64url). The Mac keeps only its SHA-256, in `~/.devbridge/clients.json`.
+- Every request except `GET /health` and `POST /pair/code` needs `Authorization: Bearer <token>`, compared in constant time. See `docs/protocol.md`.
+- There's no TLS.
 - Only one sync or build runs at a time (a simple `busy` lock; other requests get HTTP 409).
 
 **Why HTTP plus token rather than SSH:** SSH on Windows plus macOS Remote Login is more setup for the user, and an agent gives structured, streamable responses. The trade-off is that security is now devbridge's responsibility (section 11).
@@ -174,12 +169,12 @@ The automated test suite is in `test/` (`npm test`). It runs the real agent agai
 - **`devbridge sim <action>`:** `boot`, `shutdown`, `erase`, `show`, `dark`, `light`, `url <link>`, `location <lat,lon|clear>`, `push [payload.json]` (uses the last-run bundle id), `screenshot [file]`.
 - **`devbridge logs [--all]`:** `simctl spawn <udid> log stream --style compact`, filtered by default to `process == "<CFBundleExecutable>"` from the last run.
 - **`devbridge doctor`:** checks pairing, agent version, macOS, Xcode, Device Hub presence, CocoaPods, idb_companion, whether Device Hub/Simulator is open, Node, RAM (warns at ≤8 GB), free disk (warns under 25 GB, a likely cause of the original freezes), local Metro, Metro reachability from the Mac (prints the Windows Firewall command if it fails), and project mode.
-- **On the Mac, `devbridge-agent`:** `setup` and `doctor` (check and fix Xcode, the runtime, CocoaPods, idb_companion, the service), `status`, `pair` and `token` (reprint the pairing command), `serve`, `install`/`uninstall` (a LaunchAgent without Homebrew), `logs` and `clean`. The old `devbridge agent`, `install-agent`, `uninstall-agent` and `token` forward to it on the Mac until 0.6.
+- **On the Mac, `devbridge-host`:** `setup` and `doctor` (check and fix Xcode, the runtime, CocoaPods, idb_companion, the service), `status`, `pair` (show a pairing code), `pcs` and `unpair`, `serve`, `install`/`uninstall` (the LaunchAgent), `logs` and `clean`.
 - **`sync`:** syncs without building.
 
 ### Why it runs as a LaunchAgent
 
-The agent runs as a LaunchAgent, not a system LaunchDaemon: `homebrew.mxcl.devbridge-agent` from the formula's `service` block (`brew services start devbridge-agent`), or `com.devbridge.agent` from `devbridge-agent install` without Homebrew. Both use `KeepAlive {SuccessfulExit: false}`, `ProcessType Interactive` and the log at `~/Library/Logs/devbridge-agent.log`. The simulator needs the user's GUI session, and code signing needs the user's login keychain. `agentEnv()` in `exec.js` puts `DEVBRIDGE_EXTRA_PATH`, `agent.json` `extraPath`, the Homebrew paths and Node's folder first on PATH and sets `LANG=en_US.UTF-8`, which CocoaPods requires. Only one agent runs: a second `serve` exits when one answers `/health`, and `install` refuses when Homebrew manages the agent.
+The agent runs as a LaunchAgent, not a system LaunchDaemon: `com.devbridge.agent`, from `devbridge-host install` (setup runs it). It uses `KeepAlive`, `ProcessType Interactive` and the log at `~/Library/Logs/devbridge-agent.log`. The simulator needs the user's GUI session, and code signing needs the user's login keychain. `agentEnv()` in `exec.js` puts `DEVBRIDGE_EXTRA_PATH`, `agent.json` `extraPath`, the Homebrew paths and Node's folder first on PATH and sets `LANG=en_US.UTF-8`, which CocoaPods requires. Only one agent runs: a second `serve` exits when one answers `/health`.
 
 ---
 
@@ -389,8 +384,8 @@ These are suggestions to evaluate, not commitments.
 
 **Packaging and UX**
 - A packaged Windows app (Tauri/WebView2 or WinUI 3) with a tray icon, auto-start, and device and build status. Replace the terminal-bound `devbridge view`.
-- A one-command Mac installer that checks and installs Xcode CLI tools, CocoaPods, idb_companion and Node, and sets up the LaunchAgent. (Done in 0.5.0: the brew formula, `install.sh` and `devbridge-agent setup`; installing Xcode itself is still manual.)
-- Bonjour/mDNS discovery and pairing by short code instead of typing IP and token.
+- A one-command Mac installer that checks and installs Xcode CLI tools, CocoaPods, idb_companion and Node, and sets up the LaunchAgent. (Done: `install-host.sh` and `devbridge-host setup`; installing Xcode itself is still manual.)
+- Bonjour/mDNS discovery and pairing by short code instead of typing IP and token. (Done.)
 - Watch mode, so syncing happens continuously instead of only on `run ios`.
 - Integration with editors (a VS Code extension with Run on iOS, logs and simulator panel).
 
@@ -408,7 +403,7 @@ These are suggestions to evaluate, not commitments.
 
 ## 15. Glossary
 
-- **Agent:** the devbridge process on the Mac (`devbridge-agent serve`, normally run by `brew services`).
+- **Agent:** the devbridge process on the Mac (`devbridge-host serve`, run by the LaunchAgent `com.devbridge.agent`).
 - **Prebuild mode / CNG:** Expo's Continuous Native Generation; `ios/` is generated by `expo prebuild` (on the Mac here) rather than committed.
 - **Fingerprint:** a hash of everything affecting the native binary; decides whether to rebuild.
 - **Device Hub:** Xcode 27's replacement for Simulator.app (`com.apple.dt.Devices`).

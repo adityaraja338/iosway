@@ -49,5 +49,3 @@ devbridge doctor
 ```
 
 It runs this computer's checks (pairing, the connection, Metro, the tunnel), then the Mac's own checks, the same ones `devbridge-host doctor` runs there. Press `d` in the [interactive session](daily-use.md) for the same thing.
-
-A Mac with a host older than 0.8 can't report its checks; `devbridge doctor` says so in one line and tells you how to update it.

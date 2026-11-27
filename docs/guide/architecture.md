@@ -26,7 +26,7 @@ The Mac only runs the simulator and the occasional native build. Your dev server
 | client core | `crates/core/` (Rust) | Pairing, sync, the protocol, the tunnel's client side, checks; shared by the command and the window |
 | `devbridge-view` | `desktop/` (Rust) | The native simulator window, on Windows, macOS and Linux |
 
-The wire protocol between them is described in [docs/protocol.md](../protocol.md). A client and a host one minor version apart work together; new features are advertised by the host, and the client skips what an older host doesn't have.
+The wire protocol between them is described in [docs/protocol.md](../protocol.md). Both sides speak protocol 2; when one side is on another protocol, `devbridge` says whether to update the Mac or this computer.
 
 ## The tunnel
 

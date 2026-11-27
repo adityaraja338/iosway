@@ -37,9 +37,19 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 4. (done) The M3 checklist passed and CI is green on 20b3acc (PR #2); M3 is ticked in TODO.md.
 5. (done) PR #2 merged into `main` (3127a36).
 6. Release 0.7.1 (the stall log, the formula audit fixes, the idb_companion trust fix; see the entries below), then push its formula to the tap, when the maintainer says so. Then plan M4. (Superseded by 0.8.)
-7. 0.8: (done) the same-Mac test. Tag 0.8.0 once `NPM_TOKEN` is set and the tap has `formula_renames`.
+7. 0.8: (done) the same-Mac test. Tag 0.8.0: it needs only `NPM_TOKEN`, which is set (no tap, no `formula_renames`).
 
 ## Log
+
+### 2026-11-27: 0.8 — no older versions to support
+
+The maintainer confirmed there are no users of 0.5–0.7, so 0.8 drops everything kept for them.
+
+- **1066ff1:** the Homebrew formula (template, `render-formula.mjs`, the release's tap steps), `install.sh`, the `devbridge-agent` bin and the brew-services migration in setup and install. CI's `macos-agent` tests the npm-installed packed tgz.
+- **c2c0528:** shared-token pairing (`devbridge pair <ip> <token>`, agent.json `token` and its removal at start), protocol 1 (both minimums are 2), `client.json` and its migration, and the host's `metroUrl` fallback (run sends `devServerUrl`).
+- **5921a2c:** an unknown command was the help with exit 0; now it's an error.
+- **Docs:** README, CONTRIBUTING, SECURITY, the guide, `docs/protocol.md` (version markers, protocol-1 notes and the deprecation timeline gone; Versioning says what's true now), the product brief, the bug-report template and the Windows README.txt describe 0.8 only.
+- **User-visible:** the host installs only with npm (`install-host.sh`); `devbridge pair <ip> <token>` is a usage error; a 0.6 host gets "update the Mac" and a 0.6 client "update this PC" (protocol 1); a 0.7 host or client also speaks protocol 2, so it passes that check; `devbridge <unknown>` exits 1.
 
 ### 2026-11-27: 0.8 — the two day-one fixes from the same-Mac test
 
