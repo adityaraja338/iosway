@@ -19,7 +19,7 @@ import { run } from './exec.js';
 import { readAgentConfigSafe, saveAgentConfig } from './state.js';
 import { hostAppRunning } from './live.js';
 import { developerDir, freeDiskGB, macosVersion, probe } from './macinfo.js';
-import { BREW_LABELS, HOST_BIN, HOST_NAMES, LAUNCH_AGENTS_DIR, LEGACY_LABEL, LOG_FILE, brewPlist, installedViaBrew, isBrewLabel, isMac, uid } from './paths.js';
+import { AGENT_LABEL, BREW_LABELS, HOST_BIN, HOST_NAMES, LOG_FILE, brewFormulaOf, brewPlist, isMac, uid } from './paths.js';
 import { agentHealth as health, agentPort, readStatus } from './runtime.js';
 import { listDevices } from './sim.js';
 
@@ -161,7 +161,6 @@ async function loadedBrewLabel() {
   return BREW_LABELS.find((_, i) => loaded[i]) || null;
 }
 
-const plistFile = (label) => path.join(LAUNCH_AGENTS_DIR, `${label}.plist`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // The newest non-Pro/Max iPhone the newest iOS runtime supports, e.g. "iPhone 17".
@@ -396,30 +395,33 @@ export const CHECKS = [
       : null),
   },
   {
+    // Before 0.8 Homebrew ran the agent with `brew services`; now the LaunchAgent
+    // does for every install. A brew-run agent would fight it for the port.
     id: 'legacy-agent',
-    title: 'Old LaunchAgent',
+    title: 'Old brew service',
     in: BOTH,
     needs: ['macos'],
     level: 'warn',
     async check() {
-      const legacy = plistFile(LEGACY_LABEL);
-      // Installed with brew but not started as a service yet counts too: the old
-      // agent would keep answering, and the brew one would never take over.
-      const brewManaged = installedViaBrew() || Boolean(brewPlist());
-      if (!brewManaged || !fs.existsSync(legacy)) return { ok: true, detail: 'None' };
+      const [label, brew] = await Promise.all([loadedBrewLabel(), brewPresent()]);
+      const file = brewPlist();
+      if (!label && !file) return { ok: true, detail: 'None' };
       return {
         ok: false,
-        detail: `Homebrew installs the agent now, but the old ${LEGACY_LABEL} LaunchAgent is still there; two agents would fight over the port.`,
-        data: { legacy, loaded: await launchdLoaded(LEGACY_LABEL) },
+        detail: `brew services runs the agent (${label || path.basename(file)}). Since 0.8 it runs as the ${AGENT_LABEL} LaunchAgent instead; setup moves it.`,
+        data: { label, file, brew },
       };
     },
     fix: {
       sudo: false,
-      what: `Remove the old ${LEGACY_LABEL} LaunchAgent`,
-      commands: (ctx, result) => [
-        ...(result.data?.loaded ? [['launchctl', 'bootout', `gui/${uid()}/${LEGACY_LABEL}`]] : []),
-        ['rm', '-f', result.data?.legacy || plistFile(LEGACY_LABEL)],
-      ],
+      what: 'Stop the agent brew services runs (the LaunchAgent takes over)',
+      commands: (ctx, { data }) => {
+        if (data.label && data.brew) return [['brew', 'services', 'stop', brewFormulaOf(data.label)]];
+        return [
+          ...(data.label ? [['launchctl', 'bootout', `gui/${uid()}/${data.label}`]] : []),
+          ...(data.file ? [['rm', '-f', data.file]] : []),
+        ];
+      },
     },
   },
   {
@@ -430,38 +432,26 @@ export const CHECKS = [
     level: 'fail',
     async check() {
       const port = agentPort();
-      const [h, brewLoaded, legacyLoaded, brew] = await Promise.all([
-        health(port), loadedBrewLabel(), launchdLoaded(LEGACY_LABEL), brewPresent(),
-      ]);
-      const label = brewLoaded || (legacyLoaded ? LEGACY_LABEL : null);
-      const data = { port, label, brew, running: h?.version || null };
+      const [h, brewLabel, loaded] = await Promise.all([health(port), loadedBrewLabel(), launchdLoaded(AGENT_LABEL)]);
+      const data = { port, loaded, running: h?.version || null };
       if (h && !HOST_NAMES.includes(h.name)) {
         return { ok: false, detail: `Port ${port} is used by something else, not devbridge-host.`, data };
       }
-      if (h && label) return { ok: true, detail: `Running on port ${port} (${brewLoaded ? 'brew services' : 'LaunchAgent'})`, data };
-      if (h) {
-        return { ok: false, status: 'warn', detail: `Running on port ${port}, but not as a service, so it won't start at login.`, data };
-      }
-      if (label) return { ok: false, detail: `${label} is loaded but nothing answers on port ${port}. See ${LOG_FILE}.`, data };
+      if (h && loaded) return { ok: true, detail: `Running on port ${port} (LaunchAgent)`, data };
+      if (h && brewLabel) return { ok: false, status: 'warn', detail: `Running on port ${port} under brew services, not the ${AGENT_LABEL} LaunchAgent.`, data };
+      if (h) return { ok: false, status: 'warn', detail: `Running on port ${port}, but not as a service, so it won't start at login.`, data };
+      if (loaded) return { ok: false, detail: `${AGENT_LABEL} is loaded but nothing answers on port ${port}. See ${LOG_FILE}.`, data };
       return { ok: false, detail: `The agent is not running (nothing answers on port ${port}).`, data };
     },
     fix: {
       sudo: false,
-      what: 'Start the agent at login',
+      what: 'Start the agent at login (the LaunchAgent)',
       settleMs: 15000, // the agent takes a moment to answer /health
-      commands: (ctx, result) => {
-        // Loaded but not answering: often it exited because another agent held
-        // the port (a clean exit, so launchd left it down). Restart it.
-        if (isBrewLabel(result.data?.label)) return [['brew', 'services', 'restart', 'devbridge-host']];
-        if (result.data?.label) return [[process.execPath, AGENT_BIN, 'install']];
-        return result.data?.brew && installedViaBrew()
-          ? [['brew', 'services', 'start', 'devbridge-host']]
-          : [[process.execPath, AGENT_BIN, 'install']];
-      },
+      // install writes the plist, stops a brew services agent, and (re)loads it:
+      // also the cure for a loaded job that exited because another agent held the port.
+      commands: () => [[process.execPath, AGENT_BIN, 'install']],
     },
-    manual: (ctx, result) => (isBrewLabel(result.data?.label)
-      ? `Look at ${LOG_FILE}, then run: brew services restart devbridge-host`
-      : result.data?.label ? `Look at ${LOG_FILE}, then run: devbridge-host install` : null),
+    manual: (ctx, result) => (result.data?.loaded ? `Look at ${LOG_FILE}, then run: devbridge-host install` : null),
   },
   {
     id: 'agent-version',
@@ -475,7 +465,7 @@ export const CHECKS = [
       if (running === VERSION) return { ok: true, detail: VERSION };
       return { ok: false, detail: `The running agent is ${running}, but ${VERSION} is installed.`, data: { running } };
     },
-    manual: () => (installedViaBrew() ? 'Restart it: brew services restart devbridge-host' : 'Restart it: devbridge-host install'),
+    manual: 'Restart it: devbridge-host install',
   },
   {
     // What the running agent wrote to its status file (bonjour.js). Whether
@@ -495,7 +485,7 @@ export const CHECKS = [
       if (b.state === 'starting') return { ok: false, detail: 'Not registered yet: PCs can\'t find this Mac by itself.', data: { state: b.state } };
       return { ok: false, detail: `Registering "${b.name || 'this Mac'}" failed, so PCs can't find this Mac by itself.`, data: { state: b.state } };
     },
-    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: brew services restart devbridge-host. '
+    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: devbridge-host install. '
       + 'Or pair by address from the PC: devbridge pair <mac-ip>',
   },
   {

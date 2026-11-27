@@ -1,4 +1,4 @@
-// devbridge-host: the Mac side of devbridge, as a command (installed by Homebrew).
+// devbridge-host: the Mac side of devbridge, as a command (installed with npm or Homebrew).
 // main(argv) returns the exit code; bin/devbridge-host.js sets it.
 import fs from 'node:fs';
 import http from 'node:http';
@@ -26,8 +26,8 @@ Getting started:
   doctor                     Check everything, change nothing
 
 Running the agent:
-  serve [--port N]           Run the agent in this terminal (brew services runs it for you)
-  install [--port N]         Without Homebrew: run the agent at login (a LaunchAgent)
+  serve [--port N]           Run the agent in this terminal (the LaunchAgent runs it for you)
+  install [--port N]         Run the agent at login, as a LaunchAgent (setup does this)
   uninstall                  Remove that LaunchAgent
   logs [-f] [-n N]           Show the agent's log (-f keeps following it)
 
@@ -44,7 +44,7 @@ Options:
   --help                     Show this help
   --version                  Print the version
 
-With Homebrew, the agent runs as a service: brew services start devbridge-host
+setup starts the agent at login as a LaunchAgent (com.devbridge.agent).
 Log: ${LOG_FILE}
 `;
 
@@ -163,8 +163,6 @@ async function serveCmd(args) {
   if (prev && prev.pid !== process.pid && pidAlive(prev.pid) && prev.port && await runningAgent(prev.port)) {
     const how = { brew: 'by brew services', launchd: 'by the LaunchAgent', foreground: 'in a terminal' }[prev.manager] || 'elsewhere';
     console.log(`Another devbridge agent is already running ${how} (pid ${prev.pid}, port ${prev.port}).`);
-    const { retireLegacyJob } = await import('./service.js');
-    retireLegacyJob(prev); // the old KeepAlive LaunchAgent would otherwise restart us forever
     return 0;
   }
 
@@ -350,13 +348,13 @@ async function pairCmd(args) {
     if (values.json) printJson({ running: false, port, error: 'The agent is not running.' });
     else {
       console.error(color.yellow(`The agent isn't running (nothing answered on port ${port}).`));
-      console.error(`Start it with: ${color.cyan('brew services start devbridge-host')}`);
+      console.error(`Start it with: ${color.cyan('devbridge-host setup')}`);
       console.error(`or, in this terminal: ${color.cyan('devbridge-host serve')}`);
     }
     return 2;
   }
   if (!pairsWithCode(health)) {
-    const msg = `The running agent is ${health.version}; restart it to pair with a code: brew services restart devbridge-host`;
+    const msg = `The running agent is ${health.version}; restart it to pair with a code: devbridge-host setup`;
     if (values.json) printJson({ running: true, port, version: health.version, error: msg });
     else console.error(color.yellow(msg));
     return 1;
@@ -562,7 +560,7 @@ async function statusCmd(args) {
 
   if (!running) {
     console.log(color.yellow(`The agent is not running (nothing answered on port ${port}).`));
-    console.log(`Start it with: ${color.cyan('brew services start devbridge-host')}, or ${color.cyan('devbridge-host serve')}`);
+    console.log(`Start it with: ${color.cyan('devbridge-host setup')}, or ${color.cyan('devbridge-host serve')}`);
   } else {
     console.log(color.green(`The agent is running on port ${port}.`));
   }
@@ -570,7 +568,7 @@ async function statusCmd(args) {
     ['Version', running && out.version.running !== VERSION ? `${out.version.running} running, ${VERSION} installed (restart the agent to update)` : VERSION],
     running && ['Pid', out.pid ?? 'unknown'],
     running && ['Uptime', formatUptime(uptimeSeconds) ?? 'unknown'],
-    running && ['Started by', out.manager],
+    running && ['Started by', out.manager === 'brew' ? 'brew services (run devbridge-host setup once to move it to its own LaunchAgent)' : out.manager],
     ['Log', out.logFile],
     ['Active PC', active ? `${active.name}${live && active.connected ? ' (connected)' : ''}` : 'none (run devbridge-host pair)'],
     ['Paired PCs', `${pcs.length} (devbridge-host pcs)`],
@@ -620,7 +618,7 @@ async function logsCmd(args) {
       fs.closeSync(fd);
     }
   } else if (!values.follow) {
-    console.error(`No log yet at ${LOG_FILE}. The agent writes it when brew services or install runs it.`);
+    console.error(`No log yet at ${LOG_FILE}. The agent writes it when its LaunchAgent runs it (devbridge-host setup).`);
     return 1;
   }
   if (!values.follow) return 0;

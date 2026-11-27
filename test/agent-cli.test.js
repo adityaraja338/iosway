@@ -236,7 +236,7 @@ test('pair exits 2 and says how to start the agent when it is not running', asyn
   fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ token: 't', port: await freePort() }));
   const r = box.run('pair');
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /brew services start devbridge-host/);
+  assert.match(r.stderr, /devbridge-host setup/);
   assert.match(r.stderr, /devbridge-host serve/);
 });
 
@@ -318,48 +318,21 @@ test('a second serve that loses the port leaves the running agent\'s status file
   assert.equal(JSON.parse(before).pid, agent.child.pid);
 });
 
-test('the old com.devbridge.agent job retires itself when brew runs the agent', async (t) => {
+test('the com.devbridge.agent job steps aside but never retires itself, even next to a brew plist', async (t) => {
   const agent = await serving();
   t.after(() => agent.stop());
   const launchAgents = path.join(agent.env.HOME, 'Library', 'LaunchAgents');
-  const legacy = path.join(launchAgents, 'com.devbridge.agent.plist');
-  const brewPlist = path.join(launchAgents, 'sh.brew.devbridge-host.plist');
+  const ours = path.join(launchAgents, 'com.devbridge.agent.plist');
   fs.mkdirSync(launchAgents, { recursive: true });
-  const legacyEnv = { ...agent.env, XPC_SERVICE_NAME: 'com.devbridge.agent' };
-  const serveAsLegacy = () => spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: legacyEnv, timeout: 30000 });
-  const bootouts = () => {
-    let lines = [];
-    try { lines = fs.readFileSync(agent.env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean); } catch { /* none yet */ }
-    return lines.map((l) => JSON.parse(l)).filter((c) => c.cmd === 'launchctl' && c.args[0] === 'bootout');
-  };
-  const original = fs.readFileSync(agent.statusFile, 'utf8');
-
-  // Not brew-managed: just step aside, as before.
-  fs.writeFileSync(legacy, '<plist/>');
-  let r = serveAsLegacy();
+  fs.writeFileSync(ours, '<plist/>');
+  fs.writeFileSync(path.join(launchAgents, 'sh.brew.devbridge-host.plist'), '<plist/>');
+  const r = spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: { ...agent.env, XPC_SERVICE_NAME: 'com.devbridge.agent' }, timeout: 30000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.doesNotMatch(r.stdout, /Removed the old/);
-  assert.ok(fs.existsSync(legacy));
-  assert.equal(bootouts().length, 0);
-
-  // Brew-managed, found through the status file, then through EADDRINUSE.
-  fs.writeFileSync(brewPlist, '<plist/>');
-  for (const via of ['status', 'port']) {
-    fs.rmSync(`${legacy}.disabled`, { force: true });
-    fs.writeFileSync(legacy, '<plist/>');
-    if (via === 'port') {
-      const { port: _port, ...noPort } = JSON.parse(original);
-      fs.writeFileSync(agent.statusFile, JSON.stringify(noPort));
-    }
-    const before = bootouts().length;
-    r = serveAsLegacy();
-    assert.equal(r.status, 0, `${via}: ${r.stderr}`);
-    assert.match(r.stdout, /Removed the old com\.devbridge\.agent LaunchAgent; Homebrew runs the agent now\./, via);
-    assert.ok(!fs.existsSync(legacy), `${via}: the plist is moved aside`);
-    assert.equal(fs.readFileSync(`${legacy}.disabled`, 'utf8'), '<plist/>');
-    await waitFor(() => bootouts().length > before, 5000);
-    assert.match(bootouts().at(-1).args[1], /^gui\/\d+\/com\.devbridge\.agent$/);
-  }
+  assert.match(r.stdout, /Another devbridge agent is already running/);
+  assert.equal(fs.readFileSync(ours, 'utf8'), '<plist/>', 'our LaunchAgent stays');
+  let calls = [];
+  try { calls = fs.readFileSync(agent.env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { /* none */ }
+  assert.equal(calls.filter((c) => c.cmd === 'launchctl' && c.args[0] === 'bootout').length, 0);
 });
 
 // Windows has no signals between processes: child.kill('SIGTERM') ends the

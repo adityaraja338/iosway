@@ -18,6 +18,7 @@ const runner = path.join(here, 'helpers', 'run-setup.mjs');
 const fakesDir = path.join(here, 'fakes');
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-setup-'));
 
+const AGENT_JOB = { 'com.devbridge.agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/com.devbridge.agent.plist', pid: 41000 } };
 const BREW_JOB = { 'sh.brew.devbridge-host': { domain: 'gui/501', plist: '~/Library/LaunchAgents/sh.brew.devbridge-host.plist', pid: 41000 } };
 const FRESH = {
   xcodeSelected: false, license: false, firstLaunch: false, runtime: false,
@@ -63,7 +64,7 @@ function mac(state = {}, { agent = true } = {}) {
   fs.writeFileSync(path.join(agentHome, 'agent.json'), JSON.stringify({ token: 't', port: agent ? agentPort : deadPort }));
   const stateFile = path.join(dir, 'state.json');
   const logFile = path.join(dir, 'calls.jsonl');
-  fs.writeFileSync(stateFile, JSON.stringify({ launchctl: agent ? BREW_JOB : {}, ...state }));
+  fs.writeFileSync(stateFile, JSON.stringify({ launchctl: agent ? AGENT_JOB : {}, ...state }));
   fs.writeFileSync(logFile, '');
   const env = { ...process.env };
   for (const k of ['DEVBRIDGE_FAKE_FAIL', 'DEVBRIDGE_ASSUME_TTY', 'DEVBRIDGE_TEST_UID', 'DEVBRIDGE_EXTRA_PATH', 'DEVBRIDGE_PORT']) delete env[k];
@@ -332,33 +333,51 @@ test('doctor: no agent running is a service fail and exit 1', async () => {
   assert.equal(c['agent-version'].status, 'skipped');
 });
 
-test('doctor: the old LaunchAgent next to the brew one warns, with a fix that removes it', async () => {
-  const m = mac();
-  const dir = path.join(m.home, 'Library', 'LaunchAgents');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'sh.brew.devbridge-host.plist'), '<plist/>');
-  fs.writeFileSync(path.join(dir, 'com.devbridge.agent.plist'), '<plist/>');
+test('doctor: a brew services agent is the legacy one now, with a fix that stops it', async () => {
+  const m = mac({ launchctl: BREW_JOB });
   const c = byId(json(await m.run('doctor', ['--json'])));
   assert.equal(c['legacy-agent'].status, 'warn');
-  assert.deepEqual(c['legacy-agent'].fix.commands, [['rm', '-f', path.join(dir, 'com.devbridge.agent.plist')]]);
+  assert.match(c['legacy-agent'].detail, /brew services/);
+  assert.deepEqual(c['legacy-agent'].fix.commands, [['brew', 'services', 'stop', 'devbridge-host']]);
+  assert.notEqual(c.service.status, 'ok', 'brew services no longer counts as the service');
+  assert.deepEqual(c.service.fix.commands, [[process.execPath, path.resolve(here, '..', 'bin', 'devbridge-host.js'), 'install']]);
 });
 
-test('doctor: brew services loaded but nothing answering is fixed with a restart', async () => {
-  // What's left after removing the old agent: the brew one had exited because the
-  // old one held the port, and launchd leaves a clean exit down.
-  const res = await mac({ launchctl: BREW_JOB }, { agent: false }).run('doctor', ['--json']);
-  const c = byId(json(res));
-  assert.equal(c.service.status, 'fail');
-  assert.match(c.service.detail, /loaded but nothing answers/);
-  assert.deepEqual(c.service.fix.commands, [['brew', 'services', 'restart', 'devbridge-host']]);
+test('doctor: a brew plist left behind without brew is removed by hand', async () => {
+  const m = mac({ missing: ['brew'] });
+  const dir = path.join(m.home, 'Library', 'LaunchAgents');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'homebrew.mxcl.devbridge-agent.plist'), '<plist/>');
+  const c = byId(json(await m.run('doctor', ['--json'])));
+  assert.equal(c['legacy-agent'].status, 'warn');
+  assert.deepEqual(c['legacy-agent'].fix.commands, [['rm', '-f', path.join(dir, 'homebrew.mxcl.devbridge-agent.plist')]]);
 });
 
-test('doctor: a brew service under the older homebrew.mxcl. label counts as a service too', async () => {
-  const old = { 'homebrew.mxcl.devbridge-host': { domain: 'gui/501', plist: '~/Library/LaunchAgents/homebrew.mxcl.devbridge-host.plist', pid: 41000 } };
-  const res = await mac({ launchctl: old, brewLabelPrefix: 'homebrew.mxcl.' }).run('doctor', ['--json']);
-  const c = byId(json(res));
-  assert.equal(c.service.status, 'ok', c.service.detail);
-  assert.match(c.service.detail, /brew services/);
+const launchCalls = (calls) => calls.filter((c) => (c.cmd === 'launchctl' && c.args[0] === 'bootstrap') || (c.cmd === 'brew' && c.args[0] === 'services'))
+  .map((c) => [c.cmd, ...c.args.slice(0, 3)].join(' '));
+
+test('setup installs the LaunchAgent when nothing runs it', async () => {
+  const m = mac({ launchctl: {} });
+  const res = await m.run('setup', ['--yes', '--only', 'legacy-agent,service']);
+  assert.equal(res.code, 0, show(res));
+  const plist = path.join(m.home, 'Library', 'LaunchAgents', 'com.devbridge.agent.plist');
+  const xml = fs.readFileSync(plist, 'utf8');
+  const args = [.../<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(xml)[1].matchAll(/<string>([^<]*)<\/string>/g)].map((x) => x[1]);
+  assert.deepEqual(args, [process.execPath.replace(/\/Cellar\/([^/]+)\/[^/]+\//, '/opt/$1/'), path.resolve(here, '..', 'bin', 'devbridge-host.js'), 'serve']);
+  const uid = process.getuid?.() ?? 501;
+  assert.deepEqual(launchCalls(m.calls()), [`launchctl bootstrap gui/${uid} ${plist}`]);
+  assert.ok(m.state().launchctl['com.devbridge.agent']);
+});
+
+test('setup moves a brew services agent', async () => {
+  const old = { 'homebrew.mxcl.devbridge-agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/homebrew.mxcl.devbridge-agent.plist', pid: 41000 } };
+  const m = mac({ launchctl: old, brewLabelPrefix: 'homebrew.mxcl.' });
+  const res = await m.run('setup', ['--yes', '--only', 'legacy-agent,service']);
+  assert.equal(res.code, 0, show(res));
+  const uid = process.getuid?.() ?? 501;
+  const plist = path.join(m.home, 'Library', 'LaunchAgents', 'com.devbridge.agent.plist');
+  assert.deepEqual(launchCalls(m.calls()), ['brew services stop devbridge-agent', `launchctl bootstrap gui/${uid} ${plist}`]);
+  assert.deepEqual(Object.keys(m.state().launchctl), ['com.devbridge.agent'], 'only one agent left');
 });
 
 test('setup refuses to run as root', async () => {
