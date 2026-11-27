@@ -41,6 +41,11 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-11-27: 0.8 — the two day-one fixes from the same-Mac test
+
+- **"Open in <app>?":** not timing. iOS asks once per simulator the first time a scheme is opened (it asked with the app already in front), and remembers it across reinstalls in `com.apple.launchservices.schemeapproval` (`com.apple.CoreSimulator.CoreSimulatorBridge--><scheme>` → bundle id). The Expo recipe now writes that with `simctl spawn <udid> defaults write` before launching (`sim.approveScheme`). Checked on a simulator that never had the app: it opened straight into the app.
+- **"No Mac found" on a Mac client** adds: allow your terminal in System Settings › Privacy & Security › Local Network, then pair again.
+
 ### 2026-11-27: 0.8 Task 2.3 — this Mac as host and client
 
 The 0.7 `brew services` agent was stopped (maintainer's OK; brew's install is untouched). 0.8.0 from `npm pack` went into a separate prefix (`~/.devbridge-host-test`), `DEVBRIDGE_TUNNEL_PORT_OFFSET=10000 devbridge-host setup --yes` installed the LaunchAgent; the release `devbridge` paired over Bonjour with a code.
@@ -49,7 +54,7 @@ The 0.7 `brew services` agent was stopped (maintainer's OK; brew's install is un
 - **Host loss:** killing the host, launchd restarted it in 1 s; the window rejoined and its stream and tunnel came back by themselves.
 - **Upgrade:** a faked package.json version waited while the window was open (busy) and restarted 20 s after it closed. A real `npm i -g` of a 0.8.1 build restarted the host into 0.8.1 in 52 s; reinstalling 0.8.0 brought it back in 35 s.
 - **Fixed:** (1) old-Mac update hints said `npm i -g devbridge-host@latest`, which fails with EEXIST on every brew-installed 0.6/0.7 Mac (brew owns `devbridge-agent`); they now give the `install-host.sh` one-liner, which upgrades through brew when brew installed it. (2) `watchForUpgrade` compared package.json with `VERSION`, so a mismatch restarted the agent every minute; it now compares with the version installed at start.
-- **Found, in TODO.md:** iOS 26.5's "Open in <app>?" alert on the first launch after an install; the first `devbridge pair` from a new macOS binary found nothing (likely the Local Network prompt); doctor's "This PC"/Wake-on-LAN wording on a Mac client; setup gating installed runtimes behind Xcode's first-launch step.
+- **Found, in TODO.md:** (the first-launch alert and the Local Network hint are fixed in the entry above) doctor's "This PC"/Wake-on-LAN wording on a Mac client; setup gating installed runtimes behind Xcode's first-launch step.
 - **Not covered:** Xcode's first-launch components are missing on this Mac (`sudo xcodebuild -runFirstLaunch`, needs the maintainer's password); builds worked anyway.
 
 ### 2026-11-27: 0.8 Phase 2 — streams merged, Node client and shared token removed

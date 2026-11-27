@@ -13,6 +13,7 @@
 //                                          --predicate's process (else "FakeApp"), then
 //                                          keeps running until killed, like the real one;
 //                                          with state logStreamExits it exits 0 instead
+//   spawn <udid> defaults write ...        exits 0 (the scheme approval)
 //   install, boot, launch, ...             as before
 import fs from 'node:fs';
 import path from 'node:path';
@@ -139,6 +140,7 @@ function io([udid, what, ...more]) {
 }
 
 function logStream([udid, tool, ...more]) {
+  if (tool === 'defaults' && more[0] === 'write') return;
   if (tool !== 'log' || more[0] !== 'stream') fail(`unsupported simctl spawn ${tool} ${more.join(' ')}`);
   const at = more.indexOf('--predicate');
   const predicate = at >= 0 ? more[at + 1] || '' : null;

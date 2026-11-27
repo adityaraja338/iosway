@@ -162,9 +162,11 @@ async fn check_mac(host: &str, port: u16) -> Result<()> {
 }
 
 /// What `pair` says when Bonjour finds no Mac: most often the host isn't
-/// installed yet, so the first thing it offers is the one-line install.
-fn no_host_found_lines() -> Vec<String> {
-    [
+/// installed yet, so the first thing it offers is the one-line install. On a
+/// Mac client, macOS's Local Network privacy can also hide every Mac (the first
+/// run asks, and finds nothing while it asks).
+fn no_host_found_lines(macos: bool) -> Vec<String> {
+    let mut lines: Vec<String> = [
         "✗ No Mac found on this network.",
         "  On the Mac, install devbridge-host with one line:",
         "    curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash",
@@ -172,7 +174,11 @@ fn no_host_found_lines() -> Vec<String> {
         "  Or pair by address: devbridge pair <mac-ip>",
     ]
     .map(String::from)
-    .to_vec()
+    .to_vec();
+    if macos {
+        lines.push("  On this Mac, allow your terminal in System Settings › Privacy & Security › Local Network, then run devbridge pair again.".into());
+    }
+    lines
 }
 
 /// Discovery, then the Mac to pair with: the one found, or the user's pick.
@@ -181,7 +187,7 @@ async fn pick_mac(store: &ConfigStore) -> Result<Option<FoundMac>> {
     println!("Looking for Macs on this network…");
     let mut found = discovery::browse(discovery::DEFAULT_TIMEOUT).await?;
     if found.is_empty() {
-        let lines = no_host_found_lines();
+        let lines = no_host_found_lines(cfg!(target_os = "macos"));
         eprintln!("{}", out::red(&lines[0]));
         for line in &lines[1..] {
             eprintln!("{}", out::dim(line));
@@ -423,7 +429,7 @@ mod tests {
     #[test]
     fn no_host_found_points_at_the_host_installer() {
         assert_eq!(
-            no_host_found_lines(),
+            no_host_found_lines(false),
             vec![
                 "✗ No Mac found on this network.",
                 "  On the Mac, install devbridge-host with one line:",
@@ -432,6 +438,9 @@ mod tests {
                 "  Or pair by address: devbridge pair <mac-ip>",
             ]
         );
+        let mac = no_host_found_lines(true);
+        assert_eq!(mac.len(), 6);
+        assert!(mac[5].contains("Privacy & Security › Local Network"));
     }
 
     #[test]

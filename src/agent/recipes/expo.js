@@ -105,8 +105,9 @@ export async function launch({ options: { devServerUrl }, sim, info, warn, tunne
   const devClientScheme = meta.urlSchemes.find((s) => s.startsWith('exp+'));
   if (devClientScheme && devServerUrl) {
     const url = `${devClientScheme}://expo-development-client/?url=${encodeURIComponent(devServerUrl)}`;
-    // Launch first: iOS 27 answers an openurl for an app that isn't in front with
-    // an "Open in <app>?" alert, and nothing happens until someone taps Open.
+    // Approved first, or iOS asks "Open in <app>?" the first time and nothing
+    // happens until someone taps Open. A failure only means it may ask.
+    await sim.approveScheme(udid, devClientScheme, meta.bundleId);
     await sim.launch(udid, meta.bundleId);
     await new Promise((resolve) => setTimeout(resolve, LAUNCH_SETTLE_MS));
     await sim.openUrl(udid, url);

@@ -75,6 +75,13 @@ export const install = (udid, appPath) => runOk('xcrun', ['simctl', 'install', u
 export const terminate = (udid, bundleId) => run('xcrun', ['simctl', 'terminate', udid, bundleId]);
 export const launch = (udid, bundleId) => runOk('xcrun', ['simctl', 'launch', udid, bundleId]);
 export const openUrl = (udid, url) => runOk('xcrun', ['simctl', 'openurl', udid, url]);
+// iOS asks "Open in <app>?" the first time a scheme is opened on a device, and
+// waits for a tap. Its answers live in this preference (key "<opener>--><scheme>",
+// value the app's bundle id); writing it first means it never asks.
+export const approveScheme = (udid, scheme, bundleId) => run('xcrun', [
+  'simctl', 'spawn', udid, 'defaults', 'write', 'com.apple.launchservices.schemeapproval',
+  `com.apple.CoreSimulator.CoreSimulatorBridge-->${scheme}`, '-string', bundleId,
+]);
 export const appearance = (udid, mode) => runOk('xcrun', ['simctl', 'ui', udid, 'appearance', mode]);
 export const setLocation = (udid, latLon) => runOk('xcrun', ['simctl', 'location', udid, 'set', latLon]);
 export const clearLocation = (udid) => runOk('xcrun', ['simctl', 'location', udid, 'clear']);

@@ -65,11 +65,14 @@ describe('expo-cng: first run', () => {
     const { LAUNCH_SETTLE_MS } = await import('../src/agent/recipes/expo.js');
     const open = first.calls.find((c) => label(c) === 'simctl openurl');
     assert.deepEqual(open.args.slice(2), [IPHONE, `exp+devbridge-cng://expo-development-client/?url=${encodeURIComponent(metro.url)}`]);
-    // Launched first, so iOS doesn't ask "Open in <app>?" for the URL.
+    // The scheme approved first, so iOS doesn't ask "Open in <app>?" for the URL.
+    const approve = first.calls.find((c) => label(c) === 'simctl spawn');
+    assert.deepEqual(approve.args.slice(2), [IPHONE, 'defaults', 'write', 'com.apple.launchservices.schemeapproval',
+      'com.apple.CoreSimulator.CoreSimulatorBridge-->exp+devbridge-cng', '-string', 'com.devbridge.test.cng']);
     const launch = first.calls.find((c) => label(c) === 'simctl launch');
     assert.ok(launch, 'the app is launched before the URL is opened');
     assert.deepEqual(launch.args.slice(2, 3), [IPHONE]);
-    assert.ok(inOrder(labels(first.calls), ['simctl launch', 'simctl openurl']));
+    assert.ok(inOrder(labels(first.calls), ['simctl spawn', 'simctl launch', 'simctl openurl']));
     // ...and given time to start its JS runtime, which the URL tears down (else a
     // red "React Native Runtime is shutting down" toast).
     assert.ok(open.at - launch.at >= LAUNCH_SETTLE_MS, `openurl came ${open.at - launch.at} ms after launch`);
