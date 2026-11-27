@@ -170,8 +170,7 @@ pub struct CodePairResponse {
 }
 
 /// `POST /token/rotate` (token) → `{ token, agentId, macName, issuedAt }`.
-/// Through the shared token: this PC's first own token. Through its own
-/// token: a new one; the old one stays valid for 7 days.
+/// A new token for this PC; the old one stays valid for 7 days.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RotateResponse {

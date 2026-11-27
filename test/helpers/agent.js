@@ -1,7 +1,6 @@
 // Starts a real agent in this process, with fake Mac tools (test/fakes/) and
 // temp folders for both the agent's and the client's state. One agent per test
 // file: node --test runs each file in its own process.
-import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -21,11 +20,8 @@ const fakesDir = path.join(testDir, 'fakes');
 http.globalAgent = new http.Agent({ keepAlive: false });
 
 // Options:
-// - sharedToken: an agent.json with a 0.6 shared token (which 0.8 deletes at
-//   start). Default false: a fresh install.
 // - env: more environment for the agent (DEVBRIDGE_PAIRING_MS, ...).
-// - files: { name: object } written as JSON into the agent's folder first (client.json, ...).
-export async function startTestAgent({ sharedToken = false, env = {}, files = {} } = {}) {
+export async function startTestAgent({ env = {} } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-test-'));
   const fakeLog = path.join(tmp, 'fake-calls.jsonl');
   // Must be set before the agent and client modules are imported: they read it once.
@@ -41,12 +37,6 @@ export async function startTestAgent({ sharedToken = false, env = {}, files = {}
   Object.assign(process.env, env);
   fs.writeFileSync(fakeLog, '');
   fs.mkdirSync(path.join(tmp, 'agent'), { recursive: true });
-  for (const [name, value] of Object.entries(files)) fs.writeFileSync(path.join(tmp, 'agent', name), JSON.stringify(value));
-  if (sharedToken) {
-    fs.mkdirSync(path.join(tmp, 'agent'), { recursive: true });
-    // Like 0.6's agent.json; a token that can't start with "-".
-    fs.writeFileSync(path.join(tmp, 'agent', 'agent.json'), JSON.stringify({ token: `t${crypto.randomBytes(24).toString('base64url')}`, port: 7878 }));
-  }
 
   const { startAgent } = await import('../../src/agent/server.js');
   const server = startAgent({ port: '0' });
@@ -65,14 +55,13 @@ export async function startTestAgent({ sharedToken = false, env = {}, files = {}
   }
   fs.writeFileSync(fakeLog, '');
   const agentJson = () => JSON.parse(fs.readFileSync(path.join(tmp, 'agent', 'agent.json'), 'utf8'));
-  const { token = null, adminToken, agentId } = agentJson();
+  const { adminToken, agentId } = agentJson();
   const client = await clientModules();
   const adminHeaders = { authorization: `Bearer ${adminToken}` };
 
   return {
     tmp,
     port,
-    token,
     adminToken,
     agentId,
     agentJson,

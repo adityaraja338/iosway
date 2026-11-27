@@ -8,15 +8,14 @@ export const VERSION = '0.8.0';
 // which also has MIN_AGENT_PROTOCOL, the client's half of the rule).
 // test/version.test.js checks both. See "Versioning" in docs/protocol.md.
 export const PROTOCOL = 2;
-export const MIN_CLIENT_PROTOCOL = 1;
-// Protocol-2 clients send their protocol with every request and upgrade.
+export const MIN_CLIENT_PROTOCOL = 2;
+// Clients send their protocol with every request and upgrade.
 export const PROTOCOL_HEADER = 'x-devbridge-protocol';
 
 // The protocol the agent reports to a client (`protocol` in /health and the
-// hellos): min(header, max), where a missing or malformed header means 1 (every
-// client before 0.7 is protocol 1). Below `min` the agent reports `max`, so the
-// client says "update this PC". `max` is lowered only by the test seam
-// DEVBRIDGE_FAKE_PROTOCOL (an agent that speaks protocol 1 only).
+// hellos): min(header, max), where a missing or malformed header means 1 (a
+// client too old to send it). Below `min` the agent reports `max`, so the
+// client says "update this PC".
 export function negotiateProtocol(header, { min = MIN_CLIENT_PROTOCOL, max = PROTOCOL } = {}) {
   const raw = Array.isArray(header) ? header[0] : header;
   const n = typeof raw === 'string' && /^\s*\d+\s*$/.test(raw) ? Number(raw) : 1;

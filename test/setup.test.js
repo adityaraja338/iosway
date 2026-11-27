@@ -60,7 +60,7 @@ function mac(state = {}, { agent = true, agentJson = true } = {}) {
   const agentHome = path.join(dir, 'agent');
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(agentHome, { recursive: true });
-  if (agentJson) fs.writeFileSync(path.join(agentHome, 'agent.json'), JSON.stringify({ token: 't', port: agent ? agentPort : deadPort }));
+  if (agentJson) fs.writeFileSync(path.join(agentHome, 'agent.json'), JSON.stringify({ port: agent ? agentPort : deadPort }));
   const stateFile = path.join(dir, 'state.json');
   const logFile = path.join(dir, 'calls.jsonl');
   fs.writeFileSync(stateFile, JSON.stringify({ launchctl: agent ? AGENT_JOB : {}, ...state }));

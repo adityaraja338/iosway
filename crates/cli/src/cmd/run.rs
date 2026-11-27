@@ -9,7 +9,6 @@ use devbridge_core::metro;
 use devbridge_core::tunnel::{PortName, PortSpec};
 use devbridge_core::tunnel_files;
 use devbridge_core::types::Health;
-use devbridge_core::version::Features;
 
 use super::tunnel::PortWait;
 use devbridge_core::run::{Recent, RunDone, RunEvent, RunRequest, RECENT_SHOWN};
@@ -51,14 +50,13 @@ const LOST_HINT: &str =
 /// 1. `ensure_ready` (its notes dim); metro port (default 8081)
 /// 2. if `!metro::metro_running(port)`: yellow
 ///    "! Metro isn't running on port {p}. Start it in another terminal: npx expo start --dev-client"
-/// 3. the mode: direct with `--direct`, `--metro-host` or `DEVBRIDGE_NETWORK=direct`,
-///    or against a protocol-1 agent (dim "  The Mac runs devbridge {v}: direct
-///    connection (update it on the Mac for the tunnel)."); else the tunnel:
+/// 3. the mode: direct with `--direct`, `--metro-host` or `DEVBRIDGE_NETWORK=direct`;
+///    else the tunnel:
 ///    `tunnel_files::add_port(metro)`, the helper started if needed, and up to
 ///    5 s for the port to listen on the Mac. Then dim "  Metro tunnel:
 ///    localhost:{macPort} on the Mac → port {p} on this PC" (and, when the
 ///    helper was just started, "  (runs in the background; devbridge tunnel
-///    stop ends it)") and `metroUrl` `http://localhost:{macPort}`. A busy port
+///    stop ends it)") and `devServerUrl` `http://localhost:{macPort}`. A busy port
 ///    on the Mac is an error; a tunnel that doesn't come up is yellow "! The
 ///    tunnel didn't come up ({detail}); using the direct connection this time."
 /// 4. direct: `--metro-host`, else `metro::direct_host` (when Metro runs; its
@@ -222,9 +220,8 @@ fn wants_direct(opts: &IosOptions, env: Option<bool>) -> bool {
     opts.direct || opts.metro_host.is_some() || env == Some(true)
 }
 
-/// Metro through the tunnel: its `metroUrl` (`http://localhost:{macPort}`),
-/// or None to connect directly (an old agent, or a tunnel that didn't come up,
-/// each said). A port the Mac can't listen on is an error.
+/// Metro through the tunnel: its `devServerUrl` (`http://localhost:{macPort}`),
+/// or None to connect directly (a tunnel that didn't come up, said). A port the Mac can't listen on is an error.
 async fn tunnel_url(
     store: &ConfigStore,
     cfg: &Config,
@@ -236,16 +233,6 @@ async fn tunnel_url(
         .clone()
         .or(health.agent_id.clone())
         .filter(|id| !id.is_empty());
-    if !Features::of(health).tunnel {
-        println!(
-            "{}",
-            out::dim(format!(
-                "  The Mac runs devbridge {}: direct connection (update it on the Mac for the tunnel).",
-                health.version.as_deref().unwrap_or("undefined")
-            ))
-        );
-        return Ok(None);
-    }
     let Some(agent_id) = agent_id else {
         not_up("the Mac didn't say who it is");
         return Ok(None);
@@ -360,7 +347,7 @@ async fn build(
     let req = RunRequest {
         project: id,
         device: opts.device.clone(),
-        metro_url,
+        dev_server_url: metro_url,
         rebuild: opts.rebuild,
         clean: opts.clean,
         cng,

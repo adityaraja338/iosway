@@ -168,7 +168,7 @@ describe('sync and run', () => {
 
   test('a run holds the Mac awake for its build and releases it after', async () => {
     agent.resetFakeCalls();
-    const events = await runEvents(agent.client, cfg, { project: id, metroUrl: metro.url, cng: true });
+    const events = await runEvents(agent.client, cfg, { project: id, devServerUrl: metro.url, cng: true });
     const done = events.find((e) => e.t === 'done');
     assert.equal(done?.ok, true, done?.error);
     const labels = agent.fakeCalls().map(label);
@@ -182,7 +182,7 @@ describe('sync and run', () => {
     const ws = await openSession();
     await waitFor(() => liveCaffeinates().length === 1, 'a live caffeinate');
     agent.resetFakeCalls();
-    const events = await runEvents(agent.client, cfg, { project: id, metroUrl: metro.url, cng: true, rebuild: true });
+    const events = await runEvents(agent.client, cfg, { project: id, devServerUrl: metro.url, cng: true, rebuild: true });
     assert.equal(events.find((e) => e.t === 'done')?.ok, true);
     assert.equal(caffeinateCalls().length, 0);
     assert.deepEqual((await info()).awake.reasons, ['pc'], 'build released, pc still held');
@@ -193,12 +193,12 @@ describe('sync and run', () => {
   test('a failed run leaves the Mac free and asleep-able', async () => {
     process.env.DEVBRIDGE_FAKE_FAIL = 'xcodebuild';
     try {
-      const events = await runEvents(agent.client, cfg, { project: id, metroUrl: metro.url, cng: true, rebuild: true });
+      const events = await runEvents(agent.client, cfg, { project: id, devServerUrl: metro.url, cng: true, rebuild: true });
       assert.equal(events.find((e) => e.t === 'done')?.ok, false);
     } finally {
       delete process.env.DEVBRIDGE_FAKE_FAIL;
     }
-    const events = await runEvents(agent.client, cfg, { project: id, metroUrl: metro.url, cng: true });
+    const events = await runEvents(agent.client, cfg, { project: id, devServerUrl: metro.url, cng: true });
     const done = events.find((e) => e.t === 'done');
     assert.equal(done?.ok, true, done?.error);
     await waitAsleep();

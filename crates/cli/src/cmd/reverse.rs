@@ -1,12 +1,10 @@
 //! `devbridge reverse <port>[:<pc-port>]`, `--list`, `--remove <port>` and
 //! `--remove-all`: a port on this PC reachable as `localhost:<port>` on the
-//! Mac (a backend for the app), through the tunnel helper. Needs a protocol-2
-//! agent. The ports are kept in `tunnel.json` until removed, or until this PC
+//! Mac (a backend for the app), through the tunnel helper. The ports are kept in `tunnel.json` until removed, or until this PC
 //! pairs with another Mac (Q10).
 
 use devbridge_core::tunnel::{PortName, PortSpec};
 use devbridge_core::tunnel_files;
-use devbridge_core::version::Features;
 use devbridge_core::{Client, Config, ConfigStore, Error, Result};
 
 use super::tunnel::{self as helper, PortWait};
@@ -18,7 +16,7 @@ const SPEC: &[Opt] = &[flag("list"), value("remove"), flag("remove-all")];
 const USAGE: &str =
     "Usage: devbridge reverse <port>[:<pc-port>] | --list | --remove <port> | --remove-all";
 
-const OLD_AGENT: &str = "devbridge reverse needs devbridge-host 0.7 on the Mac. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash";
+const NO_ID: &str = "The Mac didn't say who it is. Pair again: devbridge pair";
 
 /// What the command line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,17 +116,14 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     }
 }
 
-/// The agent can do `reverse`; gives its id.
+/// The Mac's agent id (the tunnel is per Mac).
 async fn check_agent(cfg: &Config) -> Result<String> {
     let health = Client::new(cfg.clone()).health().await?;
-    if !Features::of(&health).reverse {
-        return Err(Error::Other(OLD_AGENT.into()));
-    }
     cfg.agent_id
         .clone()
         .or(health.agent_id)
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| Error::Other(OLD_AGENT.into()))
+        .ok_or_else(|| Error::Other(NO_ID.into()))
 }
 
 async fn add(

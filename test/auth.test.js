@@ -19,7 +19,7 @@ test('a request without a token is refused', async () => {
 });
 
 test('a request with the wrong token is refused', async () => {
-  const res = await rawRequest(agent.port, 'GET', '/devices', { authorization: `Bearer ${agent.token}x` });
+  const res = await rawRequest(agent.port, 'GET', '/devices', { authorization: 'Bearer wrong' });
   assert.equal(res.status, 401);
 });
 
@@ -30,14 +30,14 @@ test('POST /run with the wrong token is refused before anything runs', async () 
   assert.deepEqual(agent.fakeCalls(), []);
 });
 
-test('pairing with the right token works, and the device list comes from the fake simctl', async () => {
+test('pairing with a code works, and the device list comes from the fake simctl', async () => {
   const cfg = await agent.pair();
   const { devices } = await agent.client.http.requestJson(cfg, 'GET', '/devices');
   assert.deepEqual(devices.map((d) => d.name), ['iPad Air 13-inch (M3)', 'iPhone 17 Pro', 'iPhone 16']);
   assert.ok(devices.every((d) => d.runtime.startsWith('iOS')), 'watchOS devices are left out');
 });
 
-test('a new agent token never starts with "-", so `devbridge pair <ip> <token>` reads it as the token', async () => {
+test('a new token never starts with "-", so a command line never reads it as an option', async () => {
   const { newToken } = await import('../src/agent/state.js');
   for (let i = 0; i < 2000; i++) {
     const token = newToken();
@@ -63,12 +63,12 @@ const close = async (s) => {
   await s.closed;
 };
 
-test('negotiation: no header gets protocol 1, 2 gets 2, 9 gets 2 (in /health and the session hello)', async () => {
-  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health')).body).protocol, 1);
+test('negotiation: no header gets protocol 2 (so the PC updates), 2 gets 2, 9 gets 2 (in /health and the session hello)', async () => {
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health')).body).protocol, 2);
   assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-devbridge-protocol': '2' })).body).protocol, 2);
   assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-devbridge-protocol': '9' })).body).protocol, 2);
   const pc = await agent.pairWithCode({ name: 'NEGOTIATE' });
-  for (const [header, want] of [[null, 1], ['2', 2], ['9', 2]]) {
+  for (const [header, want] of [[null, 2], ['2', 2], ['9', 2]]) {
     const s = await session(pc.cfg, { protocol: header });
     assert.equal(s.hello.protocol, want, String(header));
     await close(s);
@@ -79,7 +79,7 @@ test('negotiation: no header gets protocol 1, 2 gets 2, 9 gets 2 (in /health and
 test('an own token works, and another PC\'s token is refused', async () => {
   const a = (await agent.pairWithCode({ name: 'PC-A' })).cfg;
   assert.equal((await agent.as(a, 'GET', '/devices')).status, 200);
-  // The Node client (no protocol header) with an own token in config.json.
+  // The Node client with an own token in config.json.
   const { devices } = await agent.client.http.requestJson(a, 'GET', '/devices');
   assert.ok(devices.length > 0);
   // Another PC presenting A's token.
@@ -167,10 +167,4 @@ test('rotation: an own token is replaced, the old one valid for 7 days', async (
   } finally {
     clients.setClock(null);
   }
-});
-
-test('a request with no protocol header and no token is told to pair with a code', async () => {
-  const r = await agent.as({ token: 'old-shared-token', clientId: 'pc-old-06' }, 'GET', '/devices', { protocol: null });
-  assert.equal(r.status, 401);
-  assert.equal(r.body.error, 'This Mac pairs with a code now. Install devbridge 0.8 on this PC and run devbridge pair.');
 });

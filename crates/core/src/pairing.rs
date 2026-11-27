@@ -1,6 +1,4 @@
 //! Pairing this PC with a Mac, and keeping the pairing usable:
-//! - `devbridge pair <mac-ip> <token>`: [`pair`], the shared-token path
-//!   (`pairCmd` in cli.js), legacy in 0.7 and removed in 0.8
 //! - `devbridge pair [<mac-ip>]` with a code: [`pair_with_code`]
 //! - `devbridge unpair`: [`unpair`]
 //! - every command: [`ensure_ready`] instead of `store.require()`
@@ -14,7 +12,7 @@ use crate::client::Client;
 use crate::config::{new_client_id, Config, ConfigStore, TokenKind};
 use crate::error::{Error, Result};
 use crate::types::{Health, Info, RotateResponse};
-use crate::version::{mac_too_old, protocol_problem, Features};
+use crate::version::protocol_problem;
 
 /// The `/health` checks of [`pair_with_code`] and [`ensure_ready`]. Windows
 /// takes about 2 s to report a refused connection (it retries the SYN), so less
@@ -27,17 +25,6 @@ pub const ROTATE_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// The JSON timeout of the calls [`ensure_ready`] and [`unpair`] make on the
 /// way (rotation, `/info`, `DELETE /pair`): short, since every command waits.
 const SIDE_CALL_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// What the user gave `pair <ip> <token>`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PairRequest {
-    pub host: String,
-    /// `--port`, else `DEFAULT_PORT`.
-    pub port: u16,
-    pub token: String,
-    /// `--force`: take the Mac over even if another PC is using it.
-    pub force: bool,
-}
 
 /// What the user gave `pair` with a code: the Mac picked from discovery (or
 /// `pair <ip>`), and the code typed at the prompt or given with `--code`.
@@ -55,8 +42,7 @@ pub struct CodePairRequest {
 }
 
 /// A successful pairing. The CLI prints:
-/// - green "Paired with {host} (agent {agent_version})." for the shared-token
-///   path, or "Paired with {mac_name} at {host} (agent {agent_version})." for a code
+/// - green "Paired with {mac_name} at {host} (agent {agent_version})."
 /// - if `previous`: yellow "  The Mac was paired with {previous}, which is now disconnected."
 /// - "  macOS {info.macos}, {info.xcode or 'Xcode not found'}, {info.memoryGB} GB RAM"
 /// - dim "  Saved to {file}"
@@ -68,73 +54,10 @@ pub struct PairOutcome {
     pub previous: Option<String>,
     pub info: Info,
     pub file: PathBuf,
-    /// The Mac's name, from a protocol-2 agent (None from a 0.6 agent).
+    /// The Mac's name.
     pub mac_name: Option<String>,
-    /// The Mac's agent id, from a protocol-2 agent (None from a 0.6 agent).
+    /// The Mac's agent id.
     pub agent_id: Option<String>,
-}
-
-/// Pairs with the shared token, in Node's order, with the 120 s JSON timeout:
-/// 1. a config of host, port, token and the saved `clientId` (or a new one)
-/// 2. `GET /health`, then `version::protocol_problem` → `Error::Protocol`
-/// 3. `POST /pair {force}`; a 404 (an agent from before pairing) →
-///    `Error::Protocol(mac_too_old(health))`; other errors as they are (409 "in use", 401)
-/// 4. `GET /info`
-/// 5. save a fresh config of {host, port, token, clientId}: like Node, other keys
-///    of the old file belong to the old pairing and are not kept
-///
-/// Against a protocol-2 agent it then calls `POST /token/rotate` (the swap for
-/// this PC's own token) and saves `tokenKind: pc`, `tokenIssuedAt`, `agentId`,
-/// `macName` and `wake` too; the printed output stays the same. If the swap
-/// fails, the shared token is saved as above and [`ensure_ready`] tries again
-/// on the next command. Against a protocol-1 agent it saves as today. When the
-/// Mac's id is known, `tunnel.json` is reset for it (`tunnel_files::reset_for`).
-pub async fn pair(store: &ConfigStore, req: PairRequest) -> Result<PairOutcome> {
-    // Node: `loadConfig()?.clientId || newClientId()`
-    let client_id = saved_client_id(store);
-    let mut cfg = Config::new(req.host.clone(), req.port, req.token, client_id);
-    let client = Client::new(cfg.clone());
-    let health = client.health().await?;
-    if let Some(problem) = protocol_problem(&health) {
-        return Err(Error::Protocol(problem));
-    }
-    let paired = match client.pair(req.force).await {
-        Ok(p) => p,
-        // Agents from before pairing have no /pair.
-        Err(e) if e.status() == Some(404) => return Err(Error::Protocol(mac_too_old(&health))),
-        Err(e) => return Err(e),
-    };
-    let info = client.info().await?;
-    let own_tokens = Features::of(&health).own_tokens;
-    if own_tokens {
-        let rotated = client
-            .clone()
-            .with_json_timeout(SIDE_CALL_TIMEOUT)
-            .rotate_token()
-            .await;
-        if let Ok(r) = rotated {
-            apply_rotation(&mut cfg, &r, &health);
-            cfg.wake = info.wake.clone();
-        }
-    }
-    let file = store.save(&cfg)?;
-    if let Some(id) = &cfg.agent_id {
-        crate::tunnel_files::reset_for(store, id)?;
-    }
-    Ok(PairOutcome {
-        host: req.host,
-        agent_version: health.version.clone().unwrap_or_else(|| "undefined".into()),
-        // Node prints it only when truthy.
-        previous: paired.previous.filter(|p| !p.is_empty()),
-        mac_name: own_tokens
-            .then(|| non_empty(health.mac_name.as_deref()).or_else(|| cfg.mac_name.clone()))
-            .flatten(),
-        agent_id: own_tokens
-            .then(|| non_empty(health.agent_id.as_deref()).or_else(|| cfg.agent_id.clone()))
-            .flatten(),
-        info,
-        file,
-    })
 }
 
 /// The saved `clientId`, else a new one.
@@ -170,19 +93,12 @@ fn apply_rotation(cfg: &mut Config, r: &RotateResponse, health: &Health) {
     }
 }
 
-/// "The Mac runs devbridge {v}, which pairs with a token. Update it on the Mac (curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it)."
-pub fn pairs_with_a_token(version: &str) -> String {
-    format!("The Mac runs devbridge {version}, which pairs with a token. Update it on the Mac (curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).")
-}
-
 /// Pairs with a code:
-/// 1. `Client::probe_health` (3 s), then `protocol_problem` → `Error::Protocol`;
-///    a protocol-1 agent → `Error::Protocol(pairs_with_a_token(version))`
+/// 1. `Client::probe_health` (3 s), then `protocol_problem` → `Error::Protocol`
 /// 2. `POST /pair/code {code, force}` with the saved `clientId` (or a new one).
 ///    Errors come back as `Error::Agent` with their `code` for the CLI to word:
 ///    `wrong-code` (`details()["attemptsLeft"]`), `pairing-locked`,
-///    `pairing-closed`, `in-use` (`details()["by"]`); a 404 (no such route) is
-///    `pairs_with_a_token` as for protocol 1
+///    `pairing-closed`, `in-use` (`details()["by"]`)
 /// 3. `GET /info` with the new token (a failure here doesn't undo the
 ///    pairing: the info is left empty)
 /// 4. save a config of {host, port, token, clientId, agentId, macName,
@@ -194,21 +110,11 @@ pub async fn pair_with_code(store: &ConfigStore, req: CodePairRequest) -> Result
         return Err(Error::Protocol(problem));
     }
     let version = health.version.clone().unwrap_or_else(|| "undefined".into());
-    if !Features::of(&health).code_pairing {
-        return Err(Error::Protocol(pairs_with_a_token(&version)));
-    }
     let mut cfg = Config::new(req.host.clone(), req.port, "", saved_client_id(store));
-    let paired = match Client::new(cfg.clone())
+    let paired = Client::new(cfg.clone())
         .with_json_timeout(SIDE_CALL_TIMEOUT)
         .pair_code(&req.code, req.force)
-        .await
-    {
-        Ok(p) => p,
-        Err(e) if e.status() == Some(404) && e.code().is_none() => {
-            return Err(Error::Protocol(pairs_with_a_token(&version)))
-        }
-        Err(e) => return Err(e),
-    };
+        .await?;
     cfg.token = paired.token.clone();
     cfg.token_kind = Some(TokenKind::Pc);
     cfg.token_issued_at = Some(crate::time::iso_string(SystemTime::now()));
@@ -251,8 +157,8 @@ pub struct Unpaired {
 }
 
 /// `devbridge unpair`: `DELETE /pair` (a 401 counts as done: the Mac already
-/// forgot this PC; any other failure, such as an unreachable Mac or a 404 from
-/// a 0.6 agent, is not an error, see
+/// forgot this PC; any other failure, such as an unreachable Mac, is not an
+/// error, see
 /// [`Unpaired::mac_forgot`]), then saves config.json without `host`, `token`
 /// and the Mac's keys, keeping `clientId` (and keys this client doesn't know).
 /// A `tunnel.json` that exists is cleared and marked `stop`, so a running
@@ -261,7 +167,7 @@ pub async fn unpair(store: &ConfigStore) -> Result<Unpaired> {
     let cfg = store.require()?;
     let mac_name = non_empty(cfg.mac_name.as_deref()).unwrap_or_else(|| cfg.host.clone());
     // A 401 means the Mac doesn't know this token any more: it already forgot
-    // this PC (unpaired on the Mac, or the shared token was revoked).
+    // this PC (unpaired on the Mac).
     let mac_forgot = match Client::new(cfg.clone())
         .with_json_timeout(SIDE_CALL_TIMEOUT)
         .unpair_self()
@@ -300,8 +206,6 @@ pub enum Note {
     Moved { from: String, to: String },
     /// "  The Mac isn't answering; sending Wake-on-LAN…"
     Waking,
-    /// "  This PC now has its own token for the Mac."
-    OwnToken,
 }
 
 impl Note {
@@ -310,7 +214,6 @@ impl Note {
         match self {
             Note::Moved { to, .. } => format!("  The Mac moved to {to}; saved."),
             Note::Waking => "  The Mac isn't answering; sending Wake-on-LAN…".to_string(),
-            Note::OwnToken => "  This PC now has its own token for the Mac.".to_string(),
         }
     }
 }
@@ -326,9 +229,7 @@ impl Note {
 ///    `wake::wait_awake` (30 s), and step 2 again
 /// 5. a `/health` with a protocol this PC can't work with is
 ///    `Error::Protocol` (`protocol_problem`)
-/// 6. against protocol 2 or more: `rotate_token` when `token_kind != Pc`
-///    (`Note::OwnToken`), or silently when `token_issued_at` is over 30 days
-///    old (or missing); `agentId` and `macName` filled in from `/health` when
+/// 6. `rotate_token` when `token_issued_at` is over 30 days old (or missing); `agentId` and `macName` filled in from `/health` when
 ///    missing, and `wake` from `/info` after a rotation or when those were
 ///    missing. A failed rotation or `/info` is left for the next command.
 /// 7. the config (as saved)
@@ -379,15 +280,11 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
     if let Some(problem) = protocol_problem(&health) {
         return Err(Error::Protocol(problem));
     }
-    if !Features::of(&health).own_tokens {
-        return Ok(cfg);
-    }
 
     let mut changed = false;
     let missing_ids = cfg.agent_id.is_none() || cfg.mac_name.is_none();
     let client = Client::new(cfg.clone()).with_json_timeout(SIDE_CALL_TIMEOUT);
-    let swap = cfg.token_kind != Some(TokenKind::Pc);
-    let rotate = swap || rotation_due(cfg.token_issued_at.as_deref(), SystemTime::now());
+    let rotate = rotation_due(cfg.token_issued_at.as_deref(), SystemTime::now());
     let mut rotated = false;
     if rotate {
         // Only one devbridge process on this PC rotates at a time (a second
@@ -411,9 +308,6 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
                             apply_rotation(&mut cfg, &r, &health);
                             changed = true;
                             rotated = true;
-                            if swap {
-                                on_note(Note::OwnToken);
-                            }
                         }
                     }
                 }
@@ -602,12 +496,6 @@ mod tests {
             Note::Waking.message(),
             "  The Mac isn't answering; sending Wake-on-LAN…"
         );
-        assert_eq!(
-            Note::OwnToken.message(),
-            "  This PC now has its own token for the Mac."
-        );
-        assert!(pairs_with_a_token("0.6.2")
-            .starts_with("The Mac runs devbridge 0.6.2, which pairs with a token."));
     }
 
     #[test]

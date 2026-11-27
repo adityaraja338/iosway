@@ -1,5 +1,5 @@
 // Pairing with a code (docs/protocol.md, "Pairing by code") and the Mac-local
-// admin API, against a real agent on a fresh install (no shared token).
+// admin API, against a real agent on a fresh install.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -31,9 +31,8 @@ async function session(cfg) {
   return { ws, closed };
 }
 
-test('a fresh install has no shared token, but an agent id and an admin token', () => {
+test('a fresh install has an agent id and an admin token', () => {
   const cfg = agent.agentJson();
-  assert.equal(cfg.token, undefined);
   assert.match(cfg.agentId, /^[A-Za-z0-9_-]{22}$/);
   assert.match(cfg.adminToken, /^[A-Za-z0-9_-]{32}$/);
   assert.equal(cfg.bonjour, true);
@@ -44,14 +43,11 @@ test('/health reports the agent id, the Mac name and whether pairing is open', a
   assert.equal(h.agentId, agent.agentId);
   assert.ok(typeof h.macName === 'string' && h.macName.length > 0);
   assert.equal(h.pairing, false);
-  assert.equal(h.protocolMin, 1);
+  assert.equal(h.protocolMin, 2);
   assert.equal(h.protocolMax, 2);
 });
 
-test('a 0.6 client is told to pair with a code; a 0.7 one that it isn\'t paired', async () => {
-  const old = await api(agent.port, 'GET', '/devices', { headers: { authorization: 'Bearer x', 'x-devbridge-client': 'pc-0000-old' } });
-  assert.equal(old.status, 401);
-  assert.equal(old.body.error, 'This Mac pairs with a code now. Install devbridge 0.8 on this PC and run devbridge pair.');
+test('an unknown token is told that the PC isn\'t paired', async () => {
   const now = await api(agent.port, 'GET', '/devices', { headers: { authorization: 'Bearer x', 'x-devbridge-client': 'pc-0000-new', 'x-devbridge-protocol': '2' } });
   assert.equal(now.status, 401);
   assert.equal(now.body.error, 'This PC isn\'t paired with this Mac. Pair again: devbridge pair');
@@ -140,10 +136,6 @@ test('the right code pairs once: a token for this PC, stored only as a hash', as
   assert.equal(rec.tokenHash, clients.hashToken(res.body.token));
   assert.equal(rec.via, 'code');
   assert.equal(db.active, first.clientId);
-  // The 0.6 mirror names the active PC.
-  const mirror = JSON.parse(fs.readFileSync(path.join(agent.agentHome, 'client.json'), 'utf8'));
-  assert.deepEqual(Object.keys(mirror).sort(), ['id', 'name', 'pairedAt']);
-  assert.equal(mirror.id, first.clientId);
 });
 
 test('the right code while another PC is connected: 409 in-use, the code still works, and force takes over', async () => {

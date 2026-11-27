@@ -63,7 +63,7 @@ pub async fn metro_running(port: u16) -> bool {
     }
 }
 
-/// `http://<host>:<port>`, the `metroUrl` sent to `/run`.
+/// `http://<host>:<port>`, the `devServerUrl` sent to `/run`.
 pub fn metro_url(host: &str, port: u16) -> String {
     format!("http://{host}:{port}")
 }
@@ -77,7 +77,7 @@ pub fn tunnel_url(mac_port: u16) -> String {
 /// The PC address picked for direct mode by [`direct_host`].
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct DirectHost {
-    /// The address to put in `metroUrl`.
+    /// The address to put in `devServerUrl`.
     pub ip: String,
     /// Whether the Mac reached Metro there through `/probe` (None if not checked).
     pub reachable: Option<bool>,

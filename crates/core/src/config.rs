@@ -130,9 +130,9 @@ pub struct Config {
     /// The Mac's name (`macName`), for messages ("Unpaired from {mac_name}.").
     #[serde(rename = "macName", default, skip_serializing_if = "Option::is_none")]
     pub mac_name: Option<String>,
-    /// Which kind of token `token` is. None (a file from before 0.7, or one the
-    /// Node CLI wrote) means "maybe shared": `ensure_ready` swaps it for this PC's
-    /// own token on a protocol-2 agent. An unknown value reads as None.
+    /// Which kind of token `token` is; only `pc` since 0.8. An unknown value
+    /// (such as an old "shared") reads as None, and the Mac then refuses the
+    /// token with "isn't paired. Pair again".
     #[serde(
         rename = "tokenKind",
         default,
@@ -195,9 +195,6 @@ fn default_port() -> u16 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TokenKind {
-    /// The Mac's shared token (`devbridge pair <ip> <token>`), legacy in 0.7 and
-    /// removed in 0.8.
-    Shared,
     /// This PC's own token, issued by the Mac (code pairing or `POST /token/rotate`).
     Pc,
 }
@@ -247,8 +244,7 @@ impl Config {
     }
 
     /// Sent with every request and upgrade: the token and which PC this is, as
-    /// `agentHeaders` in http.js, plus `x-devbridge-protocol: {PROTOCOL}`, which
-    /// the Node client doesn't send (so the agent treats it as protocol 1).
+    /// `agentHeaders` in http.js, plus `x-devbridge-protocol: {PROTOCOL}`.
     pub fn headers(&self) -> [(&'static str, String); 4] {
         [
             ("authorization", format!("Bearer {}", self.token)),
@@ -342,11 +338,11 @@ mod tests {
     }
 
     #[test]
-    fn the_m3_keys_round_trip_and_old_files_read_as_maybe_shared() {
+    fn the_m3_keys_round_trip_and_old_files_still_read() {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::at(dir.path());
 
-        // A 0.6 file (or one the Node CLI wrote): none of the new keys.
+        // A file without the newer keys (the test Node client writes these).
         std::fs::write(
             store.file(),
             r#"{"host":"mac","port":7878,"token":"t","clientId":"abc"}"#,
@@ -385,9 +381,10 @@ mod tests {
         .unwrap();
         let cfg = store.load().expect("still loads");
         assert_eq!((cfg.token_kind, cfg.wake), (None, None));
+        // A 0.6 shared token: still loads; the Mac refuses the token, so the PC pairs again.
         let shared: Config =
             serde_json::from_str(r#"{"host":"m","token":"t","tokenKind":"shared"}"#).unwrap();
-        assert_eq!(shared.token_kind, Some(TokenKind::Shared));
+        assert_eq!(shared.token_kind, None);
     }
 
     #[test]

@@ -24,7 +24,7 @@ import * as screen from './screen.js';
 import * as sim from './sim.js';
 import { watchStalls } from './stalls.js';
 import * as tunnel from './tunnel.js';
-import { agentHome, loadAgentConfig, loadState, macName, macNameNow, projectPaths, removeSharedToken, saveState } from './state.js';
+import { agentHome, loadAgentConfig, loadState, macName, macNameNow, projectPaths, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
 let runStep = null; // the run's current step, for the stall log
@@ -175,8 +175,7 @@ async function syncUpload(req, project) {
 // ---- run -----------------------------------------------------------------
 
 async function runIos(req, res, body) {
-  const { project, device, rebuild = false, clean = false, cng = true, showUI = false } = body;
-  const devServerUrl = body.devServerUrl || body.metroUrl;
+  const { project, device, rebuild = false, clean = false, cng = true, showUI = false, devServerUrl } = body;
   const p = requireProject(project);
   if (!fs.existsSync(p.src)) throw new HttpError(400, 'Project has not been synced yet');
   let recipe;
@@ -376,22 +375,12 @@ async function screenStatus(query) {
 
 // ---- server --------------------------------------------------------------
 
-// The agent's protocol range. DEVBRIDGE_FAKE_PROTOCOL (tests only) lowers the
-// top, so the agent behaves as a protocol-1 (0.6) agent for the client.
-function protocolRange() {
-  const fake = Number(process.env.DEVBRIDGE_FAKE_PROTOCOL);
-  const max = Number.isInteger(fake) && fake >= MIN_CLIENT_PROTOCOL && fake < PROTOCOL ? fake : PROTOCOL;
-  return { min: MIN_CLIENT_PROTOCOL, max };
-}
-
 // The protocol this request's client and the agent agree on (plan 2.1).
-const protocolOf = (req) => negotiateProtocol(req.headers[PROTOCOL_HEADER], protocolRange());
+const protocolOf = (req) => negotiateProtocol(req.headers[PROTOCOL_HEADER]);
 
 export function startAgent({ port } = {}) {
   const cfg = loadAgentConfig();
   clients.startServing();
-  // ponytail: the 0.6 shared token went in 0.8; drop a leftover one from agent.json.
-  if (removeSharedToken()) console.log('Removed the devbridge 0.6 shared token: PCs that used it pair again with a code.');
   macName(); // asked once at start, so /health soon has it
   const listenPort = Number(port || process.env.DEVBRIDGE_PORT || cfg.port);
 
@@ -402,10 +391,9 @@ export function startAgent({ port } = {}) {
       // The order of checks: docs/protocol.md, "Order of checks".
       // 1. /health: no checks.
       if (route === 'GET /health') {
-        const { min, max } = protocolRange();
         return sendJson(res, 200, {
           ok: true, name: 'devbridge-host', version: VERSION, protocol: protocolOf(req),
-          protocolMin: min, protocolMax: max, agentId: cfg.agentId, macName: macNameNow(),
+          protocolMin: MIN_CLIENT_PROTOCOL, protocolMax: PROTOCOL, agentId: cfg.agentId, macName: macNameNow(),
           pairing: pairing.status().open, platform: process.platform, features: ['doctor'],
         });
       }
@@ -429,14 +417,14 @@ export function startAgent({ port } = {}) {
       // 7. The pairing routes.
       if (route === 'POST /pair') {
         const body = await readJson(req, 64 * 1024);
-        return sendJson(res, 200, { ok: true, ...clients.claim(client, { force: body.force === true, via }) });
+        return sendJson(res, 200, { ok: true, ...clients.claim(client, { force: body.force === true }) });
       }
       if (route === 'DELETE /pair') {
         clients.unpair(client.id, 'unpaired itself');
         return sendJson(res, 200, { ok: true });
       }
       if (route === 'POST /token/rotate') {
-        const { token, issuedAt } = clients.rotate(client, via);
+        const { token, issuedAt } = clients.rotate(client);
         return sendJson(res, 200, { token, agentId: cfg.agentId, macName: macNameNow(), issuedAt });
       }
       // 8. Admission: the active PC, or a switch to this one.

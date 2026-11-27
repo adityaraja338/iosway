@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::error::{Error, Result};
 
 /// The `/run` body with Node's keys:
-/// `{ project, device, metroUrl, rebuild, clean, cng, showUI }`. `device: None`
+/// `{ project, device, devServerUrl, rebuild, clean, cng, showUI }`. `device: None`
 /// is left out, as `JSON.stringify` drops `undefined`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,7 +18,7 @@ pub struct RunRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
     /// `http://<--metro-host, or metro::local_address_to>:<metro port>`
-    pub metro_url: String,
+    pub dev_server_url: String,
     pub rebuild: bool,
     pub clean: bool,
     pub cng: bool,
@@ -307,7 +307,7 @@ mod tests {
         let req = RunRequest {
             project: "app-1a2b3c4d".into(),
             device: None,
-            metro_url: "http://192.168.1.5:8081".into(),
+            dev_server_url: "http://192.168.1.5:8081".into(),
             rebuild: false,
             clean: true,
             cng: true,
@@ -315,7 +315,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&req).unwrap(),
-            json!({ "project": "app-1a2b3c4d", "metroUrl": "http://192.168.1.5:8081", "rebuild": false, "clean": true, "cng": true, "showUI": false })
+            json!({ "project": "app-1a2b3c4d", "devServerUrl": "http://192.168.1.5:8081", "rebuild": false, "clean": true, "cng": true, "showUI": false })
         );
         let with_device = RunRequest {
             device: Some("iPhone 16".into()),

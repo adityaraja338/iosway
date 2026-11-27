@@ -6,7 +6,7 @@ mod support;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use devbridge_core::client::{Client, OLD_AGENT};
+use devbridge_core::client::Client;
 use devbridge_core::mjpeg::PartParser;
 use devbridge_core::run::{RunDone, RunEvent, RunRequest};
 use devbridge_core::session::{Session, SessionState};
@@ -44,13 +44,11 @@ async fn health_with_protocol_3_is_pc_too_old() {
 }
 
 #[tokio::test]
-async fn health_with_protocol_1_or_2_is_fine_and_0_or_none_is_mac_too_old() {
-    for protocol in [Some(1), Some(2)] {
-        let agent = MockAgent::http(health(protocol)).await;
-        let h = Client::new(agent.config()).health().await.unwrap();
-        assert_eq!(protocol_problem(&h), None, "{protocol:?}");
-    }
-    for protocol in [Some(0), None] {
+async fn health_with_protocol_2_is_fine_and_1_0_or_none_is_mac_too_old() {
+    let agent = MockAgent::http(health(Some(2))).await;
+    let h = Client::new(agent.config()).health().await.unwrap();
+    assert_eq!(protocol_problem(&h), None);
+    for protocol in [Some(1), Some(0), None] {
         let agent = MockAgent::http(health(protocol)).await;
         let h = Client::new(agent.config()).health().await.unwrap();
         assert_eq!(protocol_problem(&h), Some(mac_too_old(&h)), "{protocol:?}");
@@ -127,8 +125,6 @@ async fn agent_errors_keep_error_tail_and_code() {
     assert_eq!(e.to_string(), "No route POST /pair");
     let e = client.record("u", true).await.unwrap_err();
     assert_eq!(e.status(), Some(404));
-    // The window words a 404 here itself.
-    assert!(OLD_AGENT.starts_with("The devbridge agent on the Mac is too old"));
 }
 
 #[tokio::test]
@@ -358,7 +354,7 @@ fn run_request() -> RunRequest {
     RunRequest {
         project: "app-1a2b3c4d".into(),
         device: Some("iPhone 16".into()),
-        metro_url: "http://10.0.0.2:8081".into(),
+        dev_server_url: "http://10.0.0.2:8081".into(),
         rebuild: false,
         clean: false,
         cng: true,
@@ -390,7 +386,7 @@ async fn run_stream_parses_ndjson_incrementally() {
     assert_eq!(req.method, "POST");
     assert_eq!(
         req.json(),
-        json!({ "project": "app-1a2b3c4d", "device": "iPhone 16", "metroUrl": "http://10.0.0.2:8081", "rebuild": false, "clean": false, "cng": true, "showUI": true })
+        json!({ "project": "app-1a2b3c4d", "device": "iPhone 16", "devServerUrl": "http://10.0.0.2:8081", "rebuild": false, "clean": false, "cng": true, "showUI": true })
     );
     let mut events = Vec::new();
     while let Some(ev) = stream.next().await.unwrap() {
@@ -526,7 +522,7 @@ async fn hello_with_protocol_3_is_a_mismatch() {
 #[tokio::test]
 async fn hello_variants() {
     let agent = MockAgent::session(|n| match n {
-        0 => SessionPlan::Hello(hello(Some(1)), Then::Serve),
+        0 => SessionPlan::Hello(hello(Some(2)), Then::Serve),
         1 => SessionPlan::Hello(hello(None), Then::Serve),
         2 => SessionPlan::Hello(json!({ "t": "other" }), Then::Serve),
         _ => SessionPlan::Hello(hello(Some(-1)), Then::Serve),
@@ -538,7 +534,7 @@ async fn hello_variants() {
         check_hello(&mut ws).await,
         Hello::Compatible {
             version: Some("9.9.9".into()),
-            protocol: 1
+            protocol: 2
         }
     );
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
@@ -770,7 +766,7 @@ async fn doctor_points_ehostunreach_at_local_network_and_timeouts_at_the_firewal
         ),
     ] {
         let agent = MockAgent::http(move |req| match req.path.split('?').next().unwrap() {
-            "/health" => Reply::json(200, json!({ "ok": true, "name": "devbridge-host", "version": VERSION, "protocol": 1, "platform": "darwin" })),
+            "/health" => Reply::json(200, json!({ "ok": true, "name": "devbridge-host", "version": VERSION, "protocol": 2, "platform": "darwin" })),
             "/info" => Reply::json(200, json!({ "version": VERSION, "macos": "26.0", "arch": "arm64", "node": "v24", "memoryGB": 16, "freeMemoryGB": 4, "freeDiskGB": 100 })),
             "/probe" => Reply::json(200, json!({ "ok": false, "error": error })),
             _ => support::not_found(req),
@@ -809,12 +805,9 @@ async fn doctor_points_ehostunreach_at_local_network_and_timeouts_at_the_firewal
 // ---------------------------------------------------------------------------
 
 use devbridge_core::config::{ConfigStore, TokenKind};
-use devbridge_core::pairing::{
-    ensure_ready, pair, pair_with_code, pairs_with_a_token, unpair, CodePairRequest, Note,
-    PairRequest,
-};
+use devbridge_core::pairing::{ensure_ready, pair_with_code, unpair, CodePairRequest, Note};
+use devbridge_core::tunnel_files;
 use devbridge_core::types::WakeInfo;
-use devbridge_core::{tunnel_files, Features};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -848,7 +841,7 @@ fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::
                     v["protocol"] = json!(p);
                 }
                 if m3 {
-                    v["protocolMin"] = json!(1);
+                    v["protocolMin"] = json!(2);
                     v["protocolMax"] = json!(2);
                     v["agentId"] = json!("mac-1");
                     v["macName"] = json!("Studio");
@@ -1028,21 +1021,12 @@ async fn pair_with_code_errors_keep_their_codes() {
 #[tokio::test]
 async fn pair_with_code_against_other_agents() {
     let (_dir, store) = temp_store();
-    // A 0.6 agent pairs with a token.
-    let (old, _) = mac_agent(Some(1)).await;
-    let e = pair_with_code(&store, code_request(old.port, "123456", false))
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(&e, Error::Protocol(m) if *m == pairs_with_a_token("0.6.2")),
-        "{e:?}"
-    );
-    assert!(e.to_string().starts_with(
-        "The Mac runs devbridge 0.6.2, which pairs with a token. Update it on the Mac"
-    ));
-    assert!(requests_to(&old, "POST", "/pair/code").is_empty());
-    // Protocol 0 (or none): update the Mac. Protocol 3: update this PC.
+    // Protocol 1, 0 (or none): update the Mac. Protocol 3: update this PC.
     for (protocol, start) in [
+        (
+            Some(1),
+            "The Mac runs devbridge 0.6.2 (protocol 1). Update it on the Mac",
+        ),
         (
             Some(0),
             "The Mac runs devbridge 0.6.2 (protocol 0). Update it on the Mac",
@@ -1061,23 +1045,8 @@ async fn pair_with_code_against_other_agents() {
             matches!(&e, Error::Protocol(m) if m.starts_with(start)),
             "{protocol:?}: {e:?}"
         );
+        assert!(requests_to(&agent, "POST", "/pair/code").is_empty());
     }
-    // A protocol-2 agent without the route (404 without a code): pairs with a token.
-    let health_only = MockAgent::http(|req| match req.path.as_str() {
-        "/health" => Reply::json(
-            200,
-            json!({ "ok": true, "version": "0.7.0", "protocol": 2 }),
-        ),
-        _ => support::not_found(req),
-    })
-    .await;
-    let e = pair_with_code(&store, code_request(health_only.port, "123456", false))
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(&e, Error::Protocol(m) if *m == pairs_with_a_token("0.7.0")),
-        "{e:?}"
-    );
     // Nothing answers. (On Windows a refused loopback connect takes about 2 s,
     // longer than the 1.5 s health check, so it can be a timeout there.)
     let e = pair_with_code(&store, code_request(closed_port(), "123456", false))
@@ -1090,63 +1059,21 @@ async fn pair_with_code_against_other_agents() {
     assert!(!store.file().exists());
 }
 
-#[tokio::test]
-async fn pair_with_the_shared_token_swaps_it_on_protocol_2_only() {
-    let (agent, rotations) = mac_agent(Some(2)).await;
-    let (_dir, store) = temp_store();
-    let req = PairRequest {
-        host: "127.0.0.1".into(),
-        port: agent.port,
-        token: "shared-token".into(),
-        force: false,
-    };
-    let out = pair(&store, req.clone()).await.unwrap();
-    assert_eq!(out.mac_name.as_deref(), Some("Studio"));
-    assert_eq!(rotations.load(Ordering::SeqCst), 1);
-    let rotate = &requests_to(&agent, "POST", "/token/rotate")[0];
-    assert_eq!(rotate.header("authorization"), Some("Bearer shared-token"));
-    let v = saved(&store);
-    assert_eq!(v["token"], "own-1");
-    assert_eq!(v["tokenKind"], "pc");
-    assert_eq!(v["tokenIssuedAt"], *ISSUED_AT);
-    assert_eq!(v["agentId"], "mac-1");
-    assert_eq!(v["wake"]["mac"], "aa:bb:cc:dd:ee:ff");
-
-    // A 0.6 agent: saved as before, with no M3 keys.
-    let (old, rotations) = mac_agent(Some(1)).await;
-    let (_dir, store) = temp_store();
-    let out = pair(
-        &store,
-        PairRequest {
-            port: old.port,
-            ..req
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!((out.mac_name, out.agent_id), (None, None));
-    assert_eq!(rotations.load(Ordering::SeqCst), 0);
-    let v = saved(&store);
-    assert_eq!(v["token"], "shared-token");
-    for key in ["tokenKind", "tokenIssuedAt", "agentId", "macName", "wake"] {
-        assert!(v.get(key).is_none(), "{key} in {v}");
-    }
-}
-
-/// A store paired with `agent` through the shared token (a 0.6 pairing).
-fn shared_pairing(agent: &MockAgent) -> (tempfile::TempDir, ConfigStore) {
+/// A store paired with `agent`, without the token's issue time (so it is due
+/// for rotation) or the Mac's id, name and wake address.
+fn bare_pairing(agent: &MockAgent) -> (tempfile::TempDir, ConfigStore) {
     let (dir, store) = temp_store();
     store.save(&agent.config()).unwrap();
     (dir, store)
 }
 
 #[tokio::test]
-async fn ensure_ready_swaps_a_shared_token_once() {
+async fn ensure_ready_rotates_a_token_without_an_issue_time_once() {
     let (agent, rotations) = mac_agent(Some(2)).await;
-    let (_dir, store) = shared_pairing(&agent);
+    let (_dir, store) = bare_pairing(&agent);
     let mut notes = Vec::new();
     let cfg = ensure_ready(&store, |n| notes.push(n)).await.unwrap();
-    assert_eq!(notes, [Note::OwnToken]);
+    assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(cfg.token, "own-1");
     assert_eq!(cfg.token_kind, Some(TokenKind::Pc));
     assert_eq!(cfg.agent_id.as_deref(), Some("mac-1"));
@@ -1171,7 +1098,7 @@ async fn two_commands_at_once_rotate_only_once() {
     // instead of rotating again (which could leave one of them on a token the
     // Mac no longer accepts).
     let (agent, rotations) = mac_agent(Some(2)).await;
-    let (_dir, store) = shared_pairing(&agent);
+    let (_dir, store) = bare_pairing(&agent);
     let (a, b) = tokio::join!(ensure_ready(&store, |_| {}), ensure_ready(&store, |_| {}));
     let (a, b) = (a.unwrap(), b.unwrap());
     assert_eq!(rotations.load(Ordering::SeqCst), 1);
@@ -1217,31 +1144,14 @@ async fn ensure_ready_rotates_an_own_token_after_30_days_silently() {
 }
 
 #[tokio::test]
-async fn ensure_ready_leaves_a_0_6_pairing_alone_and_refuses_other_protocols() {
-    let (agent, rotations) = mac_agent(Some(1)).await;
-    let (_dir, store) = shared_pairing(&agent);
-    let before = std::fs::read_to_string(store.file()).unwrap();
-    let mut notes = Vec::new();
-    let cfg = ensure_ready(&store, |n| notes.push(n)).await.unwrap();
-    assert_eq!(cfg.token, "test-token");
-    assert!(notes.is_empty());
-    assert_eq!(rotations.load(Ordering::SeqCst), 0);
-    assert_eq!(std::fs::read_to_string(store.file()).unwrap(), before);
-    // Features are all off for a 0.6 agent: no tunnel, no reverse.
-    let health = Client::new(agent.config()).health().await.unwrap();
-    assert_eq!(Features::of(&health), Features::default());
-    let e = Client::new(agent.config())
-        .tunnel_ports()
-        .await
-        .unwrap_err();
-    assert_eq!(e.status(), Some(404));
-
+async fn ensure_ready_refuses_other_protocols() {
     for (protocol, start) in [
+        (Some(1), "The Mac runs devbridge 0.6.2 (protocol 1)."),
         (Some(0), "The Mac runs devbridge 0.6.2 (protocol 0)."),
         (Some(3), "This PC runs devbridge"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
-        let (_dir, store) = shared_pairing(&agent);
+        let (_dir, store) = bare_pairing(&agent);
         let e = ensure_ready(&store, |_| {}).await.unwrap_err();
         assert!(
             matches!(&e, Error::Protocol(m) if m.starts_with(start)),
@@ -1477,7 +1387,7 @@ async fn unpair_tells_the_mac_and_forgets_it() {
 async fn close_4001_is_refused_with_the_unpaired_message() {
     let agent = MockAgent::session(|n| match n {
         0 => SessionPlan::Close(4001, String::new()),
-        1 => SessionPlan::Close(4001, "The Mac's shared token was revoked.".into()),
+        1 => SessionPlan::Close(4001, "Unpaired by devbridge-host unpair.".into()),
         _ => SessionPlan::Hello(
             hello(Some(2)),
             Then::CloseAfter(Duration::from_millis(300), 4001, String::new()),
@@ -1488,7 +1398,7 @@ async fn close_4001_is_refused_with_the_unpaired_message() {
     let e = Session::hold(&agent.config()).await.err().unwrap();
     assert!(matches!(&e, Error::Refused(m) if m == unpaired), "{e:?}");
     let e = Session::hold(&agent.config()).await.err().unwrap();
-    assert_eq!(e.to_string(), "The Mac's shared token was revoked.");
+    assert_eq!(e.to_string(), "Unpaired by devbridge-host unpair.");
     // While online, with reconnects on: final, no retry.
     let s = Session::open(
         &agent.config(),
@@ -1557,14 +1467,13 @@ async fn direct_host_uses_the_address_the_mac_reaches() {
 }
 
 #[tokio::test]
-async fn tunnel_ports_of_a_0_7_agent() {
+async fn tunnel_ports_and_health_of_an_agent() {
     let (agent, _) = mac_agent(Some(2)).await;
     let ports = Client::new(agent.config()).tunnel_ports().await.unwrap();
     assert!(ports.connected);
     assert_eq!(ports.ports[0].mac_port, 8081);
     assert_eq!(ports.ports[0].connections, 1);
     let health = Client::new(agent.config()).health().await.unwrap();
-    assert!(Features::of(&health).tunnel && Features::of(&health).reverse);
     assert_eq!(health.agent_id.as_deref(), Some("mac-1"));
     assert!(health.pairing);
 }

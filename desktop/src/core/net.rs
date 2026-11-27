@@ -20,7 +20,6 @@ use super::config::Config;
 use super::ui::{UiEvent, UiSink};
 use super::video::VideoCmd;
 
-pub use devbridge_core::client::OLD_AGENT;
 #[allow(unused_imports)]
 pub use devbridge_core::types::Device;
 #[allow(unused_imports)]
@@ -65,15 +64,6 @@ fn text(e: Error) -> String {
     e.to_string()
 }
 
-// Like `text`, but a 404 (an agent from before the endpoint) is OLD_AGENT.
-fn or_old_agent(e: Error) -> String {
-    if e.status() == Some(404) {
-        OLD_AGENT.into()
-    } else {
-        e.to_string()
-    }
-}
-
 pub async fn get_devices(client: &reqwest::Client, cfg: &Config) -> Result<Vec<Device>, String> {
     core(client, cfg).devices(false).await.map_err(text)
 }
@@ -97,16 +87,16 @@ pub async fn get_screenshot(client: &reqwest::Client, cfg: &Config, udid: &str) 
 
 // Starts a screen recording on the Mac (Ok(None)), or stops it and returns the MP4.
 pub async fn record(client: &reqwest::Client, cfg: &Config, udid: &str, start: bool) -> Result<Option<Vec<u8>>, String> {
-    core(client, cfg).record(udid, start).await.map_err(or_old_agent)
+    core(client, cfg).record(udid, start).await.map_err(text)
 }
 
-// The simulator's pasteboard text. Err(OLD_AGENT) from an agent without it.
+// The simulator's pasteboard text.
 pub async fn get_pasteboard(client: &reqwest::Client, cfg: &Config, udid: &str) -> Result<String, String> {
-    core(client, cfg).pasteboard_get(udid).await.map_err(or_old_agent)
+    core(client, cfg).pasteboard_get(udid).await.map_err(text)
 }
 
 pub async fn set_pasteboard(client: &reqwest::Client, cfg: &Config, udid: &str, text: &str) -> Result<(), String> {
-    core(client, cfg).pasteboard_set(udid, text).await.map_err(or_old_agent)
+    core(client, cfg).pasteboard_set(udid, text).await.map_err(|e| e.to_string())
 }
 
 // ---- the session -----------------------------------------------------------------

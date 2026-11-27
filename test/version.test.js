@@ -30,7 +30,7 @@ test('PROTOCOL in crates/core/src/version.rs equals PROTOCOL in src/common.js', 
   assert.equal(Number(m[1]), PROTOCOL);
 });
 
-test('MIN_CLIENT_PROTOCOL is the same in both copies, and the Rust client keeps the previous protocol', () => {
+test('MIN_CLIENT_PROTOCOL is the same in both copies, and the minimums are in range', () => {
   const rs = fs.readFileSync(path.join(root, 'crates', 'core', 'src', 'version.rs'), 'utf8');
   const constant = (name) => {
     const m = rs.match(new RegExp(`^pub const ${name}: u32 = (\\d+);`, 'm'));
@@ -38,9 +38,8 @@ test('MIN_CLIENT_PROTOCOL is the same in both copies, and the Rust client keeps 
     return Number(m[1]);
   };
   assert.equal(constant('MIN_CLIENT_PROTOCOL'), MIN_CLIENT_PROTOCOL);
-  // Each release keeps the previous protocol (docs/protocol.md, "Versioning").
-  assert.ok(constant('MIN_AGENT_PROTOCOL') <= PROTOCOL - 1);
-  assert.ok(MIN_CLIENT_PROTOCOL <= PROTOCOL - 1);
+  assert.ok(constant('MIN_AGENT_PROTOCOL') <= PROTOCOL);
+  assert.ok(MIN_CLIENT_PROTOCOL <= PROTOCOL);
 });
 
 test('the package.json files whitelist leaves out the Rust and Windows packaging folders', () => {

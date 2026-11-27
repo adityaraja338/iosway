@@ -1580,7 +1580,6 @@ impl Viewer {
             let msg = match net::set_pasteboard(&client, &cfg, &udid, &text).await {
                 // V is USB HID usage 25.
                 Ok(()) => json!({ "t": "key", "code": 25, "shift": false, "meta": true, "alt": false }),
-                Err(e) if e == net::OLD_AGENT => json!({ "t": "text", "text": text.chars().take(2000).collect::<String>() }),
                 Err(e) => return ui.toast(Some(win), format!("Paste failed: {e}"), true),
             };
             let _ = tx.send(msg.to_string());
@@ -1595,8 +1594,8 @@ impl Viewer {
         sh.rt.spawn(async move {
             match net::get_pasteboard(&client, &cfg, &udid).await {
                 Ok(text) => ui.send(UiEvent::Pasteboard { win, text, copied }),
-                // Background checks stay quiet; an old agent just means no sharing.
-                Err(e) if copied && e != net::OLD_AGENT => ui.toast(Some(win), format!("Couldn't read the iOS clipboard: {e}"), true),
+                // Background checks stay quiet.
+                Err(e) if copied => ui.toast(Some(win), format!("Couldn't read the iOS clipboard: {e}"), true),
                 Err(_) => {}
             }
         });
@@ -1627,7 +1626,6 @@ impl Viewer {
         let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": format!("rotate-{dir}"), "device": udid })).await {
-                let e = if e.starts_with("Unknown action") { net::OLD_AGENT.to_string() } else { e };
                 ui.toast(Some(win), e, true);
             }
         });

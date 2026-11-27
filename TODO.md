@@ -106,7 +106,6 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [gui] Main window with Tauri 2 (Rust + WebView2): Macs (discover, pair, status), projects (pick a folder, Run iOS, build log), devices, settings. Tray icon and start at login.
 - [ ] [gui] Keep the simulator window native (`desktop/`), launched by the app as `devbridge-view.exe`.
 - [ ] [client] `doctor` on a Mac or Linux client says "This PC" and shows a Wake-on-LAN address of 02:00:00:00:00:00 when host and client are the same Mac.
-- [ ] [client] `devbridge pair <ip> <old-token>` against a 0.8 Mac says "isn't paired"; say the shared token is gone and to pair with a code.
 - [ ] [host] setup marks the iOS runtime and simulator "Waiting for: Xcode components" even when runtimes are installed; the Mac block's Xcode line shows /Applications/Xcode.app when another Xcode is selected.
 - [ ] [client] The Metro firewall hint (`crates/core/src/metro.rs`, `doctor.rs`) gives the Windows PowerShell rule on every OS; on macOS and Linux name the system firewall instead (the Node golden is Windows-only).
 - [ ] [view] Move Windows onto the winit + wgpu renderer (`desktop/src/gpu/`, as macOS and Linux since 0.8): Media Foundation behind `Decoder`, the clipboard and single instance; then delete `win/` and Direct2D. Needs a person on Windows.
@@ -154,7 +153,7 @@ Done when: Claude Code, through the MCP server, can run the app, sign in through
 Goal: anyone can add a framework by adding one recipe, with tests that don't need a Mac. Expo stays the only framework we build ourselves.
 Done when: a contributor can follow CONTRIBUTING.md to add a recipe, and any project that builds with a command works through `devbridge.json`.
 
-- [ ] [recipes] The run request carries `devServerUrl` (still accepting `metroUrl` from older clients) and an optional `recipe` id; `--recipe` in the CLI, a picker in the app.
+- [ ] [recipes] The run request carries `devServerUrl` and an optional `recipe` id; `--recipe` in the CLI, a picker in the app.
 - [ ] [recipes] `GET /recipes` so the app can list what the Mac supports.
 - [ ] [recipes] The client stops assuming `package.json`: find the project root by any marker (`package.json`, `pubspec.yaml`, `*.xcodeproj`, `devbridge.json`), and the recipe says what not to sync (Expo's prebuild mode skips `ios/`).
 - [ ] [recipes] `devbridge.json` at the project root: recipe, scheme, configuration, workspace, extra build args, pre/post steps, sync ignores, ports to tunnel.

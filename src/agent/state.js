@@ -7,8 +7,8 @@ import { DEFAULT_PORT } from '../common.js';
 export const agentHome = process.env.DEVBRIDGE_HOME || path.join(os.homedir(), '.devbridge');
 export const agentConfigFile = path.join(agentHome, 'agent.json');
 
-// base64url can start with "-", and `devbridge pair <ip> -abc…` then reads the
-// token as an option, so draw again until it doesn't.
+// base64url can start with "-", which a command line reads as an option, so
+// draw again until it doesn't.
 export function newToken() {
   let token;
   do token = crypto.randomBytes(24).toString('base64url');
@@ -21,8 +21,6 @@ export function newToken() {
 // - agentId: the Mac's identity, 16 random bytes in base64url (created at first start)
 // - adminToken: for the Mac-local /admin API, 24 random bytes (created at first start)
 // - bonjour: advertise with dns-sd (default true)
-// - token: the shared token. Kept on Macs upgraded from 0.6 for 0.7.x, never
-//   created on a fresh install, removed in 0.8 (devbridge-host token --revoke).
 // - extraPath (see readAgentConfigSafe)
 export function loadAgentConfig() {
   const file = agentConfigFile;
@@ -56,15 +54,6 @@ export function saveAgentConfig(cfg) {
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { mode: 0o600 });
   try { fs.chmodSync(tmp, 0o600); } catch { /* not on Windows */ }
   fs.renameSync(tmp, agentConfigFile);
-}
-
-// Deletes the shared token from agent.json. True when there was one.
-export function removeSharedToken() {
-  const cfg = readAgentConfigSafe();
-  if (!cfg.token) return false;
-  delete cfg.token;
-  saveAgentConfig(cfg);
-  return true;
 }
 
 // The Mac's name for pairing, /health and Bonjour: macinfo.computerName()

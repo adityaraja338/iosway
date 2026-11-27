@@ -50,7 +50,7 @@ pub enum Error {
     /// "The connection to the Mac closed before the run finished."
     RunLost,
     /// Bad command line (unknown option, missing argument, usage line).
-    /// Display: the message, e.g. "Usage: devbridge pair <mac-ip> <token> [--port 7878] [--force]".
+    /// Display: the message, e.g. "Usage: devbridge pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]".
     Usage(String),
     /// A local file or socket error. Display: the io error.
     Io(io::Error),
@@ -115,8 +115,7 @@ impl Error {
         }
     }
 
-    /// The agent's status for [`Error::Agent`], else None. Pairing uses it to
-    /// turn a 404 from /pair into `mac_too_old`.
+    /// The agent's status for [`Error::Agent`], else None.
     pub fn status(&self) -> Option<u16> {
         match self {
             Error::Agent { status, .. } => Some(*status),

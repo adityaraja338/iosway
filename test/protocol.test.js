@@ -1,6 +1,7 @@
 // The protocol range and its negotiation (docs/protocol.md, "Versioning"):
 // the agent serves clients of [MIN_CLIENT_PROTOCOL, PROTOCOL] and reports the
-// protocol it agrees on with each. A client that sends no header (0.6) counts as 1.
+// protocol it agrees on with each. A client that sends no header counts as 1,
+// below the range, so it is told to update.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { after, before, describe, test } from 'node:test';
@@ -8,35 +9,22 @@ import { WebSocket } from 'ws';
 import { MIN_CLIENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER, negotiateProtocol } from '../src/common.js';
 import { rawRequest, startTestAgent } from './helpers/agent.js';
 
-test('the constants: the agent speaks 1 to 2', () => {
+test('the constants: the agent speaks 2 only', () => {
   assert.equal(PROTOCOL, 2);
-  assert.equal(MIN_CLIENT_PROTOCOL, 1);
+  assert.equal(MIN_CLIENT_PROTOCOL, 2);
   assert.equal(PROTOCOL_HEADER, 'x-devbridge-protocol');
 });
 
-test('negotiation: no header is 1, otherwise min(header, PROTOCOL), below the range reports PROTOCOL', () => {
-  const table = [
-    [undefined, 1],
-    ['', 1],
-    ['1', 1],
-    ['2', 2],
-    [' 2 ', 2],
-    ['9', 2],
-    ['0', 2], // below MIN_CLIENT_PROTOCOL: the client is told to update
-    ['abc', 1], // malformed counts as missing
-    ['1.5', 1],
-    ['-1', 1],
-    [['2', '1'], 2], // a repeated header: the first
-  ];
-  for (const [header, want] of table) {
-    assert.equal(negotiateProtocol(header), want, `header ${JSON.stringify(header)}`);
+test('negotiation: min(header, max); missing, malformed or below the range reports max', () => {
+  // With one protocol, every client hears 2 (an older one is told to update).
+  for (const header of [undefined, '', '1', '2', ' 2 ', '9', '0', 'abc', '1.5', '-1', ['2', '1']]) {
+    assert.equal(negotiateProtocol(header), 2, `header ${JSON.stringify(header)}`);
   }
-  // DEVBRIDGE_FAKE_PROTOCOL=1: an agent that speaks protocol 1 only.
-  assert.equal(negotiateProtocol('2', { min: 1, max: 1 }), 1);
-  assert.equal(negotiateProtocol(undefined, { min: 1, max: 1 }), 1);
-  // 0.8, when protocol 1 is dropped: a header-less (0.6) client hears 3 and is told to update.
+  // A later range: protocol-2 clients keep 2, older ones hear 3.
   assert.equal(negotiateProtocol(undefined, { min: 2, max: 3 }), 3);
+  assert.equal(negotiateProtocol('1', { min: 2, max: 3 }), 3);
   assert.equal(negotiateProtocol('2', { min: 2, max: 3 }), 2);
+  assert.equal(negotiateProtocol(['3', '2'], { min: 2, max: 3 }), 3); // a repeated header: the first
 });
 
 describe('against a real agent', () => {
@@ -64,11 +52,11 @@ describe('against a real agent', () => {
 
   test('/health reports the negotiated protocol and the range', async () => {
     const none = await health();
-    assert.equal(none.protocol, 1); // a 0.6 client, or the Node client
-    assert.equal(none.protocolMin, 1);
+    assert.equal(none.protocol, 2); // a client too old to send the header: told to update
+    assert.equal(none.protocolMin, 2);
     assert.equal(none.protocolMax, 2);
     assert.equal(none.name, 'devbridge-host');
-    for (const [header, want] of [['1', 1], ['2', 2], ['9', 2], ['0', 2], ['x', 1]]) {
+    for (const [header, want] of [['1', 2], ['2', 2], ['9', 2], ['0', 2], ['x', 2]]) {
       assert.equal((await health({ [PROTOCOL_HEADER]: header })).protocol, want, `header ${header}`);
     }
   });
@@ -77,20 +65,9 @@ describe('against a real agent', () => {
     const cfg = await agent.pair();
     const node = await hello(cfg);
     assert.equal(node.t, 'hello');
-    assert.equal(node.protocol, 1);
+    assert.equal(node.protocol, 2);
     assert.equal((await hello(cfg, { [PROTOCOL_HEADER]: '2' })).protocol, 2);
     assert.equal((await hello(cfg, { [PROTOCOL_HEADER]: '7' })).protocol, 2);
-  });
-
-  test('DEVBRIDGE_FAKE_PROTOCOL=1 makes the agent a protocol-1 agent', async () => {
-    process.env.DEVBRIDGE_FAKE_PROTOCOL = '1';
-    try {
-      const h = await health({ [PROTOCOL_HEADER]: '2' });
-      assert.equal(h.protocol, 1);
-      assert.equal(h.protocolMax, 1);
-    } finally {
-      delete process.env.DEVBRIDGE_FAKE_PROTOCOL;
-    }
   });
 
   test('the W0 tunnel hooks: /tunnel/ports answers, /tunnel/data is refused', async () => {

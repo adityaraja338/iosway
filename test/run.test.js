@@ -24,7 +24,7 @@ async function syncAndRun(root, extra = {}) {
   const cng = detectCng(root);
   const { id } = await syncProject(cfg, root, { cng });
   agent.resetFakeCalls();
-  const events = await runEvents(agent.client, cfg, { project: id, metroUrl: metro.url, cng, ...extra });
+  const events = await runEvents(agent.client, cfg, { project: id, devServerUrl: metro.url, cng, ...extra });
   return { id, events, calls: agent.fakeCalls(), done: events.find((e) => e.t === 'done') };
 }
 

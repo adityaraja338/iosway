@@ -8,13 +8,13 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use crate::client::Client;
-use crate::config::{Config, ConfigStore, TokenKind};
+use crate::config::{Config, ConfigStore};
 use crate::discovery;
 use crate::error::Result;
 use crate::metro;
 use crate::sync::{detect_cng, find_project_root};
 use crate::types::{Health, HostCheck, HostDoctor, Info};
-use crate::version::{agent_protocol, protocol_problem, Features, PROTOCOL, VERSION};
+use crate::version::{agent_protocol, protocol_problem};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoctorOptions {
@@ -49,14 +49,11 @@ pub struct DoctorReport {
 /// is found (so the CLI prints progressively, as Node does) and returning them all.
 ///
 /// The checks and their exact text (`{…}` are values):
-/// 1. no config: Bad `Not paired with a Mac yet. Run: devbridge pair` (M3; Node
-///    still says `Not paired. Run "devbridge pair <mac-ip> <token>" (the Mac prints this command).`), stop.
+/// 1. no config: Bad `Not paired with a Mac yet. Run: devbridge pair`, stop.
 ///    Then `store.require()` (errors propagate), Ok `Paired with {host}:{port}`.
 /// 2. `GET /info`; error: Bad `{err}`, stop. Else Ok `Agent {version} on macOS {macos} ({arch})`.
 /// 3. `GET /health` (errors ignored): Bad `protocol_problem` (outside
-///    `[MIN_AGENT_PROTOCOL, PROTOCOL]`), or if the protocol is in that range but
-///    below PROTOCOL, Warn `Agent protocol {theirs}, this PC protocol {PROTOCOL}. Everything works except pairing with a code, the tunnel and devbridge reverse; update the Mac to {VERSION} when you can.`,
-///    else Ok `Protocol {theirs} on the Mac and on this PC`.
+///    `[MIN_AGENT_PROTOCOL, PROTOCOL]`), else Ok `Protocol {theirs} on the Mac and on this PC`.
 /// 4. Xcode: Ok `{xcode}` + `, Device Hub present` if deviceHub, else Bad
 ///    `Xcode not found. Install it and run: sudo xcode-select -s /Applications/Xcode.app`.
 /// 5. CocoaPods: Ok `CocoaPods {v}`, else Bad `CocoaPods not found on the Mac. Install it there with: devbridge-host setup`.
@@ -80,10 +77,7 @@ pub struct DoctorReport {
 /// 13. project from `cwd`: Ok `Project: {root} (prebuild mode, ios/ is generated on the Mac)` or
 ///     `Project: {root} (ios/ folder is synced from this PC)`; none: Warn
 ///     `Not inside a project folder, so project checks were skipped.`
-/// 14. (M3, Rust only) against a protocol-1 agent only Ok
-///     `Network: direct (the Mac runs devbridge {v}; update it on the Mac for the tunnel)`.
-///     Otherwise:
-///     - Ok `This PC has its own token`, or Warn `This PC still uses the Mac's shared token (switched on the next command)`
+/// 14. (M3, Rust only):
 ///     - with an agent id, `discovery::find`: Ok `Bonjour: found {macName} on this network`, or
 ///       Warn `Bonjour: {macName} isn't advertising on this network; pairing by address still works`
 ///     - `DEVBRIDGE_NETWORK=direct`: Ok `Network: direct (DEVBRIDGE_NETWORK=direct)`. Else Ok
@@ -133,9 +127,6 @@ pub async fn doctor(
         let theirs = agent_protocol(health);
         if let Some(problem) = protocol_problem(health) {
             out.bad(problem);
-        } else if theirs < i64::from(PROTOCOL) {
-            // In this PC's range ([MIN_AGENT_PROTOCOL, PROTOCOL]), but older.
-            out.warn(format!("Agent protocol {theirs}, this PC protocol {PROTOCOL}. Everything works except pairing with a code, the tunnel and devbridge reverse; update the Mac to {VERSION} when you can."));
         } else {
             out.ok(format!("Protocol {theirs} on the Mac and on this PC"));
         }
@@ -239,7 +230,7 @@ pub fn direct_from_env() -> Option<bool> {
     }
 }
 
-/// The M3 lines, after the checks above: the token, Bonjour, the network mode
+/// The M3 lines, after the checks above: Bonjour, the network mode
 /// (with the tunnel's state and a check of Metro through it), and
 /// Wake-on-LAN. The saved `wake` is refreshed from `/info` on the way.
 async fn connection_checks<F: FnMut(&DoctorLine)>(
@@ -251,23 +242,6 @@ async fn connection_checks<F: FnMut(&DoctorLine)>(
     metro_port: u16,
     out: &mut Lines<F>,
 ) -> Result<()> {
-    let features = health.map(Features::of).unwrap_or_default();
-    let version = health
-        .and_then(|h| h.version.clone())
-        .unwrap_or_else(|| info.version.clone());
-    if !features.own_tokens {
-        out.ok(format!(
-            "Network: direct (the Mac runs devbridge {version}; update it on the Mac for the tunnel)"
-        ));
-        return Ok(());
-    }
-
-    if cfg.token_kind == Some(TokenKind::Pc) {
-        out.ok("This PC has its own token");
-    } else {
-        out.warn("This PC still uses the Mac's shared token (switched on the next command)");
-    }
-
     let name = truthy(&cfg.mac_name)
         .or(truthy(&info.mac_name))
         .unwrap_or(&cfg.host)
@@ -347,8 +321,7 @@ async fn connection_checks<F: FnMut(&DoctorLine)>(
     Ok(())
 }
 
-/// `GET /doctor` on a 0.8 host (check `Features::host_doctor` first): the
-/// host's own checks as lines, mapped by [`host_lines`].
+/// `GET /doctor`: the host's own checks as lines, mapped by [`host_lines`].
 pub async fn host_checks(client: &Client) -> Result<Vec<DoctorLine>> {
     let r: HostDoctor = client.json(reqwest::Method::GET, "/doctor", None).await?;
     Ok(host_lines(&r.checks))

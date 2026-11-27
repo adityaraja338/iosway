@@ -38,10 +38,6 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// keep-alive closes them.
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// What an agent from before rotation, recording and the shared clipboard
-/// answers (404), explained. The window shows it as is.
-pub const OLD_AGENT: &str = "The devbridge agent on the Mac is too old for this. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash";
-
 /// The window's HTTP settings, with the config's headers as defaults:
 /// 3 s connect timeout, idle connections dropped after 3 s (before the agent's
 /// 5 s keep-alive closes them), TCP_NODELAY. Build a new client after the Mac is
@@ -208,8 +204,8 @@ impl Client {
         self.json(Method::GET, "/health", None).await
     }
 
-    /// `POST /pair {force}`. A 404 comes back as `Error::Agent{status: 404}`;
-    /// `pairing::pair` turns it into `mac_too_old`.
+    /// `POST /pair {force}` with this PC's own token: makes it the active PC
+    /// (`pair --force` takes the Mac over).
     pub async fn pair(&self, force: bool) -> Result<PairResponse> {
         self.json(Method::POST, "/pair", Some(json!({ "force": force })))
             .await
@@ -249,15 +245,14 @@ impl Client {
     /// the host, port and client id. Errors are [`Error::Agent`] with
     /// [`Error::code`] `wrong-code` (403, `details()["attemptsLeft"]`),
     /// `pairing-locked` (403), `pairing-closed` (403), `in-use` (409,
-    /// `details()["by"]`; resend with `force`), or a 404 from an agent before 0.7.
+    /// `details()["by"]`; resend with `force`).
     pub async fn pair_code(&self, code: &str, force: bool) -> Result<CodePairResponse> {
         let body = json!({ "code": code, "force": force });
         self.json(Method::POST, "/pair/code", Some(body)).await
     }
 
-    /// `POST /token/rotate`: this PC's own token. Called with the shared token, it
-    /// is the PC's first own token; with its own token, a new one (the old one
-    /// stays valid for 7 days). The caller saves it with `tokenKind: pc`.
+    /// `POST /token/rotate`: a new token for this PC (the old one stays valid
+    /// for 7 days). The caller saves it with `tokenKind: pc`.
     pub async fn rotate_token(&self) -> Result<RotateResponse> {
         self.json(Method::POST, "/token/rotate", None).await
     }
@@ -414,8 +409,7 @@ impl Client {
     }
 
     /// `POST /record {action: "start"|"stop", device}`. Start → Ok(None); stop →
-    /// the MP4 (timeout [`RECORD_STOP_TIMEOUT`]). A 404 is `Error::Agent{status: 404}`
-    /// (the window shows [`OLD_AGENT`]).
+    /// the MP4 (timeout [`RECORD_STOP_TIMEOUT`]).
     pub async fn record(&self, device: &str, start: bool) -> Result<Option<Vec<u8>>> {
         let body = json!({ "action": if start { "start" } else { "stop" }, "device": device });
         let timeout = if start {
@@ -429,14 +423,14 @@ impl Client {
         Ok(if start { None } else { Some(bytes) })
     }
 
-    /// `GET /pasteboard?device=` → the text. 404 as in [`Client::record`].
+    /// `GET /pasteboard?device=` → the text.
     pub async fn pasteboard_get(&self, device: &str) -> Result<String> {
         let path = format!("/pasteboard?device={}", encode_uri_component(device));
         let p: Pasteboard = self.json(Method::GET, &path, None).await?;
         Ok(p.text)
     }
 
-    /// `POST /pasteboard {device, text}`. 404 as in [`Client::record`].
+    /// `POST /pasteboard {device, text}`.
     pub async fn pasteboard_set(&self, device: &str, text: &str) -> Result<()> {
         self.post("/pasteboard", &json!({ "device": device, "text": text }))
             .await

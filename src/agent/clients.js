@@ -2,15 +2,12 @@
 //
 // ~/.devbridge/clients.json (0600):
 //   { version: 1, active: "<clientId>" | null,
-//     pcs: [ { id, name, via: "code" | "shared", tokenHash, prevTokenHash, prevValidUntil,
+//     pcs: [ { id, name, via: "code", tokenHash, prevTokenHash, prevValidUntil,
 //              tokenIssuedAt, pairedAt, lastSeenAt } ] }
 // - Up to 16 PCs. Only SHA-256 hashes (base64url) of their tokens are stored.
 // - The Mac works with one PC at a time, the active one. Another paired PC
 //   becomes the active one by itself when the active PC isn't connected;
 //   otherwise it gets 403 in-use (or takes over with POST /pair { force }).
-// - Migration: an existing client.json { id, name, pairedAt } (0.6) becomes one
-//   PC, via "shared", active. client.json is still written
-//   (the active PC), so an agent downgraded to 0.6 still knows its PC.
 //
 // "Connected": a PC is connected while it has a /session open (tracked here)
 // or a /tunnel control connection up. For the tunnel this module asks
@@ -22,7 +19,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HEARTBEAT_TIMEOUT_MS, PROTOCOL, PROTOCOL_HEADER, VERSION, heartbeat } from '../common.js';
+import { HEARTBEAT_TIMEOUT_MS, PROTOCOL, VERSION, heartbeat } from '../common.js';
 import * as awake from './awake.js';
 import { writeStatus } from './runtime.js';
 import { agentHome, newToken } from './state.js';
@@ -33,12 +30,10 @@ export const GRACE_MS = 7 * 24 * 60 * 60 * 1000; // a rotated token stays valid 
 export const TOUCH_MS = 60 * 1000; // lastSeenAt and name changes are written at most this often
 
 const FILE = path.join(agentHome, 'clients.json');
-const LEGACY_FILE = path.join(agentHome, 'client.json');
 const log = (msg) => console.log(`[${new Date().toISOString()}] clients: ${msg}`);
 
 export const UNPAIRED_REASON = 'This PC was unpaired on the Mac. Pair again: devbridge pair';
 const NOT_PAIRED = 'This PC isn\'t paired with this Mac. Pair again: devbridge pair';
-const PAIRS_WITH_CODE = 'This Mac pairs with a code now. Install devbridge 0.8 on this PC and run devbridge pair.';
 const OTHER_PCS_TOKEN = 'This token belongs to another PC. Pair again: devbridge pair';
 const OLD_PC = 'This PC runs an older devbridge. Update devbridge on this PC and run "devbridge pair" again.';
 
@@ -73,7 +68,7 @@ function cleanRecord(pc) {
   return {
     id: String(pc.id),
     name: String(pc.name || 'another PC'),
-    via: pc.via === 'code' ? 'code' : 'shared',
+    via: 'code', // ponytail: the only way to pair since 0.8
     tokenHash: pc.tokenHash || null,
     prevTokenHash: pc.prevTokenHash || null,
     prevValidUntil: pc.prevValidUntil || null,
@@ -83,21 +78,15 @@ function cleanRecord(pc) {
   };
 }
 
-// clients.json as it is on disk, migrated from client.json if there is none.
-// { db, migrated }; `db` is { version, active, pcs }.
+// clients.json as it is on disk: { db }, `db` being { version, active, pcs }.
 export function readDb() {
   const raw = readJson(FILE);
   if (raw && Array.isArray(raw.pcs)) {
     const pcs = raw.pcs.filter((pc) => pc && typeof pc.id === 'string').map(cleanRecord).slice(0, MAX_PCS);
     const active = pcs.some((pc) => pc.id === raw.active) ? raw.active : null;
-    return { db: { version: 1, active, pcs }, migrated: false };
+    return { db: { version: 1, active, pcs } };
   }
-  const legacy = readJson(LEGACY_FILE);
-  if (legacy && typeof legacy.id === 'string') {
-    const pc = cleanRecord({ id: legacy.id, name: legacy.name, via: 'shared', pairedAt: legacy.pairedAt });
-    return { db: { version: 1, active: pc.id, pcs: [pc] }, migrated: true };
-  }
-  return { db: { version: 1, active: null, pcs: [] }, migrated: false };
+  return { db: { version: 1, active: null, pcs: [] } };
 }
 
 function writeFileAtomic(file, text) {
@@ -107,30 +96,12 @@ function writeFileAtomic(file, text) {
   fs.renameSync(tmp, file);
 }
 
-// Writes clients.json and the 0.6 mirror, client.json (the active PC's
-// { id, name, pairedAt }, or no file when there is no active PC).
 export function writeDb(d) {
   fs.mkdirSync(agentHome, { recursive: true });
   writeFileAtomic(FILE, JSON.stringify(d, null, 2));
-  const active = d.pcs.find((pc) => pc.id === d.active);
-  if (active) writeFileAtomic(LEGACY_FILE, JSON.stringify({ id: active.id, name: active.name, pairedAt: active.pairedAt }, null, 2));
-  else fs.rmSync(LEGACY_FILE, { force: true });
 }
 
-let db;
-let migrationNote = null; // logged by the agent at start (a devbridge-host command stays quiet)
-{
-  const { db: loaded, migrated } = readDb();
-  db = loaded;
-  if (migrated) {
-    try {
-      writeDb(db);
-      migrationNote = `moved the paired PC (${db.pcs[0].name}) from client.json to clients.json`;
-    } catch (err) {
-      console.error(`Could not write ${FILE}: ${err.message}`);
-    }
-  }
-}
+let { db } = readDb();
 
 let dirty = false;
 let lastWrite = 0;
@@ -181,8 +152,6 @@ const activeRecord = () => find(db.active);
 let serving = false;
 export function startServing() {
   serving = true;
-  if (migrationNote) log(migrationNote);
-  migrationNote = null;
 }
 
 // ---- connections, per PC -----------------------------------------------------
@@ -337,15 +306,12 @@ function recordForToken(token) {
 
 // Steps 4 to 6 of the order of checks (docs/protocol.md): the bearer token,
 // then the client id. Returns { client: { id, name, via }, record, via }, where
-// `via` is "pc" (the PC's own token; the 0.6 shared token went in 0.8).
+// `via` is "pc" (the PC's own token, the only kind).
 // Throws an HttpError (401, or 403 other-client).
 export function authenticate(req) {
   const token = bearer(req);
   const record = token ? recordForToken(token) : null;
-  if (!record) {
-    const oldClient = req.headers[PROTOCOL_HEADER] === undefined;
-    throw new HttpError(401, oldClient ? PAIRS_WITH_CODE : NOT_PAIRED);
-  }
+  if (!record) throw new HttpError(401, NOT_PAIRED);
   const via = 'pc';
   const header = clientOf(req);
   if (!header) throw new HttpError(403, OLD_PC, { code: 'other-client' });
@@ -369,14 +335,14 @@ function tooMany() {
 // Whether `id` could get a record (it has one, or there is room).
 export const canPair = (id) => Boolean(find(id)) || db.pcs.length < MAX_PCS;
 
-function ensureRecord(client, via) {
+function ensureRecord(client) {
   let rec = find(client.id);
   if (rec) {
     if (client.name && client.name !== 'another PC') rec.name = client.name;
     return rec;
   }
   if (db.pcs.length >= MAX_PCS) throw tooMany();
-  rec = cleanRecord({ id: client.id, name: client.name, via, pairedAt: iso(), lastSeenAt: iso() });
+  rec = cleanRecord({ id: client.id, name: client.name, pairedAt: iso(), lastSeenAt: iso() });
   db.pcs.push(rec);
   return rec;
 }
@@ -416,43 +382,35 @@ function inUse(name) {
 // - The active PC goes through.
 // - Another paired PC becomes the active one if the active PC isn't connected;
 //   else 403 in-use.
-// - A PC on the shared token without a record gets one (via "shared") and is
-//   then admitted the same way (docs/plans/m3-connect.md 2.3, step 8): the
-//   shared token already lets it take the Mac with POST /pair, so switching
-//   to it while the active PC is idle gives it nothing new. 0.6 PCs and the
-//   Node client thus follow the same rule as 0.7 PCs.
 export function admit(client) {
-  if (!client) throw new HttpError(403, OLD_PC, { code: 'other-client' });
   const active = activeRecord();
   if (!active) {
-    activate(ensureRecord(client, client.via || 'shared'), 'paired with');
+    activate(ensureRecord(client), 'paired with');
     save();
     return;
   }
   if (active.id === client.id) return;
   if (isConnected(active.id)) throw inUse(active.name);
-  activate(ensureRecord(client, client.via || 'shared'), 'switched to');
+  activate(ensureRecord(client), 'switched to');
   save();
 }
 
 // POST /pair: makes `client` the active PC. 409 in-use while another PC is
 // connected, unless `force`. Returns { previous: name | null }.
-export function claim(client, { force = false, via = client.via || 'shared' } = {}) {
+export function claim(client, { force = false } = {}) {
   const by = inUseBy(client.id);
   if (by && !force) {
     throw new HttpError(409, `This Mac is in use by ${by} right now. Pair again with --force to take it over.`, { code: 'in-use', by });
   }
-  const rec = ensureRecord(client, via);
+  const rec = ensureRecord(client);
   const previous = activate(rec, 'paired with');
   save();
   return { previous: previous?.name || null };
 }
 
-// A new own token for `client` (made the record's only token). `via` is
-// recorded as how it paired when "code". Returns { token, issuedAt }.
-export function issueToken(client, via = 'code') {
-  const rec = ensureRecord(client, via);
-  if (via === 'code') rec.via = 'code';
+// A new own token for `client` (made the record's only token). Returns { token, issuedAt }.
+export function issueToken(client) {
+  const rec = ensureRecord(client);
   const token = newToken();
   rec.tokenHash = hashToken(token);
   rec.prevTokenHash = null;
@@ -466,9 +424,9 @@ export function issueToken(client, via = 'code') {
 // active PC (the one it replaces gets 4003). { token, issuedAt, previous }.
 export function pairWithCode(client) {
   if (!canPair(client.id)) throw tooMany();
-  const rec = ensureRecord(client, 'code');
+  const rec = ensureRecord(client);
   rec.pairedAt = iso();
-  const issued = issueToken(client, 'code');
+  const issued = issueToken(client);
   const previous = activate(rec, 'paired with');
   save();
   return { ...issued, previous: previous?.name || null };

@@ -23,7 +23,6 @@ On this computer (inside your project):
   devbridge pair <mac-ip>           The same, for the Mac at this address
       --code <digits>               Give the code here instead of typing it
       --force                       Take the Mac over even if another PC is using it
-  devbridge pair <mac-ip> <token>   Pair with the Mac's shared token (devbridge 0.6 Macs)
   devbridge unpair                  Forget the Mac, on this PC and on the Mac
   devbridge doctor                  Check the Mac, Metro and the network
   devbridge devices                 List iOS simulators on the Mac

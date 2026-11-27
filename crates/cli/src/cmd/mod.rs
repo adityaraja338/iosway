@@ -6,7 +6,6 @@
 pub mod devices;
 pub mod doctor;
 pub mod logs;
-pub mod mac;
 pub mod pair;
 pub mod reverse;
 pub mod run;
@@ -44,7 +43,7 @@ pub(crate) fn port_arg(value: Option<&str>, name: &str, default: u16) -> Result<
 
 /// `pairing::ensure_ready`, which every command that talks to the Mac calls
 /// instead of `store.require()`: it re-finds a moved Mac, wakes a sleeping one
-/// and swaps a shared token for this PC's own. Its notes are printed dim.
+/// and rotates this PC's token when due. Its notes are printed dim.
 pub(crate) async fn ready(store: &ConfigStore) -> Result<Config> {
     devbridge_core::pairing::ensure_ready(store, |note| {
         println!("{}", out::dim(note.message()));

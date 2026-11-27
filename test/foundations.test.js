@@ -33,7 +33,7 @@ before(async () => {
   fs.writeFileSync(path.join(fakes, 'broken.js'), 'process.exit(3);\n');
   // A real (non-fake) executable on PATH, for which()'s PATH scan.
   fs.writeFileSync(path.join(bin, 'plaintool'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(home, 'agent.json'), JSON.stringify({ token: 't', port: 1, extraPath: ['/x/c', '/x/b'] }));
+  fs.writeFileSync(path.join(home, 'agent.json'), JSON.stringify({ port: 1, extraPath: ['/x/c', '/x/b'] }));
   // Modules read these once at import.
   Object.assign(process.env, {
     DEVBRIDGE_HOME: home,
@@ -50,7 +50,7 @@ before(async () => {
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }));
 
 const writeConfig = (extraPath) => {
-  fs.writeFileSync(path.join(home, 'agent.json'), JSON.stringify({ token: 't', port: 1, extraPath }));
+  fs.writeFileSync(path.join(home, 'agent.json'), JSON.stringify({ port: 1, extraPath }));
 };
 
 test('agentEnv puts the extra folders first, in order, without duplicates', () => {

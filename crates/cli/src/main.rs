@@ -65,7 +65,6 @@ fn dispatch(argv: Vec<String>) -> Result<i32> {
     let cmd = it.next().unwrap_or_default();
     let rest: Vec<String> = it.collect();
     match cmd.as_str() {
-        "agent" | "install-agent" | "uninstall-agent" | "token" => cmd::mac::run(&cmd, &rest),
         "pair" => block_on(cmd::pair::run(rest)),
         "unpair" => block_on(cmd::unpair::run(rest)),
         "reverse" => block_on(cmd::reverse::run(rest)),

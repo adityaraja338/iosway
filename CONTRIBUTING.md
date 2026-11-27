@@ -68,7 +68,6 @@ These environment variables exist for tests. Don't rely on them in real use.
 | `DEVBRIDGE_TUNNEL_PENDING_MS` | Agent (`tunnel.js`) | How long an accepted connection waits for the PC's data stream (default 5000) |
 | `DEVBRIDGE_TUNNEL_GRACE_MS` | Agent (`tunnel.js`) | How long the tunnel's listeners stay up after the PC's control connection is lost (default 10000) |
 | `DEVBRIDGE_PAIRING_MS` | Agent (`pairing.js`) | How long a pairing code lasts, in ms (default 2 minutes) |
-| `DEVBRIDGE_FAKE_PROTOCOL` | Agent (`server.js`, `bonjour.js`) | `1` makes the agent speak protocol 1 only, like a 0.6 agent |
 | `DEVBRIDGE_BONJOUR` | Agent (`bonjour.js`) | `0` (or `false`, `off`, `no`) turns Bonjour off, like agent.json `"bonjour": false`. Also for users |
 | `DEVBRIDGE_HOME` | Agent | The agent's data folder instead of `~/.devbridge` |
 | `DEVBRIDGE_CLIENT_HOME` | Rust core, `test/client/` | The PC's config folder instead of `%APPDATA%\devbridge` (Windows) or `~/.config/devbridge` |

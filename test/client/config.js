@@ -33,7 +33,7 @@ export function newClientId() {
 
 export function requireConfig() {
   const cfg = loadConfig();
-  if (!cfg?.host || !cfg?.token) throw new Error('Not paired with a Mac yet. Run: devbridge pair <mac-ip> <token>');
+  if (!cfg?.host || !cfg?.token) throw new Error('Not paired with a Mac yet. Run: devbridge pair');
   if (!cfg.clientId) {
     cfg.clientId = newClientId();
     saveConfig(cfg);

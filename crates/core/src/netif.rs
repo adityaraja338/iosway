@@ -161,7 +161,7 @@ pub fn candidates_for(mac: Ipv4Addr) -> Vec<Ipv4Addr> {
 }
 
 /// The PC address on the interface that reaches the Mac at `mac` (the first of
-/// [`candidates_for`]), for direct mode's `metroUrl`. None when this PC has no
+/// [`candidates_for`]), for direct mode's `devServerUrl`. None when this PC has no
 /// usable IPv4 address.
 pub fn address_for(mac: Ipv4Addr) -> Option<Ipv4Addr> {
     candidates_for(mac).into_iter().next()

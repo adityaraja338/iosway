@@ -11,7 +11,7 @@
 // "registered", "failed" (it exited, couldn't start, or the name was taken; it
 // stays "failed" through the retries until a registration succeeds) or "off".
 import readline from 'node:readline';
-import { MIN_CLIENT_PROTOCOL, PROTOCOL, VERSION } from '../common.js';
+import { PROTOCOL, VERSION } from '../common.js';
 import { spawnTool } from './exec.js';
 import { computerName } from './macinfo.js';
 import { writeStatus } from './runtime.js';
@@ -39,13 +39,6 @@ export function disabled() {
   return readAgentConfigSafe().bonjour === false;
 }
 
-// The protocol the TXT record advertises: the agent's newest (protocolMax),
-// lowered by the test-only DEVBRIDGE_FAKE_PROTOCOL as /health does.
-function protocolMax() {
-  const fake = Number(process.env.DEVBRIDGE_FAKE_PROTOCOL);
-  return Number.isInteger(fake) && fake >= MIN_CLIENT_PROTOCOL && fake < PROTOCOL ? fake : PROTOCOL;
-}
-
 // A TXT string is at most 255 bytes, a DNS label (the service name) 63.
 function clip(text, maxBytes) {
   let s = String(text);
@@ -59,7 +52,7 @@ export function registerArgs({ port, agentId, macName }) {
   const txt = [
     ...(agentId ? [`id=${agentId}`] : []),
     `name=${name}`,
-    `proto=${protocolMax()}`,
+    `proto=${PROTOCOL}`,
     `port=${port}`,
     `ver=${VERSION}`,
   ].map((kv) => clip(kv, 255));

@@ -3,24 +3,13 @@ import net from 'node:net';
 import os from 'node:os';
 import { VERSION } from '../../src/common.js';
 
-// The protocol this (deprecated) Node client speaks. It sends no
-// x-devbridge-protocol header, so a 0.7 agent treats it as protocol 1, exactly
-// like a 0.6 client; it never gets the M3 features (code pairing, the tunnel,
-// reverse). PROTOCOL in common.js is the agent's.
-export const CLIENT_PROTOCOL = 1;
+// The protocol this test client speaks (PROTOCOL in common.js is the agent's).
+const CLIENT_PROTOCOL = 2;
 
-// The protocol an agent reports in /health or the session hello. Agents from
-// before versioning report none and count as 0.
-export const agentProtocol = (msg) => (Number.isInteger(msg.protocol) ? msg.protocol : 0);
-export const macTooOld = (msg) => `The Mac runs devbridge ${msg.version} (protocol ${agentProtocol(msg)}). Update it on the Mac: brew upgrade devbridge-host && brew services restart devbridge-host`;
-const pcTooOld = (msg) => `This PC runs devbridge ${VERSION} but the Mac expects protocol ${agentProtocol(msg)}. Update devbridge on this PC.`;
-
-// Null when this PC can work with the agent. Protocol 0 agents are still used
-// for what they support; a missing endpoint is reported where it's hit.
+// Null when this PC can work with the agent, else what to update.
 export function protocolProblem(msg) {
-  const theirs = agentProtocol(msg);
-  if (theirs === CLIENT_PROTOCOL || theirs === 0) return null;
-  return theirs < CLIENT_PROTOCOL ? macTooOld(msg) : pcTooOld(msg);
+  if (msg.protocol === CLIENT_PROTOCOL) return null;
+  return `This PC runs devbridge ${VERSION} but the Mac speaks protocol ${msg.protocol}. Update devbridge.`;
 }
 
 // Sent with every request: the token, and which PC this is.
@@ -29,6 +18,7 @@ export function agentHeaders(cfg) {
     authorization: `Bearer ${cfg.token}`,
     'x-devbridge-client': cfg.clientId || '',
     'x-devbridge-client-name': os.hostname().replace(/[^\x20-\x7e]/g, '') || 'PC',
+    'x-devbridge-protocol': String(CLIENT_PROTOCOL),
   };
 }
 
@@ -72,21 +62,9 @@ export async function requestJson(cfg, method, pathname, opts) {
   return data;
 }
 
-// What "devbridge pair" means for this CLI, which can't pair with a code (M3).
-const CODE_PAIRING = 'This Node CLI can\'t pair with a code. Install devbridge.exe and run devbridge pair: https://github.com/adityaraja338/devbridge#2-install-devbridge-on-windows';
-const SHARED_PAIRING = 'With this Node CLI: devbridge pair <mac-ip> <token> [--force] (devbridge-host token on the Mac prints the token).';
-
-// The agent's 0.7 refusals tell the PC to run "devbridge pair", which is
-// devbridge.exe's pairing (with a code). Says what that means for this CLI.
-export function withPairHint(msg) {
-  if (!/\bdevbridge pair\b/.test(msg || '')) return msg;
-  const hint = /pairs with a code/.test(msg) ? CODE_PAIRING : SHARED_PAIRING;
-  return `${msg}\n  ${hint}`;
-}
-
 // An agent error answer ({ error, code, tail, ... }) as an Error.
 export function agentError(statusCode, data = {}) {
-  const err = new Error(withPairHint(data.error || `HTTP ${statusCode}`));
+  const err = new Error(data.error || `HTTP ${statusCode}`);
   err.statusCode = statusCode;
   err.code = data.code;
   err.tail = data.tail;

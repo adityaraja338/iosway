@@ -8,8 +8,7 @@ and this file needs fixing. (The Node client, `src/cli.js`, was removed in 0.8.
 Its `src/client/` now lives in `test/client/` as a test driver.)
 
 Protocol version described here: **2** (devbridge 0.8.0; protocol 2 came with
-0.7.0), which also serves protocol-1 clients (devbridge 0.4.0 through 0.6.2)
-that have their own token. Items marked **(0.7)** are new in protocol 2. Items
+0.7.0), the only one 0.8 speaks. Items marked **(0.7)** are new in protocol 2. Items
 marked **(0.8)** are additions in 0.8 that need no protocol bump (see
 `features`). Items marked **(unverified)** are read from the code but not
 confirmed against a real Mac.
@@ -48,25 +47,16 @@ Every request and WebSocket upgrade, except `GET /health`, `POST /pair/code`
 | `authorization` | `Bearer <token>`: this PC's own token, 24 random bytes, base64url. See Tokens. |
 | `x-devbridge-client` | This PC's client id: `^[A-Za-z0-9_-]{8,64}$`. Generated once per PC and saved in the PC's config.json as `clientId`: 16 random bytes in base64url, 22 characters (`new_client_id()` in the Rust core). config.json is in `%APPDATA%\devbridge` on Windows and `~/.config/devbridge` on macOS and Linux (`DEVBRIDGE_CLIENT_HOME` overrides it; `crates/core/src/config.rs`). It is the folder the Node client used, so a PC that ran it is the same PC to the agent. |
 | `x-devbridge-client-name` | A display name: the hostname, with characters outside printable ASCII removed (`PC` if nothing is left). The agent strips other characters, cuts it to 80 and uses `another PC` if it's empty. |
-| `x-devbridge-protocol` | **(0.7)** The newest protocol the client speaks, as a decimal integer (`2` from `devbridge` and the window). Sent with every request and upgrade, `GET /health` included. Clients before 0.7 (and the old Node client) send none, which means protocol 1. See Versioning. |
+| `x-devbridge-protocol` | **(0.7)** The newest protocol the client speaks, as a decimal integer (`2` from `devbridge` and the window). Sent with every request and upgrade, `GET /health` included. A missing header means protocol 1, which 0.8 no longer serves. See Versioning. |
 
 ### Tokens
 
 - **Own tokens (0.7).** The agent issues each PC its own token (code pairing,
   or `POST /token/rotate`) and stores only its SHA-256 (base64url) in
   `~/.devbridge/clients.json` (mode 0600). The PC saves it as config.json
-  `token` with `tokenKind: "pc"` and `tokenIssuedAt`. Since 0.8 these are the
-  only tokens the agent accepts.
-- **The shared token (removed in 0.8).** Up to 0.7 a Mac upgraded from 0.6 had
-  one token for every PC, agent.json `token`. A 0.8 agent deletes a leftover
-  one from agent.json at start (and logs
-  `Removed the devbridge 0.6 shared token: PCs that used it pair again with a code.`).
-  `devbridge-host token` only says it was removed and exits 1. The Rust client
-  still pairs with a shared token (`devbridge pair <mac-ip> <token>`), but only
-  for older Macs (0.6 and 0.7 hosts); against a 0.7 host it then swaps it for
-  its own token (`POST /token/rotate`) and says
-  `This PC now has its own token for the Mac.`
-- **Rotation.** A protocol-2 client rotates its own token when it is more than
+  `token` with `tokenKind: "pc"` and `tokenIssuedAt`. These are the only
+  tokens (0.6's shared token is gone since 0.8).
+- **Rotation.** The client rotates its own token when it is more than
   30 days old (or its issue time is missing). The previous token stays valid
   for 7 days (`prevTokenHash`, until `prevValidUntil`), so the window, the CLI
   and the tunnel helper, which reload config.json at different times, don't race.
@@ -78,11 +68,6 @@ Every request and WebSocket upgrade, except `GET /health`, `POST /pair/code`
 The Mac remembers up to **16** paired PCs and works with **one at a time**, the
 *active* PC. Pairing a 17th is refused with 403
 `{ "code": "too-many-pcs", "error": "This Mac already has 16 paired PCs. Unpair one on the Mac first: devbridge-host pcs, then devbridge-host unpair <name>." }`.
-Before 0.7 the Mac remembered one PC in `~/.devbridge/client.json`
-`{ id, name, pairedAt }`. The agent migrates that file into `clients.json`
-(one PC, `via: "shared"`, active, no token) and still writes `client.json`
-(`{id,name,pairedAt}` of the active PC, or no file when there is none), so a
-downgrade to 0.6 still knows its PC.
 
 `clients.json`:
 
@@ -93,10 +78,7 @@ downgrade to 0.6 still knows its PC.
              "pairedAt": "…", "lastSeenAt": "…" } ] }
 ```
 
-`via` is how the PC first paired: `code`, or `shared` for a record migrated
-from a 0.6 `client.json` or made while a 0.7 agent accepted the shared token.
-A `shared` record has `tokenHash: null`, so since 0.8 it can't authenticate:
-that PC pairs again with a code. `devbridge-host pcs` shows it as `no token`.
+`via` is how the PC first paired: always `code` since 0.8.
 `lastSeenAt` and name changes are written at most once a minute.
 
 A PC is **connected** while it has a `/session` open or its `/tunnel` control
@@ -134,9 +116,7 @@ and its other connections are destroyed about 300 ms later.
 4. **The bearer token:** its SHA-256 is looked up in `clients.json`, against
    each PC's `tokenHash`, and `prevTokenHash` while its grace hasn't run out. A
    match is that PC (`via: "pc"`, the only value since 0.8). Otherwise
-   **401**: `{ "error": "This PC isn't paired with this Mac. Pair again: devbridge pair" }`,
-   or, for a request without `x-devbridge-protocol` (a client before 0.7),
-   `This Mac pairs with a code now. Install devbridge 0.8 on this PC and run devbridge pair.`
+   **401**: `{ "error": "This PC isn't paired with this Mac. Pair again: devbridge pair" }`.
 5. A missing or malformed `x-devbridge-client`: **403**
    `{ "code": "other-client", "error": "This PC runs an older devbridge. Update devbridge on this PC and run \"devbridge pair\" again." }`.
 6. An `x-devbridge-client` other than the token's PC:
@@ -151,12 +131,6 @@ and its other connections are destroyed about 300 ms later.
 
 Upgrades (`/session`, `/live`, `/tunnel`, `/tunnel/data`) go through steps 4–6
 and 8; refusals stay bare HTTP responses (see Upgrade refusals).
-
-**0.7 agents** also accepted the shared token at step 4 (`via: "shared"`, the
-PC taken from `x-devbridge-client`), and said `Install devbridge 0.7` in the
-401 above. **Agents before 0.7** check: the token (401 `Bad or missing token. Pair again with "devbridge pair".`),
-then `POST /pair` (400 without a client id), then the client id (403
-`other-client`), then the route.
 
 ### Close codes
 
@@ -218,7 +192,7 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 | `GET /probe?url=` | An `http://` or `https://` URL the Mac should fetch (3 s timeout). Used to check that the Mac reaches Metro. | `{ "ok", "status", "body" }` (body cut to 200 chars), or `{ "ok": false, "error" }`. Always 200 once the URL is accepted. |
 | `POST /sync/manifest` | `{ "project": id, "files": { "<rel path>": "<sha1 hex>" } }` (64 MiB limit). | `{ "need": ["<rel path>", ...], "deleted": n }`. See Sync. |
 | `POST /sync/upload?project=` | Body: a gzip tar of the files in `need`. The client sends `content-type: application/gzip`; the agent doesn't check it. | `{ "ok": true, "files": n }` (n = number of paths that were pending). |
-| `POST /run` | `{ "project", "device"?, "devServerUrl"?, "recipe"?, "rebuild"?: false, "clean"?: false, "cng"?: true, "showUI"?: false }`. `devServerUrl` is where the PC's dev server (Metro) is; `metroUrl` is still accepted as an older name for it, and is what the client sends. `recipe` picks the framework recipe by id (`expo`); without it the agent detects one. | 200 with an NDJSON stream; see Run events. 400 if the project id is invalid, it was never synced, `recipe` is unknown, or no recipe matches the project; 409 if busy. |
+| `POST /run` | `{ "project", "device"?, "devServerUrl"?, "recipe"?, "rebuild"?: false, "clean"?: false, "cng"?: true, "showUI"?: false }`. `devServerUrl` is where the PC's dev server (Metro) is. `recipe` picks the framework recipe by id (`expo`); without it the agent detects one. | 200 with an NDJSON stream; see Run events. 400 if the project id is invalid, it was never synced, `recipe` is unknown, or no recipe matches the project; 409 if busy. |
 | `POST /sim` | `{ "action", "device"?, "value"?, "project"?, "bundleId"? }`. See the action table. | `{ "ok": true, "device": device }`; rotations add `"rotation": { from, to, reported, via, errors }`. |
 | `GET /screenshot?device=` | | `image/png` bytes. |
 | `GET /pasteboard?device=` | | `{ "text": "..." }` |
@@ -230,7 +204,7 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 | `POST /input` | Fallback-view input, `{ "device"?, "kind", ... }` (64 KiB limit). See the input table. Sent through idb_companion's HID service (started if needed); a bad event is a 400. | `{ "ok": true }`. Events for one device run in order. |
 | `POST /pair/code` | **(0.7)** No bearer token; needs a valid `x-devbridge-client` (else 400). `{ "code": "123456", "force"?: true }` (64 KiB limit; spaces and dashes in `code` are stripped). See Pairing by code. | `{ "ok": true, "token", "agentId", "macName", "previous": "<old PC name>" \| null, "active": true }` |
 | `DELETE /pair` | **(0.7)** | `{ "ok": true }`. Removes this PC's record and token, and closes its connections with 4001. Agents before 0.7 answer 404. |
-| `POST /token/rotate` | **(0.7)** No body. Needs the PC's own token. | `{ "token", "agentId", "macName", "issuedAt" }`: a new token; the old one stays valid for 7 days. (0.7 agents also gave a PC on the shared token its first own token here, or 409 `has-own-token` if it already had one.) |
+| `POST /token/rotate` | **(0.7)** No body. Needs the PC's own token. | `{ "token", "agentId", "macName", "issuedAt" }`: a new token; the old one stays valid for 7 days. |
 | `GET /tunnel/ports` | **(0.7)** | `{ "connected": bool, "ports": [ { "port", "pcPort", "macPort", "listening": bool, "error"?, "connections" } ] }` for this PC. `connected` is whether its `/tunnel` is up (false during the grace); `connections` counts the port's waiting and open streams; `error` is there when `listening` is false. With no tunnel: `{ "connected": false, "ports": [] }`. |
 | `GET /tunnel/data?id=` | **(0.7)** An upgrade (`Upgrade: devbridge-tcp`), not a plain request. See Tunnel. | `101`, then raw bytes. |
 
@@ -321,7 +295,7 @@ Clients should ignore unknown `t` values and unknown fields.
 
 **Tunnel mode (0.7).** `devbridge run ios` against a protocol-2 agent uses the
 tunnel unless told not to (`--direct`, `--metro-host`, or
-`DEVBRIDGE_NETWORK=direct`). It sends `metroUrl: "http://localhost:<macPort>"`
+`DEVBRIDGE_NETWORK=direct`). It sends `devServerUrl: "http://localhost:<macPort>"`
 once the Mac listens on the Metro port (see Tunnel), so the app on the
 simulator reaches Metro through the Mac's loopback. In direct mode it sends
 `http://<pc-address>:<port>`, as before 0.7. The recipe checks Metro
@@ -469,17 +443,11 @@ Anyone on the LAN can burn the 3 tries; that only closes the window, and the
 user opens a new one. The odds of guessing are 3 in 10⁶ per window.
 
 **The PC side** (`pairing::pair_with_code`): `GET /health` first (with
-`x-devbridge-protocol`). A protocol-1 agent can't pair by code: the client says
-`The Mac runs devbridge <v>, which pairs with a token. Update it on the Mac (curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash), or pair with: devbridge pair <mac-ip> <token> (devbridge-host token on the Mac prints it).`
-After `POST /pair/code` it saves config.json with `host`, `port`, `token`,
+`x-devbridge-protocol`); an agent of another protocol is refused as in
+Versioning. After `POST /pair/code` it saves config.json with `host`, `port`, `token`,
 `tokenKind: "pc"`, `tokenIssuedAt`, `agentId`, `macName` and `wake` (from
 `GET /info`), keeping `clientId`. On `in-use` it asks whether to take the Mac
 over and resends with `force: true`.
-
-**The shared-token path**, for older Macs only (0.6 and 0.7 hosts; a 0.8 host
-has no shared token): `devbridge pair <ip> <token>` does `POST /pair` with the
-shared token, and against a 0.7 host then swaps it for its own token with
-`POST /token/rotate`.
 
 **Taking over without a code:** a PC that already has its own token takes the
 Mac over with `POST /pair { force: true }` (`devbridge pair --force` with no
@@ -716,39 +684,31 @@ with the shared token in 0.8.
 
 ## Versioning
 
-- **The range rule (0.7):** an agent serves clients of protocol
+- **The range rule:** an agent serves clients of protocol
   `[MIN_CLIENT_PROTOCOL, PROTOCOL]` (`src/common.js`), and a client works with
   agents of protocol `[MIN_AGENT_PROTOCOL, PROTOCOL]`
-  (`crates/core/src/version.rs`). Each release keeps the previous protocol. In
-  0.7 and 0.8: `PROTOCOL = 2`, `MIN_CLIENT_PROTOCOL = 1`, `MIN_AGENT_PROTOCOL = 1`.
-  `test/version.test.js` checks that the two copies of `PROTOCOL` and
-  `MIN_CLIENT_PROTOCOL` are equal; `desktop/src/core/net.rs` re-exports the core's.
-- **Negotiation:** a protocol-2 client sends `x-devbridge-protocol: <its
-  PROTOCOL>` with every request and upgrade. The agent works out `p`:
-  - header missing (or not a decimal integer): `p = 1`, since every client
-    before 0.7 is protocol 1;
+  (`crates/core/src/version.rs`). In 0.8 all three are 2: protocol 1 (0.6 and
+  older) went in 0.8. `test/version.test.js` checks that the two copies of
+  `PROTOCOL` and `MIN_CLIENT_PROTOCOL` are equal; `desktop/src/core/net.rs`
+  re-exports the core's.
+- **Negotiation:** the client sends `x-devbridge-protocol: <its PROTOCOL>` with
+  every request and upgrade. The agent works out `p`:
+  - header missing (or not a decimal integer): `p = 1`;
   - otherwise `p = min(header, PROTOCOL)`;
   - if `p < MIN_CLIENT_PROTOCOL`, it reports `PROTOCOL` instead, so the client
     says "update this PC".
 
   It reports `protocol: p` in `GET /health` and in the hellos of `/session` and
   `/tunnel`, plus `protocolMin` and `protocolMax` (its range) in `/health`.
-  `DEVBRIDGE_FAKE_PROTOCOL=1` (tests only) makes an agent's range `[1, 1]`.
 - **The client's check** (`protocol_problem`) on the reported `protocol`:
-  - in `[MIN_AGENT_PROTOCOL, PROTOCOL]`: fine. What the agent can do follows
-    from it (`Features`): code pairing, own tokens, the tunnel and `reverse`
-    need protocol 2; **(0.8)** `GET /doctor` comes from `/health` `features`;
-  - below (including 0 or missing: agents from 0.4.0 and older, dropped in
-    0.7): `The Mac runs devbridge <X> (protocol <N>). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash`;
+  - in `[MIN_AGENT_PROTOCOL, PROTOCOL]`: fine. **(0.8)** `GET /doctor` is
+    listed in `/health` `features`;
+  - below (including 0 or missing): `The Mac runs devbridge <X> (protocol <N>). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash`;
   - above: `This PC runs devbridge <X> but the Mac expects protocol <N>. Update devbridge on this PC.`
 - Where it's checked: `devbridge pair` (from `/health`, before pairing),
   `devbridge doctor` (reports both protocols), every command through
   `ensure_ready`, and the native window (from the `hello`; a mismatch is shown
   as a refused Mac).
-- **Timeline:** 0.7 added protocol 2 and kept protocol 1 (0.6 PCs and Macs kept
-  working, with the shared token). 0.8 keeps both protocols but removes the
-  shared token, so a 0.6 PC is told to pair with a code
-  (`This Mac pairs with a code now. …`). See Deprecation timeline.
 - **Bump `PROTOCOL`** when a change would break the other side: a route, message
   or field removed or renamed, a meaning changed, or a new required request field.
   Bump both copies together.
@@ -761,10 +721,8 @@ with the shared token in 0.8.
 
 ## Deprecation timeline
 
-| What | 0.7 | 0.8 |
-| --- | --- | --- |
-| Protocol 1 (clients without `x-devbridge-protocol`, and agents before 0.7) | Served, and spoken to, as before | Still served and spoken to; a protocol-1 PC needs its own token, so a 0.6 PC is told to pair with a code |
-| Protocol 0 (agents from before versioning) | Dropped: `The Mac runs devbridge <X> (protocol 0). Update it on the Mac: …` | |
-| The shared token (agent.json `token`, `devbridge pair <mac-ip> <token>`) | Kept on Macs upgraded from 0.6, never created on a fresh install, revocable with `devbridge-host token --revoke`. Protocol-2 PCs swap it for their own token | Removed: the agent deletes a leftover one at start. The client keeps `devbridge pair <mac-ip> <token>` for older Macs |
-| `client.json` on the Mac | Written next to `clients.json`, so a downgrade to 0.6 works | Still written |
-| The Node client (`src/cli.js`, protocol 1) | Deprecated: works with the shared token or a token the Rust client got; no code pairing, tunnel or `reverse` | Removed (M4). `src/client/` is now `test/client/`, a test driver |
+Removed in 0.8: protocol 1 (0.6 clients and agents) and the shared token
+(agent.json `token`, `devbridge pair <mac-ip> <token>`, `devbridge-host token`),
+with `client.json` on the Mac and its migration; the Node client (`src/cli.js`;
+`src/client/` is now `test/client/`, a test driver). Protocol 0 (agents from
+before versioning) went in 0.7.

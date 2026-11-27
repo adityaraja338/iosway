@@ -40,6 +40,5 @@ pub use client::Client;
 pub use config::{Config, ConfigStore, TokenKind};
 pub use error::{Error, Result};
 pub use version::{
-    Features, DEFAULT_METRO_PORT, DEFAULT_PORT, MIN_AGENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER,
-    VERSION,
+    DEFAULT_METRO_PORT, DEFAULT_PORT, MIN_AGENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER, VERSION,
 };

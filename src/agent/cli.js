@@ -81,7 +81,6 @@ export async function main(argv = []) {
 
 const COMMANDS = {
   serve: serveCmd,
-  token: tokenCmd,
   pair: pairCmd,
   pcs: pcsCmd,
   unpair: unpairCmd,
@@ -245,14 +244,11 @@ function adminCall(port, method, pathname, json) {
   });
 }
 
-// Whether a /health body comes from an agent with code pairing (0.7 or later).
-const pairsWithCode = (health) => Boolean(health?.agentId) && (health.protocolMax ?? health.protocol ?? 0) >= 2;
-
 // The paired PCs: from the running agent (with `connected` and the tunnel), or
-// from clients.json when no 0.7 agent runs. { pcs, live }.
+// from clients.json when no agent runs. { pcs, live }.
 async function pcsNow(port) {
   const health = await runningAgent(port);
-  if (pairsWithCode(health)) {
+  if (health) {
     const r = await adminCall(port, 'GET', '/admin/pcs');
     if (r?.status === 200 && Array.isArray(r.body.pcs)) return { pcs: r.body.pcs, live: true, health };
   }
@@ -272,13 +268,6 @@ async function unpairOffline(ids) {
 }
 
 const tokenKind = (pc) => (pc.ownToken ? 'own token' : 'no token');
-
-// ---- token -------------------------------------------------------------------
-
-function tokenCmd() {
-  console.error('The shared token was removed in 0.8. Pair PCs with a code: devbridge-host pair on this Mac, then devbridge pair on the PC.');
-  return 1;
-}
 
 const prettyCode = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -316,12 +305,6 @@ async function pairCmd(args) {
       console.error(`or, in this terminal: ${color.cyan('devbridge-host serve')}`);
     }
     return 2;
-  }
-  if (!pairsWithCode(health)) {
-    const msg = `The running agent is ${health.version}; restart it to pair with a code: devbridge-host setup`;
-    if (values.json) printJson({ running: true, port, version: health.version, error: msg });
-    else console.error(color.yellow(msg));
-    return 1;
   }
   const openWindow = async () => {
     const r = await adminCall(port, 'POST', '/admin/pairing', seconds === undefined ? {} : { seconds });

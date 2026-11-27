@@ -114,7 +114,7 @@ describe('POST /run with a recipe id', () => {
     const { id } = await syncProject(cfg, root, { cng });
 
     await assert.rejects(
-      runEvents(agent.client, cfg, { project: id, metroUrl: metro.url, cng, recipe: 'nope' }),
+      runEvents(agent.client, cfg, { project: id, devServerUrl: metro.url, cng, recipe: 'nope' }),
       /answered 400: .*Unknown recipe/,
     );
 

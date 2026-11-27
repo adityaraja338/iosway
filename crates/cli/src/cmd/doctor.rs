@@ -1,9 +1,8 @@
 //! `devbridge doctor [--metro-port <p>]` (`doctorCmd`): this PC's checks, then
-//! the Mac's own (0.8 hosts).
+//! the Mac's own.
 
 use devbridge_core::config::ConfigStore;
 use devbridge_core::doctor::{self, DoctorLine, DoctorOptions, Level};
-use devbridge_core::version::Features;
 use devbridge_core::{Client, Result, DEFAULT_METRO_PORT};
 
 use crate::args::{self, value, Opt};
@@ -23,7 +22,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         cwd: super::cwd()?,
     };
     let store = ConfigStore::from_env();
-    // The usual checks of every command (a moved Mac, the shared-token swap,
+    // The usual checks of every command (a moved Mac, token rotation,
     // waking the Mac); their failures are doctor's to report.
     if store
         .load()
@@ -40,8 +39,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
 }
 
 /// "This PC": the checks above. Then, when paired and the Mac answers, "The Mac
-/// ({name})": its own checks from `GET /doctor`, or, for a host without the
-/// `doctor` feature (0.7 and older), one dim line saying to update it.
+/// ({name})": its own checks from `GET /doctor`.
 async fn report(
     store: &ConfigStore,
     opts: DoctorOptions,
@@ -64,13 +62,6 @@ async fn report(
         .unwrap_or(&cfg.host);
     emit(Item::Head(String::new()));
     emit(Item::Head(out::bold(format!("The Mac ({name})"))));
-    if !Features::of(&health).host_doctor {
-        emit(Item::Head(out::dim(format!(
-            "The Mac runs devbridge-host {}, which can't report its checks. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash",
-            out::js_opt(&health.version).replace("null", "(an older version)")
-        ))));
-        return Ok(());
-    }
     match doctor::host_checks(&client).await {
         Ok(host) => host.iter().for_each(|l| emit(Item::Line(l))),
         Err(e) => emit(Item::Line(&DoctorLine {
@@ -198,19 +189,5 @@ mod tests {
             ),
             "{text}"
         );
-    }
-
-    #[tokio::test]
-    async fn an_older_host_says_to_update() {
-        let text =
-            output(json!({ "ok": true, "version": "0.7.2", "protocol": 2, "macName": "Studio" }))
-                .await;
-        let mac = text.find("The Mac (Studio)").expect(&text);
-        assert_eq!(
-            text[mac..].lines().nth(1),
-            Some("The Mac runs devbridge-host 0.7.2, which can't report its checks. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash"),
-            "{text}"
-        );
-        assert_eq!(text[mac..].lines().count(), 2, "{text}");
     }
 }

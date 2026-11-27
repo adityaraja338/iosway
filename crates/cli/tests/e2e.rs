@@ -17,7 +17,7 @@
 //!   starting its window off Windows.
 //! - **M3** (`m3_*`, docs/plans/m3-connect.md section 7): pairing with a code
 //!   through discovery, wrong codes, the tunnel, `reverse`, unpairing on the
-//!   Mac, two PCs and a protocol-1 host.
+//!   Mac and two PCs.
 //!
 //! devbridge always runs with `DEVBRIDGE_MDNS_TARGET=off`,
 //! `DEVBRIDGE_WAKE_TARGET=off` (e2e never browses or wakes the real network)
@@ -1293,10 +1293,6 @@ fn transcript_basics() {
             &["-v"],
             &["--help"],
             &["frobnicate"],
-            &["agent", "serve"],
-            &["install-agent"],
-            &["uninstall-agent"],
-            &["token"],
             &["pair"],
             &["pair", "127.0.0.1"],
             &["pair", "h", "t", "--bogus"],
@@ -1338,10 +1334,6 @@ fn transcript_basics() {
             "out|   devbridge pair                    Find the Mac on this network and pair with the code that\n",
             "out|   devbridge doctor                  Check the Mac, Metro and the network\n",
             "$ devbridge frobnicate\n[exit 0]\nout| devbridge 0.8.0 — ",
-            "$ devbridge agent serve\n[exit 1]\nerr| \"devbridge agent\" runs on the Mac.",
-            "$ devbridge install-agent\n[exit 1]\nerr| \"devbridge install-agent\" runs on the Mac.",
-            "$ devbridge uninstall-agent\n[exit 1]\nerr| \"devbridge uninstall-agent\" runs on the Mac.",
-            "$ devbridge token\n[exit 1]\nerr| \"devbridge token\" runs on the Mac.",
             &format!("$ devbridge pair\n{no_terminal}"),
             &format!("$ devbridge pair 127.0.0.1\n{no_terminal}"),
             &usage("pair h t --bogus"),
@@ -1395,8 +1387,8 @@ fn view_starts_the_window_off_windows() {
 
 /// Pairing by address with a code, the errors around it, and a second PC
 /// taking over. The Mac switches to an idle paired PC by itself (M3, plan 2.3
-/// step 8), so the first PC isn't refused after the takeover. The 0.6 token
-/// path (`pair <ip> <token>`) is refused by a 0.8 Mac.
+/// step 8), so the first PC isn't refused after the takeover. A second
+/// argument (the old `pair <ip> <token>`) is a usage error.
 #[test]
 fn transcript_pair() {
     let Some(t) = transcript("pair", &[], |w| {
@@ -1409,7 +1401,7 @@ fn transcript_pair() {
             &mut t,
             &pc,
             &here,
-            &["pair", "127.0.0.1", "a-shared-token", "--port", &port],
+            &["pair", "127.0.0.1", "a-token", "--port", &port],
         );
         assert!(
             !pc.join("config.json").exists(),
@@ -1480,8 +1472,7 @@ fn transcript_pair() {
         "pair",
         &t,
         &[
-            // The Mac no longer takes the 0.6 shared token.
-            "$ devbridge pair 127.0.0.1 a-shared-token --port <PORT>\n[exit 1]\nerr| ✗ ",
+            "$ devbridge pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: devbridge pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
             "$ devbridge pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
             &format!("$ devbridge pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ devbridge pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
             "$ devbridge pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.8.0).\nout|   The Mac was paired with ",
@@ -1840,8 +1831,7 @@ fn transcript_doctor() {
                  out| ✓ Protocol 2 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM, # GB free right now",
-                "out| ✓ This PC has its own token\n\
-                 out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\
+                "out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\
                  out| ✓ Network: direct (DEVBRIDGE_NETWORK=direct)\n\
                  out| ! No Wake-on-LAN address saved\n\
                  out| \nout| The Mac (Test Mac)\n",
@@ -2218,8 +2208,8 @@ fn transcript_paired_elsewhere() {
 }
 
 // ---------------------------------------------------------------------------
-// M3 (docs/plans/m3-connect.md section 7, tests 1-8; test 3, the migration
-// from the shared token, went with the shared token in 0.8)
+// M3 (docs/plans/m3-connect.md section 7, tests 1-7; test 3, the migration
+// from the shared token, and test 8, a protocol-1 agent, went in 0.8)
 // ---------------------------------------------------------------------------
 
 /// A TCP echo server on 127.0.0.1 for the whole test run. Returns its port.
@@ -2717,75 +2707,6 @@ fn m3_two_pcs() {
     assert_eq!(w.agent.clients()["active"], id(&b));
     let out = w.run(&b, &here, &["devices"]);
     assert_eq!(out.code, 0, "{}", out.all());
-}
-
-/// Test 8: an agent that speaks protocol 1 only (as 0.6 did,
-/// DEVBRIDGE_FAKE_PROTOCOL=1): `pair` with a code says the Mac pairs with a
-/// token; a PC paired anyway (here by hand, with a code through
-/// `POST /pair/code`) runs `run ios` directly, and `reverse` says it needs 0.7.
-#[test]
-fn m3_protocol_1_agent() {
-    let Some(repo) = ready() else { return };
-    let w = World::with_env(&repo, &[("DEVBRIDGE_FAKE_PROTOCOL", "1")]);
-    let here = w.outside();
-    let pc = w.pc("pc");
-    let port = w.agent.port.to_string();
-    let out = w.run(
-        &pc,
-        &here,
-        &["pair", "127.0.0.1", "--port", &port, "--code", "123456"],
-    );
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(
-        out.stderr.starts_with(
-            "✗ The Mac runs devbridge 0.8.0, which pairs with a token. Update it on the Mac"
-        ),
-        "{}",
-        out.stderr
-    );
-    assert!(!pc.join("config.json").exists());
-
-    let client = "e2e-protocol-1-pc";
-    let code = w.agent.pairing_code();
-    let (status, paired) = post_json(
-        w.agent.port,
-        "/pair/code",
-        &format!("x-devbridge-client: {client}"),
-        &serde_json::json!({ "code": code }),
-    );
-    assert_eq!(status, 200, "{paired}");
-    let cfg = serde_json::json!({
-        "host": "127.0.0.1", "port": w.agent.port, "token": paired["token"],
-        "clientId": client, "tokenKind": "pc",
-    });
-    write(&pc, "config.json", cfg.to_string());
-    let out = w.run(&pc, &here, &["devices"]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(out.stdout.contains("iPhone 17 Pro"), "{}", out.stdout);
-
-    let project = w.project("expo-cng", "old-agent-app");
-    let m = dead_metro().to_string();
-    let out = w.run_env(
-        &pc,
-        &project,
-        &["run", "ios", "--metro-port", &m],
-        &[("DEVBRIDGE_NETWORK", "tunnel")],
-    );
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(
-        out.stdout.contains("  The Mac runs devbridge 0.8.0: direct connection (update it on the Mac for the tunnel).\n"),
-        "{}",
-        out.stdout
-    );
-    assert!(w.helper_pid(&pc).is_none());
-    let out = w.run(&pc, &here, &["reverse", "3000"]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(
-        out.stderr
-            .starts_with("✗ devbridge reverse needs devbridge-host 0.7 on the Mac."),
-        "{}",
-        out.stderr
-    );
 }
 
 // ---------------------------------------------------------------------------

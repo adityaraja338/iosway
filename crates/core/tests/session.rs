@@ -27,7 +27,7 @@ async fn next_state(
 async fn hold_then_lost_when_the_agent_stops_answering() {
     let agent = MockAgent::session(|_| {
         SessionPlan::Hello(
-            hello(Some(1)),
+            hello(Some(2)),
             Then::SilentAfter(Duration::from_millis(500)),
         )
     })
@@ -38,7 +38,7 @@ async fn hold_then_lost_when_the_agent_stops_answering() {
         session.state(),
         SessionState::Online {
             version: Some("9.9.9".into()),
-            protocol: 1
+            protocol: 2
         }
     );
     let started = Instant::now();
@@ -60,7 +60,7 @@ async fn hold_then_lost_when_the_agent_stops_answering() {
 
 #[tokio::test]
 async fn silent_from_the_start_is_lost_within_about_3s() {
-    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(1)), Then::Silent)).await;
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(2)), Then::Silent)).await;
     let started = Instant::now();
     let session = Session::hold(&agent.config()).await.unwrap();
     let state = tokio::time::timeout(Duration::from_secs(6), session.lost())
@@ -78,7 +78,7 @@ async fn silent_from_the_start_is_lost_within_about_3s() {
 async fn lost_fires_when_the_agent_closes() {
     let agent = MockAgent::session(|_| {
         SessionPlan::Hello(
-            hello(Some(1)),
+            hello(Some(2)),
             Then::CloseAfter(Duration::from_millis(300), 1001, "agent stopping".into()),
         )
     })
@@ -96,7 +96,7 @@ async fn lost_fires_when_the_agent_closes() {
 async fn paired_elsewhere_while_online() {
     let agent = MockAgent::session(|_| {
         SessionPlan::Hello(
-            hello(Some(1)),
+            hello(Some(2)),
             Then::CloseAfter(
                 Duration::from_millis(300),
                 4003,
@@ -155,14 +155,14 @@ async fn old_agent_without_protocol_is_refused() {
 }
 
 #[tokio::test]
-async fn protocol_1_agent_is_online() {
-    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(1)), Then::Serve)).await;
+async fn protocol_2_agent_is_online() {
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(2)), Then::Serve)).await;
     let session = Session::hold(&agent.config()).await.unwrap();
     assert_eq!(
         session.state(),
         SessionState::Online {
             version: Some("9.9.9".into()),
-            protocol: 1
+            protocol: 2
         }
     );
     // Served (pongs flow): still online after more than the heartbeat timeout.
@@ -179,10 +179,10 @@ async fn protocol_1_agent_is_online() {
 async fn reconnects_immediately_after_a_loss() {
     let agent = MockAgent::session(|n| match n {
         0 => SessionPlan::Hello(
-            hello(Some(1)),
+            hello(Some(2)),
             Then::CloseAfter(Duration::from_millis(200), 1000, String::new()),
         ),
-        _ => SessionPlan::Hello(hello(Some(1)), Then::Serve),
+        _ => SessionPlan::Hello(hello(Some(2)), Then::Serve),
     })
     .await;
     let session = Session::open(&agent.config(), Reconnect::Immediately);
@@ -217,7 +217,7 @@ async fn retries_every_second_while_unreachable() {
     );
     // An agent starts on that port: the next retry finds it.
     let agent = MockAgent::start_at(port, support::not_found, |_| {
-        SessionPlan::Hello(hello(Some(1)), Then::Serve)
+        SessionPlan::Hello(hello(Some(2)), Then::Serve)
     })
     .await;
     next_state(&mut rx, Duration::from_secs(4), |s| {
@@ -229,7 +229,7 @@ async fn retries_every_second_while_unreachable() {
 
 #[tokio::test]
 async fn close_sends_a_close_frame_and_reports_nothing_more() {
-    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(1)), Then::Serve)).await;
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(2)), Then::Serve)).await;
     let mut session = Session::hold(&agent.config()).await.unwrap();
     let mut rx = session.watch();
     rx.borrow_and_update();
@@ -253,7 +253,7 @@ async fn close_sends_a_close_frame_and_reports_nothing_more() {
 
 #[tokio::test]
 async fn dropping_the_session_closes_it() {
-    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(1)), Then::Serve)).await;
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(2)), Then::Serve)).await;
     let session = Session::hold(&agent.config()).await.unwrap();
     drop(session);
     let deadline = Instant::now() + Duration::from_secs(3);
