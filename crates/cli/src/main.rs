@@ -81,7 +81,7 @@ fn dispatch(argv: Vec<String>) -> Result<i32> {
             Ok(0)
         }
         "" | "help" | "-h" | "--help" => {
-            println!("{}", help::help());
+            println!("{}", out::marks(help::help()));
             Ok(0)
         }
         other => Err(args::usage(format!(

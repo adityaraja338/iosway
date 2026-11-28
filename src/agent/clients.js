@@ -373,8 +373,14 @@ export function inUseBy(id) {
   return active && active.id !== id && isConnected(active.id) ? active.name : null;
 }
 
-function inUse(name) {
-  return new HttpError(403, `This Mac is in use by ${name} right now. Run "simcast pair --force" on this PC to take it over.`, { code: 'in-use', by: name });
+// "another simcast install on Aadi-PC" when the holder has the requester's own
+// name (two installs on one PC, e.g. WSL and Windows, share the hostname).
+export function holderName(by, requester) {
+  return by === requester ? `another simcast install on ${by}` : by;
+}
+
+function inUse(name, requester) {
+  return new HttpError(403, `This Mac is in use by ${holderName(name, requester)} right now. Run "simcast pair --force" on this PC to take it over.`, { code: 'in-use', by: name });
 }
 
 // Step 8: lets `client` ({ id, name, via }) in, or throws an HttpError.
@@ -390,7 +396,7 @@ export function admit(client) {
     return;
   }
   if (active.id === client.id) return;
-  if (isConnected(active.id)) throw inUse(active.name);
+  if (isConnected(active.id)) throw inUse(active.name, client.name);
   activate(ensureRecord(client), 'switched to');
   save();
 }
@@ -400,7 +406,7 @@ export function admit(client) {
 export function claim(client, { force = false } = {}) {
   const by = inUseBy(client.id);
   if (by && !force) {
-    throw new HttpError(409, `This Mac is in use by ${by} right now. Pair again with --force to take it over.`, { code: 'in-use', by });
+    throw new HttpError(409, `This Mac is in use by ${holderName(by, client.name)} right now. Pair again with --force to take it over.`, { code: 'in-use', by });
   }
   const rec = ensureRecord(client);
   const previous = activate(rec, 'paired with');

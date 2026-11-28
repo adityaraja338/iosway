@@ -189,12 +189,17 @@ pub(crate) fn port_line(p: &PortStatus) -> String {
         None if p.listening => out::green("listening"),
         None => out::dim("not listening"),
     };
-    format!("  {mac} → {pc}  {what}")
+    out::marks(format!("  {mac} → {pc}  {what}"))
 }
 
 /// A wanted port the Mac hasn't reported on: "  3000 → 3000  {what}".
 pub(crate) fn wanted_line(spec: &PortSpec, what: &str) -> String {
-    format!("  {} → {}  {}", spec.port, spec.pc_port, out::dim(what))
+    out::marks(format!(
+        "  {} → {}  {}",
+        spec.port,
+        spec.pc_port,
+        out::dim(what)
+    ))
 }
 
 /// " (Metro)" after a Metro port.

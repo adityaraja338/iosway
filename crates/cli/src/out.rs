@@ -41,8 +41,42 @@ fn paint(code: &str, s: impl Display) -> String {
     if use_color() {
         format!("\x1b[{code}m{s}\x1b[0m")
     } else {
-        s.to_string()
+        marks(s)
     }
+}
+
+/// `s` with ASCII marks in place of ✓ ✗ → … when stdout isn't a console on
+/// Windows: Windows PowerShell 5.1 decodes a native command's piped output with
+/// the OEM code page, so "✓" shows as "Γ£ô". `paint` (every colour) does this;
+/// plain lines that may hold a mark call it themselves. `SIMCAST_UNICODE_MARKS`
+/// keeps the Unicode marks, for tests only (the e2e transcripts).
+pub fn marks(s: impl Display) -> String {
+    static CONSOLE: OnceLock<bool> = OnceLock::new();
+    let console = *CONSOLE.get_or_init(|| {
+        cfg!(test)
+            || std::io::stdout().is_terminal()
+            || std::env::var_os("SIMCAST_UNICODE_MARKS").is_some_and(|v| !v.is_empty())
+    });
+    marks_for(&s.to_string(), console, cfg!(windows))
+}
+
+fn marks_for(s: &str, console: bool, windows: bool) -> String {
+    if console || !windows || s.is_ascii() {
+        return s.to_string();
+    }
+    let mut r = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '✓' => r.push('+'),
+            '✗' => r.push('x'),
+            '→' => r.push_str("->"),
+            '…' => r.push_str("..."),
+            '▸' | '›' => r.push('>'),
+            '—' => r.push('-'),
+            c => r.push(c),
+        }
+    }
+    r
 }
 
 pub fn bold(s: impl Display) -> String {
@@ -66,17 +100,17 @@ pub fn cyan(s: impl Display) -> String {
 
 /// "✓ {m}" with a green ✓, on stdout.
 pub fn ok(m: impl Display) {
-    println!("{} {m}", green("✓"));
+    println!("{} {}", green("✓"), marks(m));
 }
 
 /// "✗ {m}" with a red ✗, on stdout.
 pub fn bad(m: impl Display) {
-    println!("{} {m}", red("✗"));
+    println!("{} {}", red("✗"), marks(m));
 }
 
 /// "! {m}" with a yellow !, on stdout.
 pub fn warn(m: impl Display) {
-    println!("{} {m}", yellow("!"));
+    println!("{} {}", yellow("!"), marks(m));
 }
 
 /// JS `x.toFixed(digits)` for the non-negative numbers the CLI prints (seconds,
@@ -168,5 +202,13 @@ mod tests {
         assert_eq!(pad_end("😀", 3), "😀 ");
         assert_eq!(utf16_len("é😀"), 3);
         assert_eq!(js_opt(&None), "null");
+    }
+
+    #[test]
+    fn ascii_marks_in_windows_pipes() {
+        let s = "✓ Paired → Studio… ✗ 😀";
+        assert_eq!(marks_for(s, false, true), "+ Paired -> Studio... x 😀");
+        assert_eq!(marks_for(s, true, true), s);
+        assert_eq!(marks_for(s, false, false), s);
     }
 }

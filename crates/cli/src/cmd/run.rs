@@ -388,7 +388,7 @@ enum Style {
 impl Style {
     fn paint(self, s: String) -> String {
         match self {
-            Style::Plain => s,
+            Style::Plain => out::marks(s),
             Style::Cyan => out::cyan(s),
             Style::Dim => out::dim(s),
             Style::Yellow => out::yellow(s),

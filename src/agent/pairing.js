@@ -110,7 +110,7 @@ export function tryCode(client, code, force = false) {
   }
   const by = clients.inUseBy(client.id);
   if (by && !force) {
-    throw new HttpError(409, `This Mac is in use by ${by} right now. Pair again with --force to take it over.`, { code: 'in-use', by });
+    throw new HttpError(409, `This Mac is in use by ${clients.holderName(by, client.name)} right now. Pair again with --force to take it over.`, { code: 'in-use', by });
   }
   close('paired', { id: client.id, name: client.name });
   log(`${client.name} paired with the code`);

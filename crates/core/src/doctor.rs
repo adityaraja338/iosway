@@ -61,7 +61,7 @@ pub struct DoctorReport {
 ///    `idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: simcast-host setup --only idb-companion`.
 /// 7. hostApp: Warn `{hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`
 /// 8. Ok `Node {node} on the Mac`.
-/// 10. mem = `{memoryGB} GB RAM, {freeMemoryGB} GB free right now`: memoryGB <= 8:
+/// 10. mem = `{memoryGB} GB RAM` (no free figure: macOS counts its file cache as used): memoryGB <= 8:
 ///     Warn `{mem}. Keep Xcode's window closed and run one simulator at a time.`, else Ok `{mem}`.
 /// 11. freeDiskGB not null: < 25: Warn `Only {freeDiskGB} GB free on the Mac. Low disk makes macOS swap badly and freeze. Try: xcrun simctl delete unavailable`,
 ///     else Ok `{freeDiskGB} GB free disk on the Mac`.
@@ -163,11 +163,7 @@ pub async fn doctor(
         out.warn(format!("{app} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac."));
     }
     out.ok(format!("Node {} on the Mac", js_opt(&info.node)));
-    let mem = format!(
-        "{} GB RAM, {} GB free right now",
-        js_number(info.memory_gb),
-        js_number(info.free_memory_gb)
-    );
+    let mem = format!("{} GB RAM", js_number(info.memory_gb));
     if info.memory_gb <= 8.0 {
         out.warn(format!(
             "{mem}. Keep Xcode's window closed and run one simulator at a time."

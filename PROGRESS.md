@@ -43,6 +43,11 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-11-28: 0.9.4 — tidy-ups from the Windows check
+
+- On Windows, piped output uses ASCII marks (`+`, `x`, `->`, `...`), so Windows PowerShell 5.1 no longer shows "✓" as "Γ£ô" (`out::marks`; `SIMCAST_UNICODE_MARKS` keeps Unicode for the e2e tests).
+- "In use" refusals say "another simcast install on <name>" when the holder has the requester's own name (WSL and Windows on one PC); doctor drops macOS's misleading free-RAM figure.
+
 ### 2026-11-28: 0.9.3 — Windows fixes from the 0.9.2 retest
 
 - install.ps1 stops the background tunnel before upgrading (it has no window, so the upgrade failed with "still running").

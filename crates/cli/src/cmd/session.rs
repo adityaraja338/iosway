@@ -529,7 +529,7 @@ fn conn_changed(conn: &mut Conn, state: &SessionState, out: &mut dyn Write) {
 }
 
 fn say(out: &mut dyn Write, line: impl std::fmt::Display) {
-    let _ = writeln!(out, "{line}");
+    let _ = writeln!(out, "{}", out::marks(line));
     let _ = out.flush();
 }
 

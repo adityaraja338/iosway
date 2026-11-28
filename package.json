@@ -1,6 +1,6 @@
 {
   "name": "simcast-host",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "The Mac side of simcast: host this Mac's iOS Simulator for Windows, Linux and Mac clients.",
   "type": "module",
   "bin": {

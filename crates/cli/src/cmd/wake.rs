@@ -24,7 +24,13 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         .clone()
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| cfg.host.clone());
-    println!("Sent Wake-on-LAN to {name} ({}). Waiting…", info.mac);
+    println!(
+        "{}",
+        out::marks(format!(
+            "Sent Wake-on-LAN to {name} ({}). Waiting…",
+            info.mac
+        ))
+    );
     if wake::wait_awake(&cfg, wake::WAIT).await {
         out::ok("The Mac is awake.");
         Ok(0)

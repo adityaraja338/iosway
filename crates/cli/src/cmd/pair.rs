@@ -147,7 +147,7 @@ fn no_host_found_lines(macos: bool) -> Vec<String> {
 /// Discovery, then the Mac to pair with: the one found, or the user's pick.
 /// None (after saying why) when there's none to pair with.
 async fn pick_mac(store: &ConfigStore) -> Result<Option<FoundMac>> {
-    println!("Looking for Macs on this network…");
+    println!("{}", out::marks("Looking for Macs on this network…"));
     let mut found = discovery::browse(discovery::DEFAULT_TIMEOUT).await?;
     if found.is_empty() {
         let lines = no_host_found_lines(cfg!(target_os = "macos"));
@@ -274,6 +274,12 @@ async fn with_code(
                     .as_str()
                     .unwrap_or("another PC")
                     .to_string();
+                // Two installs on one PC (WSL and Windows) share its name.
+                let by = if by == simcast_core::config::client_name() {
+                    format!("another simcast install on {by}")
+                } else {
+                    by
+                };
                 let question = format!("The Mac is in use by {by} right now. Take it over? [y/N] ");
                 if !std::io::stdin().is_terminal() {
                     return Err(Error::Other(format!(

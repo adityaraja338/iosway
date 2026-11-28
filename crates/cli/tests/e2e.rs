@@ -97,7 +97,9 @@ fn ready() -> Option<PathBuf> {
     }
 }
 
-/// Clears the developer's own SIMCAST_* settings and turns colours off.
+/// Clears the developer's own SIMCAST_* settings, turns colours off and keeps
+/// the Unicode marks the transcripts expect (piped stdout on Windows would get
+/// ASCII ones).
 fn clean_env(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() {
         if let Some(k) = k.to_str() {
@@ -107,6 +109,7 @@ fn clean_env(cmd: &mut Command) {
         }
     }
     cmd.env("NO_COLOR", "1");
+    cmd.env("SIMCAST_UNICODE_MARKS", "1");
 }
 
 /// Kills `pid` and everything it started.
@@ -1325,9 +1328,9 @@ fn transcript_basics() {
         "basics",
         &t,
         &[
-            "$ simcast --version\n[exit 0]\nout| 0.9.3\n",
-            "$ simcast -v\n[exit 0]\nout| 0.9.3\n",
-            "$ simcast --help\n[exit 0]\nout| simcast 0.9.3 — ",
+            "$ simcast --version\n[exit 0]\nout| 0.9.4\n",
+            "$ simcast -v\n[exit 0]\nout| 0.9.4\n",
+            "$ simcast --help\n[exit 0]\nout| simcast 0.9.4 — ",
             "out|   simcast pair                      Find the Mac on this network and pair with the code that\n",
             "out|   simcast doctor                    Check the Mac, Metro and the network\n",
             "$ simcast frobnicate\n[exit 1]\nerr| ✗ Unknown command 'frobnicate'. Run simcast --help for the list.\n",
@@ -1459,7 +1462,7 @@ fn transcript_pair() {
     }) else {
         return;
     };
-    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.3).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
+    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.4).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
     assert_has(
         "pair",
         &t,
@@ -1467,7 +1470,7 @@ fn transcript_pair() {
             "$ simcast pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: simcast pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
             "$ simcast pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
             &format!("$ simcast pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ simcast pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
-            "$ simcast pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.3).\nout|   The Mac was paired with ",
+            "$ simcast pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.4).\nout|   The Mac was paired with ",
             "out|   Saved to <TMP>/pcs/other/config.json\n",
             "$ simcast devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
         ],
@@ -1787,9 +1790,7 @@ fn transcript_doctor() {
         let pc = w.pc("pc");
         let here = w.outside();
         let doctor = |t: &mut String, cwd: &Path, args: &[&str]| {
-            let mut out = w.run(&pc, cwd, args);
-            // Free memory changes from one moment to the next.
-            out.stdout = mask_digits_on(&out.stdout, "GB free right now");
+            let out = w.run(&pc, cwd, args);
             record(t, args, &out);
         };
         doctor(&mut t, &here, &["doctor"]);
@@ -1821,16 +1822,16 @@ fn transcript_doctor() {
             run,
             &[
                 "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
-                 out| ✓ Agent 0.9.3 on macOS 26.0 (<ARCH>)\n\
+                 out| ✓ Agent 0.9.4 on macOS 26.0 (<ARCH>)\n\
                  out| ✓ Protocol 2 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
-                " # GB RAM, # GB free right now",
+                " # GB RAM",
                 "out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\
                  out| ✓ Network: direct (SIMCAST_NETWORK=direct)\n\
                  out| ! No Wake-on-LAN address saved\n\
                  out| \nout| The Mac (Test Mac)\n",
                 // The Mac's own checks (GET /doctor).
-                "out| ✓ Agent version: 0.9.3\n",
+                "out| ✓ Agent version: 0.9.4\n",
             ],
         );
     }
@@ -2284,7 +2285,7 @@ fn m3_code_pairing_through_discovery() {
     );
     assert_eq!(lines[1], "Found Test Mac (127.0.0.1).", "{}", out.stdout);
     assert_eq!(
-        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.9.3).",
+        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.9.4).",
         "{}",
         out.stdout
     );
@@ -2679,7 +2680,7 @@ fn m3_two_pcs() {
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
-        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.9.3).",
+        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.9.4).",
         "{}",
         out.stdout
     );
