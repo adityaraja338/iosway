@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-export const VERSION = '0.9.1';
+export const VERSION = '0.9.2';
 // The agent's protocol range: it serves clients of protocol MIN_CLIENT_PROTOCOL
 // to PROTOCOL, and reports the one it agrees on with each client (see
 // negotiateProtocol). PROTOCOL must match the Rust core's (crates/core/src/version.rs,
@@ -86,14 +86,24 @@ export const color = {
 // Pings a WebSocket and ends it when the other side stops answering, so a pulled
 // cable, a dropped Wi-Fi link or a sleeping machine is noticed in seconds rather
 // than when TCP gives up minutes later. Any incoming data also counts as a sign of life.
+// The timeout is long (20 s) because a Mac short on memory can freeze for seconds
+// while it swaps. SIMCAST_HEARTBEAT_TIMEOUT_MS overrides it, for tests only (the
+// Rust client reads the same variable).
 export const HEARTBEAT_MS = 1000;
-export const HEARTBEAT_TIMEOUT_MS = 3000;
+export const HEARTBEAT_TIMEOUT_MS = Number(process.env.SIMCAST_HEARTBEAT_TIMEOUT_MS) > 0
+  ? Number(process.env.SIMCAST_HEARTBEAT_TIMEOUT_MS) : 20000;
 export function heartbeat(ws, { onDead } = {}) {
   let lastSeen = Date.now();
+  let lastTick = lastSeen;
   const alive = () => { lastSeen = Date.now(); };
   ws.on('pong', alive);
   ws.on('message', alive);
   const timer = setInterval(() => {
+    const now = Date.now();
+    // Fired late: this process was the one frozen, and the other side's pongs may
+    // still be unread. Give it a fresh window instead of judging it on this tick.
+    if (now - lastTick > 2 * HEARTBEAT_MS) lastSeen = now;
+    lastTick = now;
     if (ws.readyState !== 1) return;
     if (Date.now() - lastSeen > HEARTBEAT_TIMEOUT_MS) {
       clearInterval(timer);

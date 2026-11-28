@@ -34,7 +34,7 @@ The app on the Mac reaches your dev server at `localhost:8081`. The host listens
 
 ## The heartbeat
 
-While a session, a window or a streaming command runs, the two sides exchange a heartbeat every second, so each notices within about 3 seconds when the other is gone. See [Pairing](pairing.md#when-the-connection-drops).
+While a session, a window or a streaming command runs, the two sides exchange a heartbeat every second, so each notices within about 20 seconds when the other is gone. See [Pairing](pairing.md#when-the-connection-drops).
 
 ## The live view
 

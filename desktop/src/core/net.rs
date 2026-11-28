@@ -101,7 +101,7 @@ pub async fn set_pasteboard(client: &reqwest::Client, cfg: &Config, udid: &str, 
 
 // ---- the session -----------------------------------------------------------------
 
-// The control connection: tells the window within ~3 s when the Mac goes away,
+// The control connection: tells the window within ~20 s when the Mac goes away,
 // and keeps retrying until it's back. Only the first offline message is shown
 // until the Mac is lost again; a refusal is final.
 // When the Mac can't be reached and a Wake-on-LAN address is saved (pairing,

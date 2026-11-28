@@ -224,10 +224,12 @@ impl MockAgent {
         MockAgent::start(http, |_| SessionPlan::Refuse(404, None)).await
     }
 
-    /// A mock with only `/session` (HTTP gets a 404).
+    /// A mock with only `/session` (HTTP gets a 404). Its clients give up after
+    /// 3 s of silence rather than the real 20 s, so loss tests stay quick.
     pub async fn session(
         session: impl Fn(usize) -> SessionPlan + Send + Sync + 'static,
     ) -> MockAgent {
+        std::env::set_var(simcast_core::ws::HEARTBEAT_TIMEOUT_ENV, "3000");
         MockAgent::start(not_found, session).await
     }
 

@@ -306,7 +306,7 @@ depends on the mode:
 
 `ws://<mac>:<port>/session`, with the headers. A long-running client command
 (and the native window, for its whole life) keeps one open so both sides notice a
-lost connection within about 3 seconds.
+lost connection within about 20 seconds.
 
 - Right after the upgrade the agent sends one text message:
   `{ "t": "hello", "version": "0.9.0", "protocol": 2 }`. `protocol` is the
@@ -314,7 +314,11 @@ lost connection within about 3 seconds.
 - Nothing else is sent on it today. Clients send nothing.
 - **Heartbeat** (`heartbeat` in `src/common.js`, `pump` in `crates/core/src/ws.rs`):
   each side sends a WebSocket ping every 1000 ms. Any pong or message counts as a
-  sign of life. After 3000 ms without one, that side drops the connection.
+  sign of life. After 20000 ms without one, that side drops the connection
+  (long, because a Mac short on memory can freeze for seconds while it swaps).
+  When the agent's own timer fires more than 2 s late, the agent was the one
+  frozen: it restarts the PC's window instead of judging it on that tick.
+  `SIMCAST_HEARTBEAT_TIMEOUT_MS` overrides the timeout on both sides, for tests only.
 - When a PC's session dies (heartbeat timeout, or close code 1006) and no
   other session of that PC is still answering, and its `/tunnel` isn't
   connected either, the agent destroys all of that PC's connections: run and

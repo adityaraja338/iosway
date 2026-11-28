@@ -34,7 +34,7 @@ The Mac works with one computer at a time, the active one. Another computer pair
 
 ## When the connection drops
 
-While `simcast` (the interactive session), `simcast view`, `run ios`, `logs` or `stream-test` runs, your computer and the Mac exchange a heartbeat every second. If either side stops answering (cable pulled, Wi-Fi dropped, the Mac asleep, the host stopped), the other notices within about 3 seconds.
+While `simcast` (the interactive session), `simcast view`, `run ios`, `logs` or `stream-test` runs, your computer and the Mac exchange a heartbeat every second. If either side stops answering (cable pulled, Wi-Fi dropped, the Mac asleep, the host stopped), the other notices within about 20 seconds.
 
 - The window dims and says so, then reconnects by itself when the Mac is back.
 - The interactive session says the Mac stopped answering, keeps taking keys, and reconnects by itself.

@@ -1,6 +1,6 @@
 //! The control connection (`/session`), kept open while a long-running command
 //! or the window runs (`src/client/session.js`). Both sides send heartbeats, so a
-//! lost connection is noticed within about 3 s.
+//! lost connection is noticed within about 20 s.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

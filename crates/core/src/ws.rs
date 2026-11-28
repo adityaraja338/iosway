@@ -20,8 +20,20 @@ use crate::version::protocol_problem;
 
 /// Ping every second...
 pub const HEARTBEAT: Duration = Duration::from_millis(1000);
-/// ...and give up after 3 s without hearing anything (`HEARTBEAT_TIMEOUT_MS` in common.js).
-pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(3000);
+/// ...and give up after 20 s without hearing anything (`HEARTBEAT_TIMEOUT_MS` in
+/// common.js): a Mac short on memory can freeze for seconds while it swaps.
+pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(20_000);
+/// Test-only: overrides [`HEARTBEAT_TIMEOUT`] in milliseconds (the agent reads it too).
+pub const HEARTBEAT_TIMEOUT_ENV: &str = "SIMCAST_HEARTBEAT_TIMEOUT_MS";
+
+fn heartbeat_timeout() -> Duration {
+    std::env::var(HEARTBEAT_TIMEOUT_ENV)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map_or(HEARTBEAT_TIMEOUT, Duration::from_millis)
+}
+
 /// For the TCP connect, the WebSocket handshake and the hello.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000);
 
@@ -131,16 +143,17 @@ fn close_parts(frame: Option<CloseFrame<'_>>) -> (u16, String) {
 }
 
 /// Pumps a WebSocket: heartbeats (ping every second, checked four times a
-/// second, [`End::Lost`] after 3 s of silence; any incoming message counts as
-/// life), outgoing text from `out`, and incoming messages to `on_message`.
+/// second, [`End::Lost`] after [`HEARTBEAT_TIMEOUT`] of silence; any incoming
+/// message counts as life), outgoing text from `out`, and incoming messages to `on_message`.
 pub async fn pump(
     ws: Ws,
     mut out: Option<&mut UnboundedReceiver<String>>,
     mut on_message: impl FnMut(Message),
 ) -> End {
     let (mut sink, mut stream) = ws.split();
-    // Checked four times a second so a silent drop is noticed close to 3 s.
+    // Checked four times a second so a silent drop is noticed close to the timeout.
     let mut tick = tokio::time::interval(HEARTBEAT / 4);
+    let timeout = heartbeat_timeout();
     let mut last_seen = Instant::now();
     let mut last_ping = Instant::now();
     loop {
@@ -173,7 +186,7 @@ pub async fn pump(
                 }
             },
             _ = tick.tick() => {
-                if last_seen.elapsed() > HEARTBEAT_TIMEOUT {
+                if last_seen.elapsed() > timeout {
                     return End::Lost;
                 }
                 if last_ping.elapsed() >= HEARTBEAT {

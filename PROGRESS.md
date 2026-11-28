@@ -43,6 +43,11 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-11-28: 0.9.2 — the connection survives a stalled Mac
+
+- **Heartbeat timeout 3 s → 20 s** on both sides (`HEARTBEAT_TIMEOUT_MS`, `ws::HEARTBEAT_TIMEOUT`): the 8 GB macOS runner froze the host 5–11 s while booting the simulator, so `run ios` died with "Lost the connection to the Mac". `SIMCAST_HEARTBEAT_TIMEOUT_MS` shortens it for tests.
+- **Late timer:** when the host's heartbeat timer fires more than 2× late, the host was the one frozen; it restarts the PC's window instead of calling it dead ("stopped answering") before reading its queued pongs. `test/heartbeat.test.js`.
+
 ### 2026-11-28: 0.9.1 — fixes from the Windows test
 
 - **Fingerprint:** `expo.js` computes `@expo/fingerprint` in a child `node` each run, so a new native module (expo-dev-client) changes the hash; the in-process module cache and autolinking memo kept the old one.

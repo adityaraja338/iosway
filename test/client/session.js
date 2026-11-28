@@ -5,7 +5,7 @@ import { agentHeaders, protocolProblem } from './http.js';
 const UNPAIRED = 'This PC was unpaired on the Mac. Pair again: simcast pair';
 
 // A control connection to the Mac, kept open while a long-running command runs.
-// Both sides send heartbeats, so a lost connection is noticed within about 3 s.
+// Both sides send heartbeats, so a lost connection is noticed within about 20 s.
 // onState gets 'online', 'offline' (lost; retried when reconnect is set) or
 // 'refused' (the Mac won't talk to this PC: wrong token, or paired with another PC).
 export function openSession(cfg, { reconnect = false, onState = () => {} } = {}) {

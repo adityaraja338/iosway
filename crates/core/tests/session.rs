@@ -1,5 +1,5 @@
 //! The control session against a mock agent: holding it, noticing a loss within
-//! about 3 s, refusals while online, reconnecting, and closing.
+//! about 3 s (the mock shortens the 20 s timeout), refusals while online, reconnecting, and closing.
 
 mod support;
 
