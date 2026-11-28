@@ -1,4 +1,4 @@
-// devbridge-host install / uninstall: the com.devbridge.agent LaunchAgent, with
+// simcast-host install / uninstall: the com.simcast.host LaunchAgent, with
 // the fake launchctl (test/fakes/launchctl.js) and a temp HOME.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,38 +12,38 @@ const testDir = path.dirname(fileURLToPath(import.meta.url));
 // install writes node's Homebrew opt path when node lives in the Cellar.
 const stableNode = process.execPath.replace(/\/Cellar\/([^/]+)\/[^/]+\//, '/opt/$1/');
 const root = path.join(testDir, '..');
-const bin = path.join(root, 'bin', 'devbridge-host.js');
+const bin = path.join(root, 'bin', 'simcast-host.js');
 const temps = [];
 after(() => {
   for (const t of temps) fs.rmSync(t, { recursive: true, force: true, maxRetries: 5 });
 });
 
 function sandbox(extraEnv = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-service-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-service-'));
   temps.push(tmp);
   const home = path.join(tmp, 'home');
   fs.mkdirSync(home, { recursive: true });
   const env = { ...process.env };
-  for (const k of ['DEVBRIDGE_PORT', 'DEVBRIDGE_FAKE_FAIL', 'XPC_SERVICE_NAME', 'DEVBRIDGE_EXTRA_PATH']) delete env[k];
+  for (const k of ['SIMCAST_PORT', 'SIMCAST_FAKE_FAIL', 'XPC_SERVICE_NAME', 'SIMCAST_EXTRA_PATH']) delete env[k];
   Object.assign(env, {
     NO_COLOR: '1',
     HOME: home,
     USERPROFILE: home,
-    DEVBRIDGE_HOME: path.join(tmp, 'agent'),
-    DEVBRIDGE_LOG_FILE: path.join(tmp, 'logs', 'agent.log'),
-    DEVBRIDGE_FAKE_TOOLS: path.join(testDir, 'fakes'),
-    DEVBRIDGE_FAKE_STATE: path.join(tmp, 'fake-state.json'),
-    DEVBRIDGE_FAKE_LOG: path.join(tmp, 'fake-calls.jsonl'),
+    SIMCAST_HOME: path.join(tmp, 'agent'),
+    SIMCAST_LOG_FILE: path.join(tmp, 'logs', 'agent.log'),
+    SIMCAST_FAKE_TOOLS: path.join(testDir, 'fakes'),
+    SIMCAST_FAKE_STATE: path.join(tmp, 'fake-state.json'),
+    SIMCAST_FAKE_LOG: path.join(tmp, 'fake-calls.jsonl'),
     ...extraEnv,
   });
   const launchAgents = path.join(home, 'Library', 'LaunchAgents');
   return {
     env,
-    plist: path.join(launchAgents, 'com.devbridge.agent.plist'),
+    plist: path.join(launchAgents, 'com.simcast.host.plist'),
     run: (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env, timeout: 30000 }),
     calls: () => {
       try {
-        return fs.readFileSync(env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+        return fs.readFileSync(env.SIMCAST_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
           .filter((c) => c.cmd === 'launchctl').map((c) => c.args);
       } catch {
         return [];
@@ -51,7 +51,7 @@ function sandbox(extraEnv = {}) {
     },
     loaded: () => {
       try {
-        return JSON.parse(fs.readFileSync(env.DEVBRIDGE_FAKE_STATE, 'utf8')).launchctl || {};
+        return JSON.parse(fs.readFileSync(env.SIMCAST_FAKE_STATE, 'utf8')).launchctl || {};
       } catch {
         return {};
       }
@@ -79,22 +79,22 @@ test('install writes the LaunchAgent and bootstraps it in the GUI session', () =
   const r = box.run('install', '--port', '7999');
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const xml = fs.readFileSync(box.plist, 'utf8');
-  assert.match(xml, /<key>Label<\/key><string>com\.devbridge\.agent<\/string>/);
+  assert.match(xml, /<key>Label<\/key><string>com\.simcast\.host<\/string>/);
   assert.deepEqual(programArguments(xml), [stableNode, path.resolve(bin), 'serve', '--port', '7999']);
   // Plain KeepAlive: the agent exits 0 to restart itself after an upgrade.
   assert.match(xml, /<key>KeepAlive<\/key><true\/>/);
   assert.match(xml, /<key>RunAtLoad<\/key><true\/>/);
   assert.match(xml, /<key>ProcessType<\/key><string>Interactive<\/string>/);
-  const log = box.env.DEVBRIDGE_LOG_FILE;
+  const log = box.env.SIMCAST_LOG_FILE;
   assert.ok(xml.includes(`<key>StandardOutPath</key><string>${log}</string>`), 'stdout log');
   assert.ok(xml.includes(`<key>StandardErrorPath</key><string>${log}</string>`), 'stderr log');
   assert.equal(envVars(xml).LANG, 'en_US.UTF-8');
 
   const uid = process.getuid?.() ?? 501;
   assert.deepEqual(box.calls().find((a) => a[0] === 'bootstrap'), ['bootstrap', `gui/${uid}`, box.plist]);
-  assert.ok(box.loaded()['com.devbridge.agent'], 'loaded in the fake launchd');
+  assert.ok(box.loaded()['com.simcast.host'], 'loaded in the fake launchd');
   assert.match(r.stdout, new RegExp(log.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  assert.match(r.stdout, /devbridge-host pair/);
+  assert.match(r.stdout, /simcast-host pair/);
 });
 
 test('install twice boots the old job out first', () => {
@@ -105,7 +105,7 @@ test('install twice boots the old job out first', () => {
   const subs = box.calls().map((a) => a[0]);
   assert.deepEqual(subs, ['bootout', 'bootstrap', 'bootout', 'bootstrap']);
   assert.deepEqual(programArguments(fs.readFileSync(box.plist, 'utf8')).slice(2), ['serve']);
-  assert.ok(box.loaded()['com.devbridge.agent']);
+  assert.ok(box.loaded()['com.simcast.host']);
 });
 
 test('stablePath: a Homebrew Cellar path becomes its opt link, so upgrades keep the plist valid', async () => {
@@ -120,30 +120,30 @@ test('uninstall boots the job out and removes the plist', () => {
   const r = box.run('uninstall');
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(fs.existsSync(box.plist), false);
-  assert.deepEqual(box.calls().at(-1), ['bootout', `gui/${process.getuid?.() ?? 501}/com.devbridge.agent`]);
-  assert.equal(box.loaded()['com.devbridge.agent'], undefined);
+  assert.deepEqual(box.calls().at(-1), ['bootout', `gui/${process.getuid?.() ?? 501}/com.simcast.host`]);
+  assert.equal(box.loaded()['com.simcast.host'], undefined);
   // Nothing left to remove is still fine.
   assert.equal(box.run('uninstall').status, 0);
 });
 
-test('DEVBRIDGE_EXTRA_PATH from the calling shell carries into the plist', () => {
+test('SIMCAST_EXTRA_PATH from the calling shell carries into the plist', () => {
   const extra = ['/Users/adi/.rbenv/shims', '/opt/tools & more'].join(':');
-  const box = sandbox({ DEVBRIDGE_EXTRA_PATH: extra });
+  const box = sandbox({ SIMCAST_EXTRA_PATH: extra });
   assert.equal(box.run('install').status, 0);
   const xml = fs.readFileSync(box.plist, 'utf8');
   assert.match(xml, /tools &amp; more/, 'escaped');
-  assert.equal(envVars(xml).DEVBRIDGE_EXTRA_PATH, extra);
+  assert.equal(envVars(xml).SIMCAST_EXTRA_PATH, extra);
 });
 
-test('install again keeps the plist\'s DEVBRIDGE_TUNNEL_PORT_OFFSET and EXTRA_PATH unless the shell sets them', () => {
-  const box = sandbox({ DEVBRIDGE_TUNNEL_PORT_OFFSET: '10000', DEVBRIDGE_EXTRA_PATH: '/a & b' });
+test('install again keeps the plist\'s SIMCAST_TUNNEL_PORT_OFFSET and EXTRA_PATH unless the shell sets them', () => {
+  const box = sandbox({ SIMCAST_TUNNEL_PORT_OFFSET: '10000', SIMCAST_EXTRA_PATH: '/a & b' });
   assert.equal(box.run('install').status, 0);
-  delete box.env.DEVBRIDGE_TUNNEL_PORT_OFFSET;
-  box.env.DEVBRIDGE_EXTRA_PATH = '/new';
+  delete box.env.SIMCAST_TUNNEL_PORT_OFFSET;
+  box.env.SIMCAST_EXTRA_PATH = '/new';
   assert.equal(box.run('install').status, 0);
   const env = envVars(fs.readFileSync(box.plist, 'utf8'));
-  assert.equal(env.DEVBRIDGE_TUNNEL_PORT_OFFSET, '10000');
-  assert.equal(env.DEVBRIDGE_EXTRA_PATH, '/new');
+  assert.equal(env.SIMCAST_TUNNEL_PORT_OFFSET, '10000');
+  assert.equal(env.SIMCAST_EXTRA_PATH, '/new');
 });
 
 test('install rejects a port that is not a number', () => {

@@ -84,7 +84,7 @@ test('a committed ios/ folder is uploaded, node_modules still is not', async () 
   const r = await sync(root);
   const src = agent.projectSrc(r.id);
   assert.equal(fs.existsSync(path.join(src, 'ios', 'Podfile')), true);
-  assert.equal(fs.existsSync(path.join(src, 'ios', 'DevbridgeSynced.xcworkspace', 'contents.xcworkspacedata')), true);
+  assert.equal(fs.existsSync(path.join(src, 'ios', 'SimcastSynced.xcworkspace', 'contents.xcworkspacedata')), true);
   assert.equal(fs.existsSync(path.join(src, 'node_modules')), false);
 });
 

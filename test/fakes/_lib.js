@@ -1,19 +1,19 @@
 // Shared by the fake Mac tools. Each fake records its call as one JSON line in
-// $DEVBRIDGE_FAKE_LOG, and exits 1 when its name is listed in $DEVBRIDGE_FAKE_FAIL.
+// $SIMCAST_FAKE_LOG, and exits 1 when its name is listed in $SIMCAST_FAKE_FAIL.
 //
-// Fake state: $DEVBRIDGE_FAKE_STATE names a JSON file the fakes read and write
+// Fake state: $SIMCAST_FAKE_STATE names a JSON file the fakes read and write
 // (readState / writeState). Missing keys, or no file at all, fall back to
 // DEFAULT_STATE: a fully set-up Mac. A test writes an "unset-up" state, runs a
 // fix (e.g. `sudo xcodebuild -license accept`), and the fake flips the key, so
-// the re-check passes. Without $DEVBRIDGE_FAKE_STATE, writes are dropped.
+// the re-check passes. Without $SIMCAST_FAKE_STATE, writes are dropped.
 // State delay: { <fake>: ms } makes that fake wait first (a slow build, say).
 //
-// Root: the fake sudo runs the inner fake with DEVBRIDGE_FAKE_ROOT=1. Commands
+// Root: the fake sudo runs the inner fake with SIMCAST_FAKE_ROOT=1. Commands
 // that need root on a real Mac (xcode-select -s, xcodebuild -license accept and
 // -runFirstLaunch, pmset -a) fail without it, and brew refuses to run with it.
 //
 // Missing tools: the agent's which() treats a fake as present when
-// <DEVBRIDGE_FAKE_TOOLS>/<cmd>.js exists, so a fake can't vanish. A "not
+// <SIMCAST_FAKE_TOOLS>/<cmd>.js exists, so a fake can't vanish. A "not
 // installed" tool instead exits 127 with "command not found" for every call:
 // pod when podInstalled is false, idb_companion when idbInstalled is false, and
 // any fake named in the state's `missing` list. Checks for tools that setup
@@ -42,7 +42,7 @@ export const DEFAULT_STATE = {
   macosVersion: '26.0',
   macosBuild: '25A354',
   launchctl: {}, // loaded label -> { domain, plist, pid }
-  devices: null, // null: simulators.json (or $DEVBRIDGE_FAKE_SIMULATORS)
+  devices: null, // null: simulators.json (or $SIMCAST_FAKE_SIMULATORS)
   unavailableDevices: 0,
   caffeinate: [], // live fake caffeinates: [{ pid, args }]
   defaults: {}, // other `defaults write` values: { domain: { key: value } }
@@ -53,10 +53,10 @@ export const DEFAULT_STATE = {
 
 export function start(cmd) {
   const args = process.argv.slice(2);
-  if (process.env.DEVBRIDGE_FAKE_LOG) {
-    fs.appendFileSync(process.env.DEVBRIDGE_FAKE_LOG, `${JSON.stringify({ cmd, args, cwd: process.cwd(), at: Date.now() })}\n`);
+  if (process.env.SIMCAST_FAKE_LOG) {
+    fs.appendFileSync(process.env.SIMCAST_FAKE_LOG, `${JSON.stringify({ cmd, args, cwd: process.cwd(), at: Date.now() })}\n`);
   }
-  const failing = (process.env.DEVBRIDGE_FAKE_FAIL || '').split(',').map((s) => s.trim());
+  const failing = (process.env.SIMCAST_FAKE_FAIL || '').split(',').map((s) => s.trim());
   if (failing.includes(cmd)) {
     console.error(`error: fake ${cmd} was told to fail`);
     process.exit(1);
@@ -73,7 +73,7 @@ export function notInstalled(cmd) {
   process.exit(127);
 }
 
-export const isRoot = () => process.env.DEVBRIDGE_FAKE_ROOT === '1';
+export const isRoot = () => process.env.SIMCAST_FAKE_ROOT === '1';
 
 export function flag(args, name) {
   const i = args.indexOf(name);
@@ -105,7 +105,7 @@ export function pidAlive(pid) {
 
 // --- state ---
 
-const stateFile = () => process.env.DEVBRIDGE_FAKE_STATE;
+const stateFile = () => process.env.SIMCAST_FAKE_STATE;
 
 function readRaw() {
   const file = stateFile();

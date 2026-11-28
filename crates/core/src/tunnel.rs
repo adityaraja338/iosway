@@ -1,5 +1,5 @@
 //! The PC's side of the tunnel (docs/protocol.md, "Tunnel"): Metro and
-//! `devbridge reverse` ports reach `localhost` on the Mac without the Mac ever
+//! `simcast reverse` ports reach `localhost` on the Mac without the Mac ever
 //! connecting to the PC.
 //!
 //! - **Control:** one `/tunnel` WebSocket per PC ([`Tunnel`]). The agent says
@@ -8,7 +8,7 @@
 //!   accepted on the Mac's loopback, `open`.
 //! - **Data:** for each `open`, the PC connects to `127.0.0.1:pcPort` (then
 //!   `[::1]:pcPort`) and opens `GET /tunnel/data?id=<id>` with
-//!   `Upgrade: devbridge-tcp` ([`connect_data`]) at the same time, then copies
+//!   `Upgrade: simcast-tcp` ([`connect_data`]) at the same time, then copies
 //!   bytes both ways ([`serve_one`]). If the local port doesn't answer, the PC
 //!   sends `refused`.
 //! - Only ports in the PC's own allowlist (`tunnel.json`) are ever connected
@@ -39,7 +39,7 @@ pub const CONTROL_PATH: &str = "/tunnel";
 /// The data upgrade's path (`?id=<id>` follows).
 pub const DATA_PATH: &str = "/tunnel/data";
 /// The `Upgrade` token of a data stream.
-pub const DATA_UPGRADE: &str = "devbridge-tcp";
+pub const DATA_UPGRADE: &str = "simcast-tcp";
 /// At most this many ports for each PC.
 pub const MAX_PORTS: usize = 16;
 /// The response header of a data upgrade is read up to `\r\n\r\n`, at most this much.
@@ -63,13 +63,13 @@ pub const LOST: &str = "Lost the connection to the Mac.";
 /// [`TunnelState::Offline`] after a 1001 close.
 pub const AGENT_STOPPED: &str = "The agent on the Mac stopped.";
 
-/// What a port is for, which `devbridge tunnel` shows.
+/// What a port is for, which `simcast tunnel` shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PortName {
-    /// The Metro port of `devbridge run ios`.
+    /// The Metro port of `simcast run ios`.
     Metro,
-    /// A port from `devbridge reverse`.
+    /// A port from `simcast reverse`.
     Reverse,
 }
 
@@ -148,7 +148,7 @@ pub enum TunnelState {
     /// helper's state file: [`LOST`], [`AGENT_STOPPED`], "Can't reach the Mac
     /// at {host}:{port} ({detail})." or a `load_cfg` error's text.
     Offline(String),
-    /// Final: 401/403 on the upgrade (the `x-devbridge-error` text), a 404 on
+    /// Final: 401/403 on the upgrade (the `x-simcast-error` text), a 404 on
     /// it (`ws::OLDER_AGENT`), a close with 4001 ([`UNPAIRED_REASON`] when it
     /// has no reason), 4003 ([`TAKEN_OVER_REASON`]) or 4009
     /// ([`REPLACED_REASON`]), or a protocol mismatch in the hello
@@ -471,12 +471,12 @@ async fn read_head(sock: &mut TcpStream) -> io::Result<(String, Vec<u8>)> {
 
 /// Opens a data stream for `id`: a new TCP connection to the agent (nodelay),
 /// `GET /tunnel/data?id=<id>` with `Connection: Upgrade`, `Upgrade:
-/// devbridge-tcp` and the config's 4 headers, then reads the response up to
+/// simcast-tcp` and the config's 4 headers, then reads the response up to
 /// `\r\n\r\n` (at most [`MAX_RESPONSE_HEADER`]). Ok on `101`: the socket and
 /// any bytes that came after the header (write them to the local socket first,
 /// so none are lost). Any other status (404/410 for an unknown or expired id,
 /// 401/403) is an error whose text has the status:
-/// "The Mac answered HTTP {status}: {x-devbridge-error, decoded}" (or without
+/// "The Mac answered HTTP {status}: {x-simcast-error, decoded}" (or without
 /// the colon part when there's no header). The connect and the answer each
 /// time out after [`DATA_CONNECT_TIMEOUT`].
 pub async fn connect_data(cfg: &Config, id: &str) -> io::Result<(TcpStream, Vec<u8>)> {
@@ -505,7 +505,7 @@ pub async fn connect_data(cfg: &Config, id: &str) -> io::Result<(TcpStream, Vec<
     }
     let why = lines
         .filter_map(|l| l.split_once(':'))
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("x-devbridge-error"))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("x-simcast-error"))
         .map(|(_, v)| crate::ws::decode(v.trim()))
         .filter(|v| !v.is_empty());
     let msg = match why {
@@ -697,7 +697,7 @@ mod tests {
         let req = data_request(&cfg, "a+b/c").unwrap();
         assert_eq!(
             req,
-            format!("GET /tunnel/data?id=a%2Bb%2Fc HTTP/1.1\r\nHost: 192.168.1.20:7878\r\nConnection: Upgrade\r\nUpgrade: devbridge-tcp\r\nauthorization: Bearer tok\r\nx-devbridge-client: client-1\r\nx-devbridge-client-name: PC\r\nx-devbridge-protocol: {}\r\n\r\n", crate::PROTOCOL)
+            format!("GET /tunnel/data?id=a%2Bb%2Fc HTTP/1.1\r\nHost: 192.168.1.20:7878\r\nConnection: Upgrade\r\nUpgrade: simcast-tcp\r\nauthorization: Bearer tok\r\nx-simcast-client: client-1\r\nx-simcast-client-name: PC\r\nx-simcast-protocol: {}\r\n\r\n", crate::PROTOCOL)
         );
         assert_eq!(host_header("fe80::1", 7878), "[fe80::1]:7878");
         cfg.token = "tok\r\nx-evil: 1".into();

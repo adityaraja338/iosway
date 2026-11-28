@@ -1,6 +1,6 @@
 // Keeps the Mac from idle-sleeping while a PC is connected or a sync or build
 // runs: one `caffeinate -i -w <agent pid>` for all holds. After the last hold
-// ends it stays a while (DEVBRIDGE_AWAKE_GRACE_MS, default 2 minutes), so a PC
+// ends it stays a while (SIMCAST_AWAKE_GRACE_MS, default 2 minutes), so a PC
 // that reconnects or runs again soon doesn't find the Mac asleep. caffeinate
 // exits on its own if the agent dies (-w).
 import { spawnTool } from './exec.js';
@@ -22,7 +22,7 @@ let graceTimer = null;
 let warned = false;
 
 const graceMs = () => {
-  const ms = Number(process.env.DEVBRIDGE_AWAKE_GRACE_MS);
+  const ms = Number(process.env.SIMCAST_AWAKE_GRACE_MS);
   return Number.isFinite(ms) && ms >= 0 ? ms : 120_000;
 };
 
@@ -55,10 +55,10 @@ function startCaffeinate() {
 }
 
 // caffeinate died (killed by hand, say) while the Mac should stay awake: start
-// another after DEVBRIDGE_AWAKE_RESPAWN_MS (default 5 s), so one that keeps
+// another after SIMCAST_AWAKE_RESPAWN_MS (default 5 s), so one that keeps
 // dying restarts at most that often. One log line per burst of respawns.
 const respawnMs = () => {
-  const ms = Number(process.env.DEVBRIDGE_AWAKE_RESPAWN_MS);
+  const ms = Number(process.env.SIMCAST_AWAKE_RESPAWN_MS);
   return Number.isFinite(ms) && ms >= 0 ? ms : 5_000;
 };
 let respawnTimer = null;

@@ -1,14 +1,13 @@
 {
-  "name": "devbridge-host",
-  "version": "0.8.0",
-  "description": "The Mac side of devbridge: host this Mac's iOS Simulator for Windows, Linux and Mac clients.",
+  "name": "simcast-host",
+  "version": "0.9.0",
+  "description": "The Mac side of simcast: host this Mac's iOS Simulator for Windows, Linux and Mac clients.",
   "type": "module",
   "bin": {
-    "devbridge-host": "bin/devbridge-host.js",
-    "dbh": "bin/devbridge-host.js"
+    "simcast-host": "bin/simcast-host.js"
   },
   "files": [
-    "bin/devbridge-host.js",
+    "bin/simcast-host.js",
     "src/agent/",
     "src/common.js",
     "proto/",

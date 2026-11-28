@@ -5,7 +5,7 @@ Read this first if you are picking up the work in a new session. It says where t
 ## Where things are
 
 - **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
-- **Current milestone:** 0.8 (simple setup, macOS/Linux clients; plan `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`): streams merged, Phase 2 in progress. Earlier: M3 is done (2026-10-22; PR #2 to merge). Before that: M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
+- **Current milestone:** 0.9: the project is renamed from devbridge to simcast (the old name belongs to an unrelated project); the entries below use the old names. Before that, 0.8 (simple setup, macOS/Linux clients; plan `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`): streams merged, Phase 2 in progress. Earlier: M3 is done (2026-10-22; PR #2 to merge). Before that: M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
 - **Branches:**
   - `m3-connect`: cut from `m2-rust-core` at 6c7506d (v0.6.2). **Work happens here.**
   - `m2-rust-core`: M0+M1+M2, the head of PR adityaraja338/devbridge#1 to `main`. Don't commit to it any more.
@@ -37,9 +37,21 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 4. (done) The M3 checklist passed and CI is green on 20b3acc (PR #2); M3 is ticked in TODO.md.
 5. (done) PR #2 merged into `main` (3127a36).
 6. Release 0.7.1 (the stall log, the formula audit fixes, the idb_companion trust fix; see the entries below), then push its formula to the tap, when the maintainer says so. Then plan M4. (Superseded by 0.8.)
-7. 0.8: (done) the same-Mac test. Tag 0.8.0: it needs only `NPM_TOKEN`, which is set (no tap, no `formula_renames`).
+7. 0.8: (done) the same-Mac test. (Superseded by 0.9.)
+8. 0.9: rename the GitHub repo to `adityaraja338/simcast`, then tag 0.9.0 (it needs only `NPM_TOKEN`; npm publishes `simcast-host`). The Mac running the 0.8 host moves by hand: uninstall `devbridge-host`, install `simcast-host`, pair again.
 
 ## Log
+
+### 2026-11-28: 0.9 — renamed to simcast
+
+"devbridge" is taken by an unrelated project, so everything is renamed, and the version is 0.9.0. Nobody else uses the tool, so there is no migration and no aliases: the old names simply stop existing.
+
+- **Commands:** `devbridge` (`devbridge.exe`) → `simcast` (`simcast.exe`); `devbridge-view` → `simcast-view`; `devbridge-host` (npm package and bin, `bin/devbridge-host.js`) → `simcast-host` (`bin/simcast-host.js`). Crates `devbridge-core`/`devbridge-cli` → `simcast-core`/`simcast-cli` (`simcast_core` in Rust).
+- **No short names:** `db`, `db.exe` and `dbh` are gone (the npm bin, the symlinks in `install-client.sh` and `package-client.sh`, `db.exe` in the Windows zip, and the docs).
+- **Places:** `~/.devbridge` → `~/.simcast`; `~/.config/devbridge`, the XDG data folder and the Windows `%APPDATA%`/`%LOCALAPPDATA%` folders → `simcast`; LaunchAgent `com.devbridge.agent` → `com.simcast.host`; log `~/Library/Logs/devbridge-agent.log` → `~/Library/Logs/simcast-host.log`.
+- **Wire:** Bonjour `_devbridge._tcp` → `_simcast._tcp`; headers `x-devbridge-*` → `x-simcast-*`; env vars `DEVBRIDGE_*` → `SIMCAST_*`; `.devbridgeignore` → `.simcastignore`.
+- **Release:** GitHub `adityaraja338/devbridge` → `adityaraja338/simcast` (URLs only; the repo is renamed after this); assets `simcast-<target>.tar.gz`, `simcast-windows-x64.zip`, `simcast-host-<v>.tgz`.
+- **Rest:** window titles, user agents, temp dir prefixes, test fixtures (`SimcastCng`, `SimcastSynced`, `simcast-cng`) and docs; `devbridge-product-brief.md` → `simcast-product-brief.md`. History (this log's older entries, `docs/plans/`, `docs/superpowers/`, ticked TODO items) keeps the old names.
 
 ### 2026-11-27: 0.8 — no older versions to support
 

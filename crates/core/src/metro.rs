@@ -42,7 +42,7 @@ fn unmapped(addr: SocketAddr) -> IpAddr {
 }
 
 /// Whether Metro answers on this PC: `GET http://127.0.0.1:<port>/status` with a
-/// plain client (no devbridge headers), 2 s timeout, and the body contains
+/// plain client (no simcast headers), 2 s timeout, and the body contains
 /// "running". Any error means false.
 pub async fn metro_running(port: u16) -> bool {
     let Ok(client) = reqwest::Client::builder()
@@ -96,7 +96,7 @@ pub const DIRECT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// with two leading spaces. For EHOSTUNREACH (macOS Local Network privacy
 /// keeping the agent off the network):
 /// - "  macOS keeps the agent off your network. On the Mac, turn on node in"
-/// - "  System Settings › Privacy & Security › Local Network, then run: devbridge-host install"
+/// - "  System Settings › Privacy & Security › Local Network, then run: simcast-host install"
 ///
 /// Otherwise (Windows Firewall drops the packets, which times out):
 /// - "  Allow it in Windows Firewall (PowerShell as admin):"
@@ -105,7 +105,7 @@ pub fn unreachable_metro(url: &str, why: &str, port: u16) -> (String, Vec<String
     let details = if why.contains("EHOSTUNREACH") {
         vec![
             "  macOS keeps the agent off your network. On the Mac, turn on node in".into(),
-            "  System Settings › Privacy & Security › Local Network, then run: devbridge-host install".into(),
+            "  System Settings › Privacy & Security › Local Network, then run: simcast-host install".into(),
         ]
     } else {
         vec![

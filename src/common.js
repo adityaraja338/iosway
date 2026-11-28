@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 // The agent's protocol range: it serves clients of protocol MIN_CLIENT_PROTOCOL
 // to PROTOCOL, and reports the one it agrees on with each client (see
 // negotiateProtocol). PROTOCOL must match the Rust core's (crates/core/src/version.rs,
@@ -10,7 +10,7 @@ export const VERSION = '0.8.0';
 export const PROTOCOL = 2;
 export const MIN_CLIENT_PROTOCOL = 2;
 // Clients send their protocol with every request and upgrade.
-export const PROTOCOL_HEADER = 'x-devbridge-protocol';
+export const PROTOCOL_HEADER = 'x-simcast-protocol';
 
 // The protocol the agent reports to a client (`protocol` in /health and the
 // hellos): min(header, max), where a missing or malformed header means 1 (a
@@ -27,7 +27,7 @@ export const DEFAULT_METRO_PORT = 8081;
 
 // Never synced, at any depth.
 export const IGNORE_ANYWHERE = new Set([
-  'node_modules', '.git', '.expo', '.devbridge', '.turbo', '.next',
+  'node_modules', '.git', '.expo', '.simcast', '.turbo', '.next',
   'coverage', 'Pods', '.DS_Store', 'Thumbs.db', '.gradle', '.idea',
 ]);
 // Never synced when they sit at the project root. ("ios" is added in prebuild mode.)

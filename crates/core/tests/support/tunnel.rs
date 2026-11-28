@@ -5,7 +5,7 @@
 //!   each wanted port listens on `127.0.0.1:<ephemeral>` (the "Mac port"),
 //!   answering with a `ports` message. Each connection accepted there is kept
 //!   paused under a new id and announced with `open`.
-//! - `/tunnel/data?id=`: an unknown id gets 404 with `x-devbridge-error`; a
+//! - `/tunnel/data?id=`: an unknown id gets 404 with `x-simcast-error`; a
 //!   known one gets the 101, sent in one write together with whatever the
 //!   Mac-side client already sent (so the PC sees bytes after the header), and
 //!   then bytes are copied both ways.
@@ -19,9 +19,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use devbridge_core::Config;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
+use simcast_core::Config;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -43,7 +43,7 @@ pub enum ControlPlan {
     CloseAfter(Duration, u16, String),
     /// Serve, then drop the TCP connection (no Close frame) after a while.
     DropAfter(Duration),
-    /// Refuse the upgrade with a bare response and this raw `x-devbridge-error`.
+    /// Refuse the upgrade with a bare response and this raw `x-simcast-error`.
     Refuse(u16, Option<String>),
 }
 
@@ -219,7 +219,7 @@ async fn data(
     let mac = shared.pending.lock().unwrap().remove(&id);
     let Some(mut mac) = mac else {
         let _ = stream
-            .write_all(b"HTTP/1.1 404 Not Found\r\nx-devbridge-error: Unknown%20stream\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .write_all(b"HTTP/1.1 404 Not Found\r\nx-simcast-error: Unknown%20stream\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
             .await;
         return;
     };
@@ -230,7 +230,7 @@ async fn data(
         _ => 0,
     };
     let mut answer =
-        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: devbridge-tcp\r\n\r\n"
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: simcast-tcp\r\n\r\n"
             .to_vec();
     answer.extend_from_slice(&early[..n]);
     shared.bytes_with_101.fetch_add(n, Ordering::SeqCst);

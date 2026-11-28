@@ -1,17 +1,17 @@
 [package]
-name = "devbridge-view"
+name = "simcast-view"
 version.workspace = true
 edition.workspace = true
-description = "Native window for a Mac's iOS Simulator (devbridge), on Windows, macOS and Linux"
+description = "Native window for a Mac's iOS Simulator (simcast), on Windows, macOS and Linux"
 license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "devbridge-view"
+name = "simcast-view"
 path = "src/main.rs"
 
 [dependencies]
-devbridge-core = { path = "../crates/core" }
+simcast-core = { path = "../crates/core" }
 futures-util = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }

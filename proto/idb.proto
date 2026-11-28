@@ -1,5 +1,5 @@
 // Vendored from https://github.com/facebook/idb/blob/main/proto/idb.proto (MIT License, Copyright (c) Meta Platforms, Inc. and affiliates).
-// devbridge uses the describe, video_stream, hid, open_url and screenshot RPCs.
+// simcast uses the describe, video_stream, hid, open_url and screenshot RPCs.
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  *

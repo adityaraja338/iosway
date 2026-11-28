@@ -2,32 +2,32 @@
 //! `unpair`, `reverse`, `tunnel`, `wake`, `run ios --direct`), without the
 //! browser viewer's `--browser` and `--no-open` lines (decision Q1).
 
-use devbridge_core::VERSION;
+use simcast_core::VERSION;
 
 /// The help text, ending in one newline (print it with `println!`, as Node's
 /// `console.log(HELP)` adds a second).
 pub fn help() -> String {
     format!(
-        "devbridge {VERSION} — use your Mac's iOS Simulator from Windows, macOS or Linux
+        "simcast {VERSION} — use your Mac's iOS Simulator from Windows, macOS or Linux
 
 On the Mac, install the host with:
-  curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash
+  curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash
 
-In your project, run devbridge with no command for a session driven by keys:
+In your project, run simcast with no command for a session driven by keys:
  i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit
 Metro keeps running in its own terminal.
 
 On this computer (inside your project):
-  devbridge pair                    Find the Mac on this network and pair with the code that
-                                    \"devbridge-host pair\" shows on the Mac
-  devbridge pair <mac-ip>           The same, for the Mac at this address
+  simcast pair                      Find the Mac on this network and pair with the code that
+                                    \"simcast-host pair\" shows on the Mac
+  simcast pair <mac-ip>             The same, for the Mac at this address
       --code <digits>               Give the code here instead of typing it
       --force                       Take the Mac over even if another PC is using it
-  devbridge unpair                  Forget the Mac, on this PC and on the Mac
-  devbridge doctor                  Check the Mac, Metro and the network
-  devbridge devices                 List iOS simulators on the Mac
-  devbridge sync                    Copy changed project files to the Mac
-  devbridge run ios                 Sync, build if native code changed, install, launch
+  simcast unpair                    Forget the Mac, on this PC and on the Mac
+  simcast doctor                    Check the Mac, Metro and the network
+  simcast devices                   List iOS simulators on the Mac
+  simcast sync                      Copy changed project files to the Mac
+  simcast run ios                   Sync, build if native code changed, install, launch
       --device <name|udid>          Pick a simulator (\"iPhone 17 Pro\", \"iPad\")
       --rebuild                     Force a native build
       --clean                       Clean prebuild and Xcode build folders
@@ -36,17 +36,17 @@ On this computer (inside your project):
       --metro-host <ip>             Override the IP the Mac uses to reach Metro (implies --direct)
       --verbose                     Show the full build output
       --show-mac                    Also open Device Hub/Simulator on the Mac
-  devbridge run android             Run \"npx expo run:android\" on this PC
-  devbridge reverse <port>          Make localhost:<port> on the Mac reach this PC (your backend)
+  simcast run android               Run \"npx expo run:android\" on this PC
+  simcast reverse <port>            Make localhost:<port> on the Mac reach this PC (your backend)
       --list | --remove <port> | --remove-all
-  devbridge tunnel [stop]           Show the background tunnel to the Mac, or stop it
-  devbridge wake                    Wake the Mac with Wake-on-LAN
-  devbridge sim <action> [value]    boot | shutdown | erase | show | dark | light |
+  simcast tunnel [stop]             Show the background tunnel to the Mac, or stop it
+  simcast wake                      Wake the Mac with Wake-on-LAN
+  simcast sim <action> [value]      boot | shutdown | erase | show | dark | light |
                                     url <link> | location <lat,lon|clear> |
                                     push [payload.json] | screenshot [file.png]
-  devbridge logs [--all]            Stream the app's native logs from the simulator
-  devbridge stream-test [--device]  Check the live screen stream without the window
-  devbridge view [--device <name>]  Open a simulator window on this PC (one device per window).
+  simcast logs [--all]              Stream the app's native logs from the simulator
+  simcast stream-test [--device]    Check the live screen stream without the window
+  simcast view [--device <name>]    Open a simulator window on this PC (one device per window).
                                     No device: brings the most recent window forward.
                                     A device that's open: brings its window forward.
                                     Otherwise asks: switch the most recent window, or a new one
@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn no_browser_lines() {
         let h = help();
-        assert!(h.starts_with(&format!("devbridge {VERSION} — ")));
+        assert!(h.starts_with(&format!("simcast {VERSION} — ")));
         assert!(!h.contains("--browser") && !h.contains("--no-open"));
         assert!(h.ends_with("light\n"));
     }
@@ -79,13 +79,13 @@ mod tests {
     fn the_m3_commands() {
         let h = help();
         for cmd in [
-            "devbridge pair  ",
-            "devbridge pair <mac-ip>  ",
+            "simcast pair  ",
+            "simcast pair <mac-ip>  ",
             "--code <digits>",
-            "devbridge unpair",
-            "devbridge reverse <port>",
-            "devbridge tunnel [stop]",
-            "devbridge wake",
+            "simcast unpair",
+            "simcast reverse <port>",
+            "simcast tunnel [stop]",
+            "simcast wake",
             "--direct",
         ] {
             assert!(h.contains(cmd), "{cmd}");

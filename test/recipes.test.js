@@ -67,7 +67,7 @@ describe('pickRecipe', () => {
   });
 
   test('a project without expo gets an error naming the frameworks and CONTRIBUTING.md', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-norecipe-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-norecipe-'));
     try {
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { react: '19.1.0' } }));
       assert.throws(() => pickRecipe(dir), (err) => /Expo/.test(err.message) && /CONTRIBUTING\.md/.test(err.message));
@@ -162,9 +162,9 @@ describe('the Metro warning: tunnel, no tunnel, direct', () => {
     }
   });
 
-  test('a localhost URL with no tunnel on its port: run ios again, or devbridge tunnel', async () => {
+  test('a localhost URL with no tunnel on its port: run ios again, or simcast tunnel', async () => {
     const port = await closedPort();
-    const want = [`No tunnel from the PC for port ${port}. Run devbridge run ios again, or devbridge tunnel to check it.`];
+    const want = [`No tunnel from the PC for port ${port}. Run simcast run ios again, or simcast tunnel to check it.`];
     assert.deepEqual(await launchWarnings(`http://localhost:${port}`, listeningOn(port + 1)), want);
     // Without ctx.tunnel the recipe asks tunnel.js, where no PC has this port.
     assert.deepEqual(await launchWarnings(`http://localhost:${port}`), want);

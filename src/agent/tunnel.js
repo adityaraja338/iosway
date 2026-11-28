@@ -1,7 +1,7 @@
 // The tunnel (docs/protocol.md, "Tunnel"): each PC holds one /tunnel control
 // WebSocket; the agent listens on the Mac's 127.0.0.1 and ::1 for the PC's
 // ports, and every accepted TCP connection becomes one PC-opened
-// GET /tunnel/data?id= upgraded to a raw TCP stream (Upgrade: devbridge-tcp).
+// GET /tunnel/data?id= upgraded to a raw TCP stream (Upgrade: simcast-tcp).
 // The agent never opens a connection to the PC.
 //
 // State, per PC (by client id):
@@ -21,16 +21,16 @@ export const MAX_CONNECTIONS = 256; // waiting or open, per PC
 export const PENDING_MS = 5000; // an accepted connection waits this long for its data stream
 export const GRACE_MS = 10000; // listeners stay up this long after the control connection is lost
 // Test-only: macPort = port + offset (0 in real use).
-export const portOffset = () => Number(process.env.DEVBRIDGE_TUNNEL_PORT_OFFSET) || 0;
-// Test-only: shorter timers (DEVBRIDGE_TUNNEL_PENDING_MS, DEVBRIDGE_TUNNEL_GRACE_MS).
+export const portOffset = () => Number(process.env.SIMCAST_TUNNEL_PORT_OFFSET) || 0;
+// Test-only: shorter timers (SIMCAST_TUNNEL_PENDING_MS, SIMCAST_TUNNEL_GRACE_MS).
 const msFromEnv = (name, fallback) => {
   const ms = Number(process.env[name]);
   return Number.isFinite(ms) && ms > 0 ? ms : fallback;
 };
-const pendingMs = () => msFromEnv('DEVBRIDGE_TUNNEL_PENDING_MS', PENDING_MS);
-const graceMs = () => msFromEnv('DEVBRIDGE_TUNNEL_GRACE_MS', GRACE_MS);
+const pendingMs = () => msFromEnv('SIMCAST_TUNNEL_PENDING_MS', PENDING_MS);
+const graceMs = () => msFromEnv('SIMCAST_TUNNEL_GRACE_MS', GRACE_MS);
 
-const UPGRADE = 'devbridge-tcp';
+const UPGRADE = 'simcast-tcp';
 const EXPIRED_KEEP_MS = 60_000; // an expired id answers 410 (not 404) this long
 const EXPIRED_MAX = 4096;
 
@@ -257,7 +257,7 @@ async function openPort(pc, p) {
   p.error = null;
   if (port < 1024 || macPort < 1024) p.error = 'Ports below 1024 can\'t be used on the Mac.';
   else if (macPort > 65535) p.error = `Port ${macPort} can't be used on the Mac.`;
-  else if (macPort === agentPort) p.error = `Port ${macPort} is the devbridge agent's own port.`;
+  else if (macPort === agentPort) p.error = `Port ${macPort} is the simcast agent's own port.`;
   else if (await answers(macPort)) p.error = `Port ${macPort} is in use on the Mac.`;
   if (p.error) {
     log(`${pc.name}: port ${macPort}: ${p.error}`);
@@ -342,11 +342,11 @@ function fail(entry, msg) {
 }
 
 function refuse(socket, status, msg) {
-  socket.write(`HTTP/1.1 ${status}\r\nx-devbridge-error: ${encodeURIComponent(msg)}\r\nConnection: close\r\n\r\n`);
+  socket.write(`HTTP/1.1 ${status}\r\nx-simcast-error: ${encodeURIComponent(msg)}\r\nConnection: close\r\n\r\n`);
   socket.destroy();
 }
 
-// GET /tunnel/data?id=<id> with Upgrade: devbridge-tcp, after the auth checks
+// GET /tunnel/data?id=<id> with Upgrade: simcast-tcp, after the auth checks
 // (`client` is the PC; the id must belong to a pending connection of that PC,
 // else 404, or 410 once it expired). Answers 101 and joins `socket` (with
 // `head` written first) to the waiting Mac-side connection. Never goes through

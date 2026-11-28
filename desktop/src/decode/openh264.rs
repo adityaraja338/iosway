@@ -3,7 +3,7 @@
 
 // Cisco's openh264, for Linux machines without libavcodec. Cisco pays the H.264
 // licence for its own binary only when each user downloads it from Cisco, so
-// it's fetched on first use into ~/.local/share/devbridge/ and checked against
+// it's fetched on first use into ~/.local/share/simcast/ and checked against
 // the SHA-256 Cisco publishes for it (pinned below).
 
 use std::ffi::{c_char, c_long, c_uchar, c_void};
@@ -22,7 +22,7 @@ pub fn dir() -> PathBuf {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
-    data.join("devbridge")
+    data.join("simcast")
 }
 
 // Downloads `url` (plain HTTP: the checksum is what's trusted).
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn openh264_checksum_mismatch_rejected() {
-        let dir = std::env::temp_dir().join(format!("devbridge-oh264-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("simcast-oh264-test-{}", std::process::id()));
         let err = save_checked(&dir, b"not the library", BUILD.1).expect_err("rejected");
         assert!(err.starts_with("openh264 download failed: checksum mismatch"), "{err}");
         assert!(!dir.join(BUILD.0).exists());

@@ -1,4 +1,4 @@
-# The devbridge Rust workspace: the client core, the devbridge.exe CLI and the
+# The simcast Rust workspace: the client core, the simcast.exe CLI and the
 # native simulator window (desktop/, which moves to crates/view in M4).
 # The version always equals package.json's (test/version.test.js checks it).
 
@@ -7,13 +7,13 @@ members = ["crates/core", "crates/cli", "desktop"]
 resolver = "2"
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/adityaraja338/devbridge"
+repository = "https://github.com/adityaraja338/simcast"
 
 [workspace.dependencies]
-devbridge-core = { path = "crates/core" }
+simcast-core = { path = "crates/core" }
 flate2 = "1.1"
 futures-util = { version = "0.3.31", default-features = false, features = ["sink", "std"] }
 gethostname = "1.1"

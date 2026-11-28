@@ -275,8 +275,8 @@ impl Viewer {
 
     fn update_title(&self, sh: &Shared) {
         self.window.set_title(&match &self.udid {
-            Some(_) => format!("{} — devbridge", self.device_name(sh)),
-            None => "devbridge".to_string(),
+            Some(_) => format!("{} — simcast", self.device_name(sh)),
+            None => "simcast".to_string(),
         });
         self.redraw();
     }
@@ -1113,7 +1113,7 @@ impl Viewer {
         sh.saves.borrow_mut().push(task);
     }
 
-    // Debug builds: DEVBRIDGE_VIEW_SCRIPT drives the same handlers the OS events
+    // Debug builds: SIMCAST_VIEW_SCRIPT drives the same handlers the OS events
     // do (coordinates in points from the window's top left), for checking the
     // window where nothing can click it. Steps: move X Y, down, up, tap X Y,
     // type TEXT, key HID [cmd] [shift] [alt].
@@ -1137,7 +1137,7 @@ impl Viewer {
                 self.feed(sh, InputEvent::Key { hid, down: true, mods });
                 self.feed(sh, InputEvent::Key { hid, down: false, mods });
             }
-            _ => eprintln!("devbridge-view: unknown script step {step:?}"),
+            _ => eprintln!("simcast-view: unknown script step {step:?}"),
         }
     }
 
@@ -1154,7 +1154,7 @@ pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<
         let logical = m.size().to_logical::<f64>(m.scale_factor());
         size.height = size.height.min(logical.height * 0.9);
     }
-    let mut a = Window::default_attributes().with_title("devbridge").with_inner_size(size).with_min_inner_size(LogicalSize::new(320.0, 520.0)).with_visible(true);
+    let mut a = Window::default_attributes().with_title("simcast").with_inner_size(size).with_min_inner_size(LogicalSize::new(320.0, 520.0)).with_visible(true);
     if let Some(other) = near {
         if let (Ok(pos), Some(m)) = (other.outer_position(), other.current_monitor()) {
             let w = other.outer_size().width as i32;

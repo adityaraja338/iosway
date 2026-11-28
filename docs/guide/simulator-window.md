@@ -1,22 +1,22 @@
 # The simulator window
 
 ```bash
-devbridge view
-devbridge view --device "iPhone 16e"
-devbridge view --quality sharp
+simcast view
+simcast view --device "iPhone 16e"
+simcast view --quality sharp
 ```
 
 Or press `v` in the [interactive session](daily-use.md).
 
-This opens the simulator in its own window on your computer, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, rotation, dark mode, screenshots and screen recording. The window, `devbridge-view`, is a native app on Windows, macOS and Linux, with the same look on each. The client installers include it.
+This opens the simulator in its own window on your computer, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, rotation, dark mode, screenshots and screen recording. The window, `simcast-view`, is a native app on Windows, macOS and Linux, with the same look on each. The client installers include it.
 
 Each window shows one simulator, and all windows share one connection to the Mac. The terminal isn't needed once a window is open.
 
-- `devbridge view` brings your most recently used window to the front, or opens one.
-- `devbridge view --device "iPhone 16e"` brings that device's window to the front if it's open. If not, it asks whether to switch your most recent window to it (which shuts that window's simulator down on the Mac) or open a new window. `--new-window` and `--replace` answer for you.
+- `simcast view` brings your most recently used window to the front, or opens one.
+- `simcast view --device "iPhone 16e"` brings that device's window to the front if it's open. If not, it asks whether to switch your most recent window to it (which shuts that window's simulator down on the Mac) or open a new window. `--new-window` and `--replace` answer for you.
 - Picking a different device in a window's device list asks the same question in a popup. Picking one that's already open in another window brings that window forward.
 
-**Close Device Hub (Xcode 27) or Simulator (Xcode 26) on the Mac while you use the window.** When either app shows a simulator, it takes that simulator's screen and the window gets no picture. The window tells you when it sees one of them open. `devbridge run ios` doesn't open them; add `--show-mac` if you want it to.
+**Close Device Hub (Xcode 27) or Simulator (Xcode 26) on the Mac while you use the window.** When either app shows a simulator, it takes that simulator's screen and the window gets no picture. The window tells you when it sees one of them open. `simcast run ios` doesn't open them; add `--show-mac` if you want it to.
 
 ## Using it
 
@@ -56,7 +56,7 @@ The Mac sends the screen as H.264 video, and the window decodes it with what you
 
 - **Windows:** Windows' own hardware decoder (Media Foundation).
 - **macOS:** the Mac's hardware decoder (VideoToolbox).
-- **Linux:** FFmpeg's `libavcodec` when it's installed (most desktop distributions have it). Otherwise the window downloads Cisco's openh264 decoder once, into `~/.local/share/devbridge/`, and checks its checksum, as Firefox does. devbridge doesn't ship an H.264 decoder itself, because only Cisco's own build is covered by its patent licence.
+- **Linux:** FFmpeg's `libavcodec` when it's installed (most desktop distributions have it). Otherwise the window downloads Cisco's openh264 decoder once, into `~/.local/share/simcast/`, and checks its checksum, as Firefox does. simcast doesn't ship an H.264 decoder itself, because only Cisco's own build is covered by its patent licence.
 
 If none of these works, the window uses fallback mode and says why.
 
@@ -69,9 +69,9 @@ If the live video can't start, the window switches to a fallback mode automatica
 With [Rust](https://rustup.rs) installed, from the root of a checkout:
 
 ```bash
-cargo build --release -p devbridge-view
+cargo build --release -p simcast-view
 ```
 
-On Windows this also needs the Visual Studio C++ Build Tools. The program lands in `target/release`. `devbridge` looks for the window next to itself, or at the path in `DEVBRIDGE_VIEW_EXE`.
+On Windows this also needs the Visual Studio C++ Build Tools. The program lands in `target/release`. `simcast` looks for the window next to itself, or at the path in `SIMCAST_VIEW_EXE`.
 
 How the live view works is in [Architecture](architecture.md#the-live-view).

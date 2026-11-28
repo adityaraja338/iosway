@@ -3,22 +3,22 @@
 // prints ("Registering Service …", then "Got a reply for service <name>.<type>.<domain>.:
 // Name now registered and active") and runs until killed.
 //
-// Recording: unlike the other fakes it does NOT write to $DEVBRIDGE_FAKE_LOG.
+// Recording: unlike the other fakes it does NOT write to $SIMCAST_FAKE_LOG.
 // Every agent starts it, asynchronously, right after listening, and a late line
 // there would race tests that expect an exact call log. Each call is recorded in
 // the fake state instead: state.dnssd = [{ pid, args, at }] (dead pids stay, as
-// for caffeinate; check them with pidAlive). Without $DEVBRIDGE_FAKE_STATE
+// for caffeinate; check them with pidAlive). Without $SIMCAST_FAKE_STATE
 // nothing is recorded.
 //
 // Behaviour:
-//   $DEVBRIDGE_FAKE_FAIL lists dns-sd: recorded, then exits 1 at once.
+//   $SIMCAST_FAKE_FAIL lists dns-sd: recorded, then exits 1 at once.
 //   state.missing has dns-sd: exits 127 ("command not found").
 //   state.dnssdConflict true: prints "Name in use, please choose another", exits 255.
 //   It exits 0 on SIGTERM/SIGINT/SIGHUP, when its parent process is gone (so a
 //   killed agent or test never leaves it behind), and after a safety timeout
-//   ($DEVBRIDGE_FAKE_DNSSD_MAX_MS, default 30 min).
+//   ($SIMCAST_FAKE_DNSSD_MAX_MS, default 30 min).
 //
-// mDNS responder (for discovery tests): with $DEVBRIDGE_FAKE_MDNS_PORT set it also
+// mDNS responder (for discovery tests): with $SIMCAST_FAKE_MDNS_PORT set it also
 // listens on UDP 127.0.0.1:<port> and answers legacy-unicast DNS queries
 // (RFC 6762 §6.7) for its registration, from that socket to the query's source:
 //   PTR (or ANY) for <type>.<domain>   -> answer PTR <name>.<type>.<domain>, additional
@@ -36,7 +36,7 @@ import { notInstalled, pidAlive, readState, writeState } from './_lib.js';
 
 const args = process.argv.slice(2);
 writeState((s) => ({ dnssd: [...(s.dnssd || []), { pid: process.pid, args, at: Date.now() }] }));
-const failing = (process.env.DEVBRIDGE_FAKE_FAIL || '').split(',').map((s) => s.trim());
+const failing = (process.env.SIMCAST_FAKE_FAIL || '').split(',').map((s) => s.trim());
 if (failing.includes('dns-sd')) {
   console.error('error: fake dns-sd was told to fail');
   process.exit(1);
@@ -67,11 +67,11 @@ const exit = () => process.exit(0);
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, exit);
 const parent = process.ppid;
 setInterval(() => { if (!pidAlive(parent)) exit(); }, 500);
-setTimeout(exit, Number(process.env.DEVBRIDGE_FAKE_DNSSD_MAX_MS) || 30 * 60_000);
+setTimeout(exit, Number(process.env.SIMCAST_FAKE_DNSSD_MAX_MS) || 30 * 60_000);
 
 // ---- the mDNS responder ---------------------------------------------------------
 
-const mdnsPort = Number(process.env.DEVBRIDGE_FAKE_MDNS_PORT);
+const mdnsPort = Number(process.env.SIMCAST_FAKE_MDNS_PORT);
 if (mdnsPort) {
   const T = { A: 1, PTR: 12, TXT: 16, SRV: 33, ANY: 255 };
   // Names are label lists: the instance's first label is the Mac's name, which

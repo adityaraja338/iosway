@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dir = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-icon-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-icon-'));
 const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
 const pngs = sizes.map((size) => {

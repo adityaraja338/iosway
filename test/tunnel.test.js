@@ -22,7 +22,7 @@ let pcSeq = 0;
 const openSockets = new Set();
 
 before(async () => {
-  // The real agent first: it points DEVBRIDGE_HOME at a temp folder, which the
+  // The real agent first: it points SIMCAST_HOME at a temp folder, which the
   // agent modules (tunnel.js imports awake.js) read once when imported.
   agent = await startTestAgent();
   tunnel = await import('../src/agent/tunnel.js');
@@ -75,8 +75,8 @@ async function startHarness() {
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {});
     const url = new URL(req.url, 'http://agent');
-    const id = String(req.headers['x-devbridge-client'] || '');
-    const client = { id, name: String(req.headers['x-devbridge-client-name'] || id) };
+    const id = String(req.headers['x-simcast-client'] || '');
+    const client = { id, name: String(req.headers['x-simcast-client-name'] || id) };
     socket.setNoDelay(true);
     if (url.pathname === '/tunnel/data') return tunnel.handleData(req, socket, head, client);
     if (url.pathname === '/tunnel') return wss.handleUpgrade(req, socket, head, (ws) => tunnel.attachControl(ws, client, { protocol: 2 }));
@@ -147,7 +147,7 @@ function upgrade(port, id, headers) {
     socket.once('end', () => { if (!buf.includes('\r\n\r\n')) reject(new Error(`closed before a response: ${buf}`)); });
     const lines = [
       `GET /tunnel/data?id=${encodeURIComponent(id)} HTTP/1.1`, `Host: 127.0.0.1:${port}`,
-      'Connection: Upgrade', 'Upgrade: devbridge-tcp',
+      'Connection: Upgrade', 'Upgrade: simcast-tcp',
       ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`),
     ];
     socket.write(`${lines.join('\r\n')}\r\n\r\n`);
@@ -167,9 +167,9 @@ class FakePC {
 
   get headers() {
     return {
-      'x-devbridge-client': this.id,
-      'x-devbridge-client-name': this.name,
-      'x-devbridge-protocol': '2',
+      'x-simcast-client': this.id,
+      'x-simcast-client-name': this.name,
+      'x-simcast-protocol': '2',
       ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
     };
   }
@@ -320,7 +320,7 @@ describe('the control connection', () => {
     const ports = await pc.setPorts([{ port: 80, pcPort: 80 }, { port: own, pcPort: 4000 }]);
     assert.deepEqual(ports, [
       { port: 80, pcPort: 80, macPort: 80, listening: false, error: 'Ports below 1024 can\'t be used on the Mac.' },
-      { port: own, pcPort: 4000, macPort: own, listening: false, error: `Port ${own} is the devbridge agent's own port.` },
+      { port: own, pcPort: 4000, macPort: own, listening: false, error: `Port ${own} is the simcast agent's own port.` },
     ]);
 
     // A list with a bad entry still gets its ports answer (here empty); waited
@@ -431,7 +431,7 @@ describe('data streams', () => {
         const s = net.connect({ host: '127.0.0.1', port: self.port, allowHalfOpen: true });
         openSockets.add(s);
         s.on('error', () => {});
-        const head = [`GET /tunnel/data?id=${msg.id} HTTP/1.1`, 'Host: x', 'Connection: Upgrade', 'Upgrade: devbridge-tcp',
+        const head = [`GET /tunnel/data?id=${msg.id} HTTP/1.1`, 'Host: x', 'Connection: Upgrade', 'Upgrade: simcast-tcp',
           ...Object.entries(self.headers).map(([k, v]) => `${k}: ${v}`)].join('\r\n');
         s.end(`${head}\r\n\r\nearly bytes`);
       },
@@ -485,7 +485,7 @@ describe('data streams', () => {
 
 describe('connections the PC does not take', () => {
   test('no data stream within the pending time: the Mac side is reset, and the id then answers 410', async () => {
-    const restore = setEnv({ DEVBRIDGE_TUNNEL_PENDING_MS: 300 });
+    const restore = setEnv({ SIMCAST_TUNNEL_PENDING_MS: 300 });
     try {
       const pc = new FakePC({ onOpen: () => {} });
       await pc.connect();
@@ -500,7 +500,7 @@ describe('connections the PC does not take', () => {
       assert.ok(c.error, 'reset, not closed cleanly');
       const late = await pc.upgrade(open.id);
       assert.equal(late.status, 410);
-      assert.match(decodeURIComponent(/x-devbridge-error: (.*)/.exec(late.header)[1]), /expired/);
+      assert.match(decodeURIComponent(/x-simcast-error: (.*)/.exec(late.header)[1]), /expired/);
       const unknown = await pc.upgrade('AAAAAAAAAAAAAAAAAAAAAA');
       assert.equal(unknown.status, 404);
       await pc.close();
@@ -545,7 +545,7 @@ describe('connections the PC does not take', () => {
   });
 
   test('at most 256 connections waiting or open per PC; the next one is closed', async () => {
-    const restore = setEnv({ DEVBRIDGE_TUNNEL_PENDING_MS: 60_000 });
+    const restore = setEnv({ SIMCAST_TUNNEL_PENDING_MS: 60_000 });
     try {
       const pc = new FakePC({ onOpen: () => {} });
       await pc.connect();
@@ -577,7 +577,7 @@ describe('connections the PC does not take', () => {
 
 describe('losing the control connection', () => {
   test('ports and streams survive the grace; a connection made during it waits for the tunnel to come back', async () => {
-    const restore = setEnv({ DEVBRIDGE_TUNNEL_GRACE_MS: 1500, DEVBRIDGE_TUNNEL_PENDING_MS: 3000 });
+    const restore = setEnv({ SIMCAST_TUNNEL_GRACE_MS: 1500, SIMCAST_TUNNEL_PENDING_MS: 3000 });
     try {
       const { pc, port, service } = await pcWithPort();
       const longLived = macClient(port);
@@ -607,7 +607,7 @@ describe('losing the control connection', () => {
   });
 
   test('after the grace, the listeners close and the PC\'s streams are destroyed', async () => {
-    const restore = setEnv({ DEVBRIDGE_TUNNEL_GRACE_MS: 400 });
+    const restore = setEnv({ SIMCAST_TUNNEL_GRACE_MS: 400 });
     try {
       const { pc, port, service } = await pcWithPort();
       const stream = macClient(port);

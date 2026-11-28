@@ -1,5 +1,5 @@
-// devbridge-host run as a child process: paths and agentHome are read at import,
-// so each test gets its own temp HOME, DEVBRIDGE_HOME and log through the env.
+// simcast-host run as a child process: paths and agentHome are read at import,
+// so each test gets its own temp HOME, SIMCAST_HOME and log through the env.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { VERSION } from '../src/common.js';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
-const bin = path.join(testDir, '..', 'bin', 'devbridge-host.js');
+const bin = path.join(testDir, '..', 'bin', 'simcast-host.js');
 const temps = [];
 const children = new Set();
 
@@ -23,24 +23,24 @@ after(() => {
 });
 
 function sandbox() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-host-cli-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-host-cli-'));
   temps.push(tmp);
   const home = path.join(tmp, 'home');
   fs.mkdirSync(home, { recursive: true });
   const env = { ...process.env };
-  for (const k of ['DEVBRIDGE_PORT', 'DEVBRIDGE_FAKE_FAIL', 'XPC_SERVICE_NAME', 'DEVBRIDGE_EXTRA_PATH']) delete env[k];
+  for (const k of ['SIMCAST_PORT', 'SIMCAST_FAKE_FAIL', 'XPC_SERVICE_NAME', 'SIMCAST_EXTRA_PATH']) delete env[k];
   Object.assign(env, {
     NO_COLOR: '1',
     HOME: home,
     USERPROFILE: home,
-    DEVBRIDGE_HOME: path.join(tmp, 'agent'),
-    DEVBRIDGE_LOG_FILE: path.join(tmp, 'agent.log'),
-    DEVBRIDGE_FAKE_TOOLS: path.join(testDir, 'fakes'),
-    DEVBRIDGE_FAKE_STATE: path.join(tmp, 'fake-state.json'),
-    DEVBRIDGE_FAKE_LOG: path.join(tmp, 'fake-calls.jsonl'),
+    SIMCAST_HOME: path.join(tmp, 'agent'),
+    SIMCAST_LOG_FILE: path.join(tmp, 'agent.log'),
+    SIMCAST_FAKE_TOOLS: path.join(testDir, 'fakes'),
+    SIMCAST_FAKE_STATE: path.join(tmp, 'fake-state.json'),
+    SIMCAST_FAKE_LOG: path.join(tmp, 'fake-calls.jsonl'),
   });
   const run = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env, timeout: 30000 });
-  const statusFile = path.join(env.DEVBRIDGE_HOME, 'agent-status.json');
+  const statusFile = path.join(env.SIMCAST_HOME, 'agent-status.json');
   return { tmp, env, run, statusFile };
 }
 
@@ -80,7 +80,7 @@ function request(port, method, pathname, { headers = {}, json } = {}) {
 // POST /pair/code as a protocol-2 PC.
 function sendCode(port, code, { id = 'pc-code-0001', name = 'CODE-PC', force } = {}) {
   return request(port, 'POST', '/pair/code', {
-    headers: { 'x-devbridge-client': id, 'x-devbridge-client-name': name, 'x-devbridge-protocol': '2' },
+    headers: { 'x-simcast-client': id, 'x-simcast-client-name': name, 'x-simcast-protocol': '2' },
     json: { code, ...(force === undefined ? {} : { force }) },
   });
 }
@@ -97,15 +97,15 @@ async function waitFor(fn, ms = 20000) {
 // A sandbox with `serve` running on a free port (set in agent.json, as a user would).
 // clients.json with one PC, active, without a token of its own.
 function writePcs(box, pc) {
-  fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'clients.json'), JSON.stringify({ version: 1, active: pc.id, pcs: [pc] }));
+  fs.writeFileSync(path.join(box.env.SIMCAST_HOME, 'clients.json'), JSON.stringify({ version: 1, active: pc.id, pcs: [pc] }));
 }
 
 async function serving(extraEnv = {}, agentBin = bin) {
   const box = sandbox();
   Object.assign(box.env, extraEnv);
   const port = await freePort();
-  fs.mkdirSync(box.env.DEVBRIDGE_HOME, { recursive: true });
-  fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ port }));
+  fs.mkdirSync(box.env.SIMCAST_HOME, { recursive: true });
+  fs.writeFileSync(path.join(box.env.SIMCAST_HOME, 'agent.json'), JSON.stringify({ port }));
   writePcs(box, { id: 'pc-test-0001', name: 'TEST-PC', pairedAt: '2026-10-01T00:00:00.000Z' });
   const child = spawn(process.execPath, [agentBin, 'serve'], { env: box.env, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
@@ -159,7 +159,7 @@ test('an unknown command or option is a usage error (64)', () => {
 
 test('commands refuse to run off macOS without the fakes', { skip: process.platform === 'darwin' && 'this is a Mac' }, () => {
   const box = sandbox();
-  delete box.env.DEVBRIDGE_FAKE_TOOLS;
+  delete box.env.SIMCAST_FAKE_TOOLS;
   const r = box.run('status');
   assert.equal(r.status, 1);
   assert.match(r.stderr, /runs on the Mac/);
@@ -167,8 +167,8 @@ test('commands refuse to run off macOS without the fakes', { skip: process.platf
 
 test('pcs and unpair without a running agent edit clients.json', async () => {
   const box = sandbox();
-  fs.mkdirSync(box.env.DEVBRIDGE_HOME, { recursive: true });
-  fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ port: await freePort() }));
+  fs.mkdirSync(box.env.SIMCAST_HOME, { recursive: true });
+  fs.writeFileSync(path.join(box.env.SIMCAST_HOME, 'agent.json'), JSON.stringify({ port: await freePort() }));
   writePcs(box, { id: 'pc-old-00001', name: 'OLD-PC', pairedAt: '2026-10-01T00:00:00.000Z' });
   let r = box.run('pcs', '--json');
   assert.equal(r.status, 0, r.stderr);
@@ -189,7 +189,7 @@ test('pcs and unpair without a running agent edit clients.json', async () => {
   r = box.run('unpair', 'old-pc');
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Unpaired OLD-PC\./);
-  const db = JSON.parse(fs.readFileSync(path.join(box.env.DEVBRIDGE_HOME, 'clients.json'), 'utf8'));
+  const db = JSON.parse(fs.readFileSync(path.join(box.env.SIMCAST_HOME, 'clients.json'), 'utf8'));
   assert.deepEqual(db.pcs, []);
   assert.equal(db.active, null);
   assert.equal(fs.existsSync(box.statusFile), false, 'only the agent writes the status file');
@@ -198,18 +198,18 @@ test('pcs and unpair without a running agent edit clients.json', async () => {
 
 test('pair exits 2 and says how to start the agent when it is not running', async () => {
   const box = sandbox();
-  fs.mkdirSync(box.env.DEVBRIDGE_HOME, { recursive: true });
-  fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ port: await freePort() }));
+  fs.mkdirSync(box.env.SIMCAST_HOME, { recursive: true });
+  fs.writeFileSync(path.join(box.env.SIMCAST_HOME, 'agent.json'), JSON.stringify({ port: await freePort() }));
   const r = box.run('pair');
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /devbridge-host setup/);
-  assert.match(r.stderr, /devbridge-host serve/);
+  assert.match(r.stderr, /simcast-host setup/);
+  assert.match(r.stderr, /simcast-host serve/);
 });
 
 test('status --json exits 3 when the agent is not running', async () => {
   const box = sandbox();
-  fs.mkdirSync(box.env.DEVBRIDGE_HOME, { recursive: true });
-  fs.writeFileSync(path.join(box.env.DEVBRIDGE_HOME, 'agent.json'), JSON.stringify({ port: await freePort() }));
+  fs.mkdirSync(box.env.SIMCAST_HOME, { recursive: true });
+  fs.writeFileSync(path.join(box.env.SIMCAST_HOME, 'agent.json'), JSON.stringify({ port: await freePort() }));
   const r = box.run('status', '--json');
   assert.equal(r.status, 3, r.stderr);
   const out = JSON.parse(r.stdout);
@@ -227,7 +227,7 @@ test('with serve running: pair, status, and a second serve', async (t) => {
   assert.equal(status.port, agent.port);
   assert.equal(status.manager, 'foreground');
   assert.equal(status.version, VERSION);
-  assert.equal(status.logFile, agent.env.DEVBRIDGE_LOG_FILE);
+  assert.equal(status.logFile, agent.env.SIMCAST_LOG_FILE);
 
   // pair --json opens a window and leaves it open.
   const r = agent.run('pair', '--json');
@@ -238,7 +238,7 @@ test('with serve running: pair, status, and a second serve', async (t) => {
   assert.equal(pairJson.attemptsLeft, 3);
   assert.equal(pairJson.port, agent.port);
   assert.ok(Array.isArray(pairJson.addresses));
-  const cfg = JSON.parse(fs.readFileSync(path.join(agent.env.DEVBRIDGE_HOME, 'agent.json'), 'utf8'));
+  const cfg = JSON.parse(fs.readFileSync(path.join(agent.env.SIMCAST_HOME, 'agent.json'), 'utf8'));
   assert.equal(pairJson.agentId, cfg.agentId);
   assert.ok(pairJson.macName);
   assert.ok(Math.abs(Date.parse(pairJson.expiresAt) - Date.now() - 120000) < 10000, 'about 2 minutes');
@@ -258,13 +258,13 @@ test('with serve running: pair, status, and a second serve', async (t) => {
   const text = agent.run('status');
   assert.equal(text.status, 0);
   assert.match(text.stdout, /Active PC: {5}TEST-PC\n/);
-  assert.match(text.stdout, /Paired PCs: {4}1 \(devbridge-host pcs\)/);
+  assert.match(text.stdout, /Paired PCs: {4}1 \(simcast-host pcs\)/);
   assert.match(text.stdout, /Bonjour: {7}\S/);
   assert.match(text.stdout, /Tunnel: {8}not connected/);
 
   const second = agent.run('serve');
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, new RegExp(`Another devbridge-host is already running in a terminal \\(pid ${agent.child.pid}, port ${agent.port}\\)`));
+  assert.match(second.stdout, new RegExp(`Another simcast-host is already running in a terminal \\(pid ${agent.child.pid}, port ${agent.port}\\)`));
   assert.ok(fs.existsSync(agent.statusFile), 'the second serve leaves the first one\'s status alone');
 });
 
@@ -278,33 +278,33 @@ test('a second serve that loses the port leaves the running agent\'s status file
   const before = fs.readFileSync(agent.statusFile, 'utf8');
   const second = agent.run('serve');
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, new RegExp(`Another devbridge-host is already running on port ${agent.port}`));
+  assert.match(second.stdout, new RegExp(`Another simcast-host is already running on port ${agent.port}`));
   assert.ok(fs.existsSync(agent.statusFile), 'the losing serve must not delete the status file');
   assert.equal(fs.readFileSync(agent.statusFile, 'utf8'), before);
   assert.equal(JSON.parse(before).pid, agent.child.pid);
 });
 
-test('the com.devbridge.agent job steps aside but never retires itself, even next to a brew plist', async (t) => {
+test('the com.simcast.host job steps aside but never retires itself, even next to a brew plist', async (t) => {
   const agent = await serving();
   t.after(() => agent.stop());
   const launchAgents = path.join(agent.env.HOME, 'Library', 'LaunchAgents');
-  const ours = path.join(launchAgents, 'com.devbridge.agent.plist');
+  const ours = path.join(launchAgents, 'com.simcast.host.plist');
   fs.mkdirSync(launchAgents, { recursive: true });
   fs.writeFileSync(ours, '<plist/>');
-  fs.writeFileSync(path.join(launchAgents, 'sh.brew.devbridge-host.plist'), '<plist/>');
-  const r = spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: { ...agent.env, XPC_SERVICE_NAME: 'com.devbridge.agent' }, timeout: 30000 });
+  fs.writeFileSync(path.join(launchAgents, 'sh.brew.simcast-host.plist'), '<plist/>');
+  const r = spawnSync(process.execPath, [bin, 'serve'], { encoding: 'utf8', env: { ...agent.env, XPC_SERVICE_NAME: 'com.simcast.host' }, timeout: 30000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /Another devbridge-host is already running/);
+  assert.match(r.stdout, /Another simcast-host is already running/);
   assert.equal(fs.readFileSync(ours, 'utf8'), '<plist/>', 'our LaunchAgent stays');
   let calls = [];
-  try { calls = fs.readFileSync(agent.env.DEVBRIDGE_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { /* none */ }
+  try { calls = fs.readFileSync(agent.env.SIMCAST_FAKE_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { /* none */ }
   assert.equal(calls.filter((c) => c.cmd === 'launchctl' && c.args[0] === 'bootout').length, 0);
 });
 
 // A copy of the package (as npm i -g leaves it), so the test can upgrade its package.json.
 function packageCopy() {
   const root = path.join(testDir, '..');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-pkg-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-pkg-'));
   temps.push(dir);
   for (const item of ['package.json', 'bin', 'src', 'proto']) fs.cpSync(path.join(root, item), path.join(dir, item), { recursive: true });
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
@@ -313,16 +313,16 @@ function packageCopy() {
 
 test('restarts when idle after upgrade', { timeout: 30000 }, async (t) => {
   const pkg = packageCopy();
-  const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50', XPC_SERVICE_NAME: 'com.devbridge.agent' }, path.join(pkg, 'bin', 'devbridge-host.js'));
+  const agent = await serving({ SIMCAST_UPGRADE_CHECK_MS: '50', XPC_SERVICE_NAME: 'com.simcast.host' }, path.join(pkg, 'bin', 'simcast-host.js'));
   t.after(() => agent.child.kill());
   // Pair a PC with a code (through the Mac-local admin API).
-  const { adminToken } = JSON.parse(fs.readFileSync(path.join(agent.env.DEVBRIDGE_HOME, 'agent.json'), 'utf8'));
+  const { adminToken } = JSON.parse(fs.readFileSync(path.join(agent.env.SIMCAST_HOME, 'agent.json'), 'utf8'));
   const pairing = JSON.parse((await request(agent.port, 'POST', '/admin/pairing', { headers: { authorization: `Bearer ${adminToken}` }, json: {} })).body);
   const { token } = JSON.parse((await sendCode(agent.port, pairing.code)).body);
   // A sync upload whose body hasn't ended holds the agent busy.
   const upload = http.request({
     host: '127.0.0.1', port: agent.port, method: 'POST', path: '/sync/upload?project=upgrade-test',
-    headers: { authorization: `Bearer ${token}`, 'x-devbridge-client': 'pc-code-0001', 'x-devbridge-protocol': '2', 'content-type': 'application/x-tar' },
+    headers: { authorization: `Bearer ${token}`, 'x-simcast-client': 'pc-code-0001', 'x-simcast-protocol': '2', 'content-type': 'application/x-tar' },
   });
   upload.on('error', () => {});
   const answered = new Promise((resolve) => upload.on('response', (res) => { res.resume(); resolve(res.statusCode); }));
@@ -343,7 +343,7 @@ test('restarts when idle after upgrade', { timeout: 30000 }, async (t) => {
 
 test('only the LaunchAgent restarts itself: a serve in a terminal keeps running after an upgrade', { timeout: 30000 }, async (t) => {
   const pkg = packageCopy();
-  const agent = await serving({ DEVBRIDGE_UPGRADE_CHECK_MS: '50' }, path.join(pkg, 'bin', 'devbridge-host.js'));
+  const agent = await serving({ SIMCAST_UPGRADE_CHECK_MS: '50' }, path.join(pkg, 'bin', 'simcast-host.js'));
   t.after(() => agent.stop());
   const file = path.join(pkg, 'package.json');
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), version: '0.8.1' }));
@@ -364,7 +364,7 @@ test('SIGTERM clears the status file', { skip: process.platform === 'win32' && '
 
 test('logs -n prints the last lines of the log', () => {
   const box = sandbox();
-  fs.writeFileSync(box.env.DEVBRIDGE_LOG_FILE, 'one\ntwo\nthree\n');
+  fs.writeFileSync(box.env.SIMCAST_LOG_FILE, 'one\ntwo\nthree\n');
   const r = box.run('logs', '-n', '2');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, 'two\nthree\n');
@@ -376,7 +376,7 @@ test('logs reads the end of a big log, and the last line without a newline', () 
   const box = sandbox();
   // ~300 KB, so the tail needs more than one 64 KB chunk for -n 3000.
   const lines = Array.from({ length: 5000 }, (_, i) => `line ${i} ${'x'.repeat(50)}`);
-  fs.writeFileSync(box.env.DEVBRIDGE_LOG_FILE, `${lines.join('\n')}\nlast`);
+  fs.writeFileSync(box.env.SIMCAST_LOG_FILE, `${lines.join('\n')}\nlast`);
   assert.equal(box.run('logs', '-n', '2').stdout, `${lines.at(-1)}\nlast\n`);
   const r = box.run('logs', '-n', '3000');
   assert.equal(r.stdout, `${[...lines.slice(-2999), 'last'].join('\n')}\n`);
@@ -384,7 +384,7 @@ test('logs reads the end of a big log, and the last line without a newline', () 
 
 test('logs -f prints new lines, and starts over after the log is truncated', async (t) => {
   const box = sandbox();
-  const log = box.env.DEVBRIDGE_LOG_FILE;
+  const log = box.env.SIMCAST_LOG_FILE;
   fs.writeFileSync(log, 'old\n');
   const child = spawn(process.execPath, [bin, 'logs', '-f', '-n', '1'], { env: box.env, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
@@ -412,7 +412,7 @@ test('setup, doctor and clean either run or say they are not in this build', () 
 // install.sh under CI or `curl | bash` without a terminal: stdin is a pipe that
 // never ends, so waiting for Enter there would hang forever.
 test('pair without a terminal shows the code and exits when it expires, without waiting for Enter', async (t) => {
-  const agent = await serving({ DEVBRIDGE_PAIRING_MS: '1500' });
+  const agent = await serving({ SIMCAST_PAIRING_MS: '1500' });
   t.after(() => agent.stop());
 
   const child = spawn(process.execPath, [bin, 'pair'], { env: agent.env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -428,7 +428,7 @@ test('pair without a terminal shows the code and exits when it expires, without 
   assert.equal(exitCode, 1, `it should exit by itself:\n${out}`);
   assert.match(out, /Pairing code: \d{3} \d{3}/);
   assert.match(out, /Waiting for the PC until the code expires\./);
-  assert.match(out, /The code expired\. Run devbridge-host pair for a new one\./);
+  assert.match(out, /The code expired\. Run simcast-host pair for a new one\./);
   assert.doesNotMatch(out, /Press Enter/);
   assert.doesNotMatch(out, /Ctrl\+C/);
   assert.equal(JSON.parse((await get(agent.port, '/health')).body).pairing, false, 'no window left open');
@@ -447,7 +447,7 @@ test('pair shows a code, waits, and says which PC paired; pcs and unpair go thro
   const exited = once(child, 'exit');
   // The code and the instruction are two writes, which can arrive apart.
   await waitFor(() => /Pairing code: \d{3} \d{3}/.test(out) && /type this code\./.test(out), 15000);
-  assert.match(out, /On your computer, run devbridge pair and type this code\./);
+  assert.match(out, /On your computer, run simcast pair and type this code\./);
   const code = /Pairing code: (\d{3}) (\d{3})/.exec(out).slice(1).join('');
   // Spaces and dashes are allowed in what the PC sends.
   const res = await sendCode(agent.port, `${code.slice(0, 3)}-${code.slice(3)}`);
@@ -478,7 +478,7 @@ test('pair shows a code, waits, and says which PC paired; pcs and unpair go thro
   r = agent.run('unpair', 'pc-code', '--json');
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), { unpaired: [{ id: 'pc-code-0001', name: 'CODE-PC' }], live: true });
-  const after = await request(agent.port, 'GET', '/devices', { headers: { authorization: `Bearer ${paired.token}`, 'x-devbridge-client': 'pc-code-0001', 'x-devbridge-protocol': '2' } });
+  const after = await request(agent.port, 'GET', '/devices', { headers: { authorization: `Bearer ${paired.token}`, 'x-simcast-client': 'pc-code-0001', 'x-simcast-protocol': '2' } });
   assert.equal(after.status, 401, 'its token is gone');
 
   r = agent.run('unpair', '--all');

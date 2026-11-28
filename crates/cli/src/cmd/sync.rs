@@ -1,14 +1,14 @@
-//! `devbridge sync` (`syncCmd`).
+//! `simcast sync` (`syncCmd`).
 
 use std::path::Path;
 use std::time::Instant;
 
-use devbridge_core::config::ConfigStore;
-use devbridge_core::sync::{
+use simcast_core::config::ConfigStore;
+use simcast_core::sync::{
     detect_cng, find_project_root, onedrive_root, onedrive_warning, sync_project, SyncEvent,
     SyncOptions, SyncResult,
 };
-use devbridge_core::{Client, Result};
+use simcast_core::{Client, Result};
 
 use crate::out;
 

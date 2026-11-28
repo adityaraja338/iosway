@@ -119,7 +119,7 @@ fn detach(cmd: &mut Command) -> io::Result<u32> {
 /// child's own null stdio), so every *inheritable* handle of this process goes
 /// to the child too. A shell or test harness usually hands us inheritable pipe
 /// handles, and a detached helper holding a copy of our stdout pipe keeps the
-/// reader from ever seeing its end: `devbridge run ios | more` (or a test that
+/// reader from ever seeing its end: `simcast run ios | more` (or a test that
 /// reads the output to the end) would hang for as long as the tunnel helper
 /// runs. std's `Stdio::inherit` duplicates the handle as inheritable when it
 /// is used, so later children that should share our console still get it.
@@ -219,7 +219,7 @@ fn detach_child(cmd: &mut Command) -> io::Result<std::process::Child> {
     cmd.spawn()
 }
 
-/// Ends a process (`devbridge tunnel stop`, after the helper ignored `stop`
+/// Ends a process (`simcast tunnel stop`, after the helper ignored `stop`
 /// for 3 s): TerminateProcess on Windows, SIGTERM on Unix.
 #[cfg(windows)]
 pub fn kill(pid: u32) -> io::Result<()> {
@@ -292,7 +292,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_early_exit_is_reported_with_its_stderr() {
-        let dir = std::env::temp_dir().join(format!("devbridge-watch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("simcast-watch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("view.log");
         let sh = Path::new("/bin/sh");

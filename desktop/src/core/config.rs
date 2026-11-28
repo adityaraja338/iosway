@@ -1,13 +1,13 @@
-// The pairing, from devbridge-core: the same file the Node CLI and devbridge.exe
-// use (%APPDATA%\devbridge\config.json, or $DEVBRIDGE_CLIENT_HOME).
+// The pairing, from simcast-core: the same file the Node CLI and simcast.exe
+// use (%APPDATA%\simcast\config.json, or $SIMCAST_CLIENT_HOME).
 
 use std::path::PathBuf;
 
-use devbridge_core::ConfigStore;
+use simcast_core::ConfigStore;
 
-pub use devbridge_core::Config;
+pub use simcast_core::Config;
 
-// Which windows are open and on which device, for `devbridge view` to read.
+// Which windows are open and on which device, for `simcast view` to read.
 pub fn windows_file() -> PathBuf {
     ConfigStore::from_env().windows_file()
 }

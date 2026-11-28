@@ -4,9 +4,9 @@
 
 Your project folder is mirrored one way, from your computer to the Mac, and only changed files are sent. These are never synced: `node_modules`, `.git`, `.expo`, `Pods`, and the root `android/`, `dist/` and `web-build/` folders. Dependencies are installed on the Mac from your lockfile (npm, yarn or pnpm, when the lockfile changes), because native binaries built on Windows or Linux don't work on macOS.
 
-To skip more files, add a `.devbridgeignore` file at the project root with one pattern per line (`*.mp4`, `/scripts/large-data`, `docs/`).
+To skip more files, add a `.simcastignore` file at the project root with one pattern per line (`*.mp4`, `/scripts/large-data`, `docs/`).
 
-`devbridge sync` syncs without building. Every run syncs first.
+`simcast sync` syncs without building. Every run syncs first.
 
 ## When it builds
 
@@ -19,9 +19,9 @@ The `ios/` folder is handled in one of two ways:
 - **Prebuild mode** (the usual Expo setup): if your project has no `ios/` folder, or `ios/` is in `.gitignore`, the Mac generates it with `expo prebuild`.
 - **Synced mode**: if your project has an `ios/` folder that you commit, it's synced from your computer and prebuild is skipped.
 
-The Mac keeps the last three builds per project. `devbridge-host clean` on the Mac frees more space (see [Set up the Mac](install-host.md#mac-commands)).
+The Mac keeps the last three builds per project. `simcast-host clean` on the Mac frees more space (see [Set up the Mac](install-host.md#mac-commands)).
 
-`devbridge run ios --rebuild` forces a build, and `--clean` regenerates `ios/` and wipes the Xcode build folder.
+`simcast run ios --rebuild` forces a build, and `--clean` regenerates `ios/` and wipes the Xcode build folder.
 
 ## When a build fails
 

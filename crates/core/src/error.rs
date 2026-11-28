@@ -1,5 +1,5 @@
 //! The core's error type. `Display` gives the exact message the Node CLI prints
-//! after "✗ " (bin/devbridge.js prints `✗ ${err.message}`, then `err.tail`).
+//! after "✗ " (bin/simcast.js prints `✗ ${err.message}`, then `err.tail`).
 
 use std::fmt;
 use std::io;
@@ -9,7 +9,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug)]
 pub enum Error {
     /// No config, or one without a host or token (`requireConfig`).
-    /// "Not paired with a Mac yet. Run: devbridge pair"
+    /// "Not paired with a Mac yet. Run: simcast pair"
     NotPaired,
     /// The agent's port refused or didn't answer (`request` in http.js).
     /// "Can't reach the Mac agent at {host}:{port} ({code}). Is it running?"
@@ -50,7 +50,7 @@ pub enum Error {
     /// "The connection to the Mac closed before the run finished."
     RunLost,
     /// Bad command line (unknown option, missing argument, usage line).
-    /// Display: the message, e.g. "Usage: devbridge pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]".
+    /// Display: the message, e.g. "Usage: simcast pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]".
     Usage(String),
     /// A local file or socket error. Display: the io error.
     Io(io::Error),
@@ -138,8 +138,8 @@ impl Error {
     }
 }
 
-pub const UNREACHABLE_FIX: &str = "  On the Mac, check that the host runs: devbridge-host status (start it with devbridge-host setup). Keep the Mac logged in.";
-pub const TIMEOUT_FIX: &str = "  The Mac may be asleep or on another network. devbridge wake wakes it; devbridge doctor checks the connection.";
+pub const UNREACHABLE_FIX: &str = "  On the Mac, check that the host runs: simcast-host status (start it with simcast-host setup). Keep the Mac logged in.";
+pub const TIMEOUT_FIX: &str = "  The Mac may be asleep or on another network. simcast wake wakes it; simcast doctor checks the connection.";
 pub const NO_PROJECT_FIX: &str =
     "  cd into your app's folder (the one with package.json) and run it again.";
 pub const RUN_LOST_FIX: &str = "  A native build in progress still finishes and is cached on the Mac. Run the same command again.";
@@ -159,7 +159,7 @@ pub fn connect_code(kind: io::ErrorKind) -> Option<&'static str> {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NotPaired => f.write_str("Not paired with a Mac yet. Run: devbridge pair"),
+            Error::NotPaired => f.write_str("Not paired with a Mac yet. Run: simcast pair"),
             Error::Unreachable { host, port, code } => write!(f, "Can't reach the Mac agent at {host}:{port} ({code}). Is it running?"),
             Error::Timeout { host, port } => write!(f, "Timed out talking to the Mac at {host}:{port}"),
             Error::Agent { message, .. } => f.write_str(message),
@@ -203,7 +203,7 @@ mod tests {
         let host = || "192.168.1.20".to_string();
         assert_eq!(
             Error::NotPaired.to_string(),
-            "Not paired with a Mac yet. Run: devbridge pair"
+            "Not paired with a Mac yet. Run: simcast pair"
         );
         assert_eq!(
             Error::Unreachable {
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(unreachable.tail(), [UNREACHABLE_FIX]);
         assert_eq!(
             UNREACHABLE_FIX,
-            "  On the Mac, check that the host runs: devbridge-host status (start it with devbridge-host setup). Keep the Mac logged in."
+            "  On the Mac, check that the host runs: simcast-host status (start it with simcast-host setup). Keep the Mac logged in."
         );
         let timeout = Error::Timeout {
             host: "mac".into(),
@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(timeout.tail(), [TIMEOUT_FIX]);
         assert_eq!(
             TIMEOUT_FIX,
-            "  The Mac may be asleep or on another network. devbridge wake wakes it; devbridge doctor checks the connection."
+            "  The Mac may be asleep or on another network. simcast wake wakes it; simcast doctor checks the connection."
         );
         assert_eq!(Error::NoProject.tail(), [NO_PROJECT_FIX]);
         assert_eq!(

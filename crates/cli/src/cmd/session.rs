@@ -1,5 +1,5 @@
-//! `devbridge` with no command, in a terminal inside a project: a session
-//! driven by single keys, like Expo's CLI. It prints devbridge's own output
+//! `simcast` with no command, in a terminal inside a project: a session
+//! driven by single keys, like Expo's CLI. It prints simcast's own output
 //! (runs, checks, the app's native logs when `l` is on, the connection to the
 //! Mac); Metro keeps running in its own terminal.
 //!
@@ -14,11 +14,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use devbridge_core::config::ConfigStore;
-use devbridge_core::session::{Offline, Reconnect, Session, SessionState};
-use devbridge_core::sync::find_project_root;
-use devbridge_core::{Result, DEFAULT_METRO_PORT, VERSION};
 use futures_util::future::LocalBoxFuture;
+use simcast_core::config::ConfigStore;
+use simcast_core::session::{Offline, Reconnect, Session, SessionState};
+use simcast_core::sync::find_project_root;
+use simcast_core::{Result, DEFAULT_METRO_PORT, VERSION};
 use tokio::sync::mpsc;
 
 use crate::out;
@@ -58,12 +58,12 @@ pub const HINT: &str =
     " i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit";
 
 /// What `?` prints.
-pub const KEYS: &str = "  i  Run the app on the iOS Simulator (devbridge run ios)
-  a  Run the app on Android on this PC (devbridge run android)
+pub const KEYS: &str = "  i  Run the app on the iOS Simulator (simcast run ios)
+  a  Run the app on Android on this PC (simcast run android)
   r  Reload the app (Metro must be running)
   v  Open the simulator window
-  d  Check this PC and the Mac (devbridge doctor)
-  l  Show or hide the app's native logs (devbridge logs)
+  d  Check this PC and the Mac (simcast doctor)
+  l  Show or hide the app's native logs (simcast logs)
   c  Clear the screen
   ?  Show these keys
   q  Quit (Ctrl+C too). A build on the Mac keeps going.";
@@ -251,11 +251,11 @@ impl Actions for Commands {
         Box::pin(super::logs::run(vec![]))
     }
     fn reload(&mut self) -> LocalBoxFuture<'static, Result<()>> {
-        Box::pin(devbridge_core::metro::reload(DEFAULT_METRO_PORT))
+        Box::pin(simcast_core::metro::reload(DEFAULT_METRO_PORT))
     }
 }
 
-/// `devbridge` with no command (main checks for a terminal and a project).
+/// `simcast` with no command (main checks for a terminal and a project).
 /// Needs the pairing; keeps a control connection that reconnects by itself.
 pub async fn run() -> Result<i32> {
     let cfg = super::ready(&ConfigStore::from_env()).await?;
@@ -296,7 +296,7 @@ pub async fn run() -> Result<i32> {
     );
     println!(
         "{}",
-        out::bold(format!("devbridge {VERSION} · {project} · {mac}"))
+        out::bold(format!("simcast {VERSION} · {project} · {mac}"))
     );
 
     install_panic_hook();
@@ -653,7 +653,7 @@ mod tests {
         let mut raw = RawGuard::new(FakeTerm::default());
         let (tx, mut rx) = mpsc::unbounded_channel();
         let online = SessionState::Online {
-            version: Some("0.8.0".into()),
+            version: Some("0.9.0".into()),
             protocol: 2,
         };
         tx.send(Input::Conn(online)).unwrap();

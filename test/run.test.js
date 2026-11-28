@@ -18,7 +18,7 @@ after(async () => {
   await agent?.stop();
 });
 
-// Syncs a fixture copy and runs it, the way "devbridge run ios" does.
+// Syncs a fixture copy and runs it, the way "simcast run ios" does.
 async function syncAndRun(root, extra = {}) {
   const { detectCng, syncProject } = agent.client.sync;
   const cng = detectCng(root);
@@ -56,7 +56,7 @@ describe('expo-cng: first run', () => {
     const install = first.calls.find((c) => label(c) === 'simctl install');
     assert.equal(boot.args[2], IPHONE);
     assert.equal(install.args[2], IPHONE);
-    assert.match(install.args[3], /DevbridgeCng\.app$/);
+    assert.match(install.args[3], /SimcastCng\.app$/);
   });
 
   test('opens the dev client with the exp+<slug> scheme and the Metro URL', async () => {
@@ -64,11 +64,11 @@ describe('expo-cng: first run', () => {
     // loaded, and startTestAgent points it at a temp folder first.
     const { LAUNCH_SETTLE_MS } = await import('../src/agent/recipes/expo.js');
     const open = first.calls.find((c) => label(c) === 'simctl openurl');
-    assert.deepEqual(open.args.slice(2), [IPHONE, `exp+devbridge-cng://expo-development-client/?url=${encodeURIComponent(metro.url)}`]);
+    assert.deepEqual(open.args.slice(2), [IPHONE, `exp+simcast-cng://expo-development-client/?url=${encodeURIComponent(metro.url)}`]);
     // The scheme approved first, so iOS doesn't ask "Open in <app>?" for the URL.
     const approve = first.calls.find((c) => label(c) === 'simctl spawn');
     assert.deepEqual(approve.args.slice(2), [IPHONE, 'defaults', 'write', 'com.apple.launchservices.schemeapproval',
-      'com.apple.CoreSimulator.CoreSimulatorBridge-->exp+devbridge-cng', '-string', 'com.devbridge.test.cng']);
+      'com.apple.CoreSimulator.CoreSimulatorBridge-->exp+simcast-cng', '-string', 'com.simcast.test.cng']);
     const launch = first.calls.find((c) => label(c) === 'simctl launch');
     assert.ok(launch, 'the app is launched before the URL is opened');
     assert.deepEqual(launch.args.slice(2, 3), [IPHONE]);
@@ -81,8 +81,8 @@ describe('expo-cng: first run', () => {
   test('builds the prebuilt workspace for the simulator', () => {
     const xb = first.calls.find((c) => c.cmd === 'xcodebuild');
     const arg = (name) => xb.args[xb.args.indexOf(name) + 1];
-    assert.equal(path.basename(arg('-workspace')), 'DevbridgeCng.xcworkspace');
-    assert.equal(arg('-scheme'), 'DevbridgeCng');
+    assert.equal(path.basename(arg('-workspace')), 'SimcastCng.xcworkspace');
+    assert.equal(arg('-scheme'), 'SimcastCng');
     assert.equal(arg('-sdk'), 'iphonesimulator');
   });
 
@@ -121,7 +121,7 @@ describe('expo-cng: later runs', () => {
   });
 
   test('a failing xcodebuild ends with done.ok false and the error', async () => {
-    process.env.DEVBRIDGE_FAKE_FAIL = 'xcodebuild';
+    process.env.SIMCAST_FAKE_FAIL = 'xcodebuild';
     try {
       const { done, calls } = await syncAndRun(root, { rebuild: true });
       assert.equal(done?.ok, false);
@@ -129,7 +129,7 @@ describe('expo-cng: later runs', () => {
       assert.ok(done.tail.some((l) => l.includes('fake xcodebuild was told to fail')), `tail: ${JSON.stringify(done.tail)}`);
       assert.equal(labels(calls).includes('simctl install'), false, 'nothing is installed after a failed build');
     } finally {
-      delete process.env.DEVBRIDGE_FAKE_FAIL;
+      delete process.env.SIMCAST_FAKE_FAIL;
     }
   });
 
@@ -154,6 +154,6 @@ describe('expo-synced-ios', () => {
     const pod = run.calls.find((c) => label(c) === 'pod install');
     assert.equal(path.basename(pod.cwd), 'ios');
     const xb = run.calls.find((c) => c.cmd === 'xcodebuild');
-    assert.equal(path.basename(xb.args[xb.args.indexOf('-workspace') + 1]), 'DevbridgeSynced.xcworkspace');
+    assert.equal(path.basename(xb.args[xb.args.indexOf('-workspace') + 1]), 'SimcastSynced.xcworkspace');
   });
 });

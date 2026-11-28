@@ -1,6 +1,6 @@
-// devbridge-host setup and doctor (src/agent/setup.js, checks.js) against the
+// simcast-host setup and doctor (src/agent/setup.js, checks.js) against the
 // fake Mac tools in test/fakes/. Each run is a child process (modules read
-// DEVBRIDGE_HOME and HOME at import), with its own fake state and call log.
+// SIMCAST_HOME and HOME at import), with its own fake state and call log.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -16,9 +16,9 @@ import { VERSION } from '../src/common.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runner = path.join(here, 'helpers', 'run-setup.mjs');
 const fakesDir = path.join(here, 'fakes');
-const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-setup-'));
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-setup-'));
 
-const AGENT_JOB = { 'com.devbridge.agent': { domain: 'gui/501', plist: '~/Library/LaunchAgents/com.devbridge.agent.plist', pid: 41000 } };
+const AGENT_JOB = { 'com.simcast.host': { domain: 'gui/501', plist: '~/Library/LaunchAgents/com.simcast.host.plist', pid: 41000 } };
 const FRESH = {
   xcodeSelected: false, license: false, firstLaunch: false, runtime: false,
   podInstalled: false, idbInstalled: false, devices: {}, womp: 0,
@@ -31,7 +31,7 @@ const servers = [];
 before(async () => {
   const agent = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, name: 'devbridge-host', version: VERSION, protocol: 1 }));
+    res.end(JSON.stringify({ ok: true, name: 'simcast-host', version: VERSION, protocol: 1 }));
   });
   const dead = net.createServer((sock) => sock.destroy());
   for (const s of [agent, dead]) {
@@ -66,13 +66,13 @@ function mac(state = {}, { agent = true, agentJson = true } = {}) {
   fs.writeFileSync(stateFile, JSON.stringify({ launchctl: agent ? AGENT_JOB : {}, ...state }));
   fs.writeFileSync(logFile, '');
   const env = { ...process.env };
-  for (const k of ['DEVBRIDGE_FAKE_FAIL', 'DEVBRIDGE_ASSUME_TTY', 'DEVBRIDGE_TEST_UID', 'DEVBRIDGE_EXTRA_PATH', 'DEVBRIDGE_PORT']) delete env[k];
+  for (const k of ['SIMCAST_FAKE_FAIL', 'SIMCAST_ASSUME_TTY', 'SIMCAST_TEST_UID', 'SIMCAST_EXTRA_PATH', 'SIMCAST_PORT']) delete env[k];
   Object.assign(env, {
-    DEVBRIDGE_FAKE_TOOLS: fakesDir,
-    DEVBRIDGE_FAKE_STATE: stateFile,
-    DEVBRIDGE_FAKE_LOG: logFile,
-    DEVBRIDGE_HOME: agentHome,
-    DEVBRIDGE_LOG_FILE: path.join(dir, 'agent.log'),
+    SIMCAST_FAKE_TOOLS: fakesDir,
+    SIMCAST_FAKE_STATE: stateFile,
+    SIMCAST_FAKE_LOG: logFile,
+    SIMCAST_HOME: agentHome,
+    SIMCAST_LOG_FILE: path.join(dir, 'agent.log'),
     HOME: home,
     USERPROFILE: home,
     NO_COLOR: '1',
@@ -255,20 +255,20 @@ test('setup with no terminal and no --yes only checks', async () => {
 
 test('setup in a terminal asks separately before wake for network access', async () => {
   const m = mac({ womp: 0 });
-  const res = await m.run('setup', [], { input: 'n\n', extraEnv: { DEVBRIDGE_ASSUME_TTY: '1' } });
+  const res = await m.run('setup', [], { input: 'n\n', extraEnv: { SIMCAST_ASSUME_TTY: '1' } });
   assert.equal(res.code, 2, show(res));
   assert.match(res.stdout, /Turn on wake for network access\? \[Y\/n\]/);
   assert.deepEqual(fixCalls(m.calls()), []);
   assert.equal(m.state().womp, 0);
 
-  const yes = await m.run('setup', [], { input: 'y\n', extraEnv: { DEVBRIDGE_ASSUME_TTY: '1' } });
+  const yes = await m.run('setup', [], { input: 'y\n', extraEnv: { SIMCAST_ASSUME_TTY: '1' } });
   assert.equal(yes.code, 0, show(yes));
   assert.deepEqual(fixCalls(m.calls()), ['pmset -a womp 1']);
 });
 
 test('setup in a terminal asks once for the ordinary fixes and separately for the download', async () => {
   const m = mac({ podInstalled: false, runtime: false, devices: {} });
-  const res = await m.run('setup', [], { input: 'y\nn\n', extraEnv: { DEVBRIDGE_ASSUME_TTY: '1' } });
+  const res = await m.run('setup', [], { input: 'y\nn\n', extraEnv: { SIMCAST_ASSUME_TTY: '1' } });
   assert.equal(res.code, 2, show(res));
   assert.match(res.stdout, /Apply the other fixes .*\? \[Y\/n\]/);
   assert.match(res.stdout, /Download the iOS Simulator runtime, about 8 GB\? It can take a while\. \[y\/N\]/);
@@ -318,7 +318,7 @@ test('doctor: under 25 GB free warns and points at clean', async () => {
   const c = byId(json(res));
   assert.equal(c.disk.status, 'warn');
   assert.match(c.disk.detail, /Only 10 GB free/);
-  assert.match(c.disk.manual, /devbridge-host clean/);
+  assert.match(c.disk.manual, /simcast-host clean/);
 });
 
 test('doctor: no agent running is a service fail and exit 1', async () => {
@@ -327,8 +327,8 @@ test('doctor: no agent running is a service fail and exit 1', async () => {
   const c = byId(json(res));
   assert.equal(c.service.status, 'fail');
   assert.match(c.service.detail, /not running/);
-  // The fix is devbridge-host install, by node's full path.
-  assert.deepEqual(c.service.fix.commands, [[process.execPath, path.resolve(here, '..', 'bin', 'devbridge-host.js'), 'install']]);
+  // The fix is simcast-host install, by node's full path.
+  assert.deepEqual(c.service.fix.commands, [[process.execPath, path.resolve(here, '..', 'bin', 'simcast-host.js'), 'install']]);
   assert.equal(c['agent-version'].status, 'skipped');
 });
 
@@ -339,17 +339,17 @@ test('setup installs the LaunchAgent when nothing runs it', async () => {
   const m = mac({ launchctl: {} });
   const res = await m.run('setup', ['--yes', '--only', 'service']);
   assert.equal(res.code, 0, show(res));
-  const plist = path.join(m.home, 'Library', 'LaunchAgents', 'com.devbridge.agent.plist');
+  const plist = path.join(m.home, 'Library', 'LaunchAgents', 'com.simcast.host.plist');
   const xml = fs.readFileSync(plist, 'utf8');
   const args = [.../<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(xml)[1].matchAll(/<string>([^<]*)<\/string>/g)].map((x) => x[1]);
-  assert.deepEqual(args, [process.execPath.replace(/\/Cellar\/([^/]+)\/[^/]+\//, '/opt/$1/'), path.resolve(here, '..', 'bin', 'devbridge-host.js'), 'serve']);
+  assert.deepEqual(args, [process.execPath.replace(/\/Cellar\/([^/]+)\/[^/]+\//, '/opt/$1/'), path.resolve(here, '..', 'bin', 'simcast-host.js'), 'serve']);
   const uid = process.getuid?.() ?? 501;
   assert.deepEqual(launchCalls(m.calls()), [`launchctl bootstrap gui/${uid} ${plist}`]);
-  assert.ok(m.state().launchctl['com.devbridge.agent']);
+  assert.ok(m.state().launchctl['com.simcast.host']);
 });
 
 test('setup refuses to run as root', async () => {
-  const res = await mac().run('setup', ['--check'], { extraEnv: { DEVBRIDGE_TEST_UID: '0' } });
+  const res = await mac().run('setup', ['--check'], { extraEnv: { SIMCAST_TEST_UID: '0' } });
   assert.equal(res.code, 1, show(res));
   assert.match(res.stderr, /Don't run setup with sudo; it asks when it needs to\./);
 });
@@ -367,7 +367,7 @@ test('idb_companion from GitHub when brew is missing', async () => {
   assert.equal(res.code, 0, show(res));
   assert.deepEqual(curlUrls(m.calls()), [IDB_URL, `${IDB_URL}.sha256`]);
   const bin = path.join(m.agentHome, 'bin');
-  assert.ok(fs.existsSync(path.join(bin, 'idb_companion')), 'unpacked into ~/.devbridge/bin');
+  assert.ok(fs.existsSync(path.join(bin, 'idb_companion')), 'unpacked into ~/.simcast/bin');
   assert.ok(extraPath(m).includes(bin), 'that folder is on the agent\'s PATH');
   const c = byId(json(await m.run('setup', ['--check', '--json', '--only', 'idb-companion'])));
   assert.equal(c['idb-companion'].status, 'ok', c['idb-companion'].detail);
@@ -379,14 +379,14 @@ test('idb_companion download with a wrong checksum is refused', async () => {
   assert.equal(res.code, 1, show(res));
   assert.match(res.stdout, /checksum/);
   const bin = path.join(m.agentHome, 'bin');
-  assert.deepEqual(fs.existsSync(bin) ? fs.readdirSync(bin) : [], [], 'nothing left in ~/.devbridge/bin');
+  assert.deepEqual(fs.existsSync(bin) ? fs.readdirSync(bin) : [], [], 'nothing left in ~/.simcast/bin');
   assert.equal(byId(json(await m.run('setup', ['--check', '--json', '--only', 'idb-companion'])))['idb-companion'].status, 'warn');
 });
 
 test('Intel Mac without brew: idb_companion is a manual step', async () => {
   const c = byId(json(await mac({ ...NO_BREW, idbInstalled: false, arch: 'x86_64' }).run('setup', ['--check', '--json'])));
   assert.equal(c['idb-companion'].fix, null);
-  assert.match(c['idb-companion'].manual, /Install Homebrew, then run devbridge-host setup again/);
+  assert.match(c['idb-companion'].manual, /Install Homebrew, then run simcast-host setup again/);
 });
 
 test('cocoapods with gem --user-install when brew is missing', async () => {
@@ -412,10 +412,10 @@ test('setup on a fresh Mac (no agent.json yet) leaves agent.json with a port', a
 
 test('install-host.sh --dry-run with no node: Node, npm, setup, pair, in order', { skip: process.platform !== 'darwin' && 'macOS script' }, () => {
   const r = spawnSync('/bin/bash', [path.resolve(here, '..', 'install-host.sh'), '--dry-run'], {
-    encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmpRoot, NO_COLOR: '1', DEVBRIDGE_NO_BREW: '1' },
+    encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmpRoot, NO_COLOR: '1', SIMCAST_NO_BREW: '1' },
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const want = ['Installing Node.js', 'npm i -g devbridge-host', 'devbridge-host setup', 'devbridge-host pair'];
+  const want = ['Installing Node.js', 'npm i -g simcast-host', 'simcast-host setup', 'simcast-host pair'];
   const at = want.map((s) => r.stdout.indexOf(s));
   assert.ok(at.every((i) => i >= 0), r.stdout);
   assert.deepEqual([...at].sort((a, b) => a - b), at, r.stdout);

@@ -1,14 +1,14 @@
-//! `devbridge view` (`viewCmd`, native window only). Owned by W5.
+//! `simcast view` (`viewCmd`, native window only). Owned by W5.
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use devbridge_core::devices::match_device;
-use devbridge_core::types::Device;
-use devbridge_core::windows_state::{most_recent, OpenWindow, WindowsState};
-use devbridge_core::{Client, ConfigStore, Error, Result};
+use simcast_core::devices::match_device;
+use simcast_core::types::Device;
+use simcast_core::windows_state::{most_recent, OpenWindow, WindowsState};
+use simcast_core::{Client, ConfigStore, Error, Result};
 
 use crate::args::{self, flag, value, Opt};
 use crate::{out, platform};
@@ -26,17 +26,17 @@ const SPEC: &[Opt] = &[
 /// How long to wait for `/devices` before leaving the question to the window.
 const DEVICES_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The window's file name, next to devbridge(.exe).
+/// The window's file name, next to simcast(.exe).
 fn view_exe_name() -> &'static str {
     if cfg!(windows) {
-        "devbridge-view.exe"
+        "simcast-view.exe"
     } else {
-        "devbridge-view"
+        "simcast-view"
     }
 }
 
 /// What to say for `--browser` / `--no-open` (decision Q1).
-const NO_BROWSER: &str = "The browser window was removed in devbridge 0.6. Use the simulator window instead: devbridge view [--device <name>]";
+const NO_BROWSER: &str = "The browser window was removed in simcast 0.6. Use the simulator window instead: simcast view [--device <name>]";
 
 /// Where the window was looked for and how to get it.
 fn missing_exe(looked: &[PathBuf]) -> Error {
@@ -48,13 +48,13 @@ fn missing_exe(looked: &[PathBuf]) -> Error {
         msg.push_str(&format!("\n  Not found: {}", p.display()));
     }
     msg.push_str(if cfg!(windows) {
-        "\n  Install devbridge.exe and the window (PowerShell):\
-         \n    irm https://github.com/adityaraja338/devbridge/releases/latest/download/install.ps1 | iex\
-         \n  Or build it from the repo with: cargo build --release -p devbridge-view\
-         \n  and point DEVBRIDGE_VIEW_EXE at target\\release\\devbridge-view.exe"
+        "\n  Install simcast.exe and the window (PowerShell):\
+         \n    irm https://github.com/adityaraja338/simcast/releases/latest/download/install.ps1 | iex\
+         \n  Or build it from the repo with: cargo build --release -p simcast-view\
+         \n  and point SIMCAST_VIEW_EXE at target\\release\\simcast-view.exe"
     } else {
-        "\n  Build it from the repo with: cargo build --release -p devbridge-view\
-         \n  and point DEVBRIDGE_VIEW_EXE at target/release/devbridge-view"
+        "\n  Build it from the repo with: cargo build --release -p simcast-view\
+         \n  and point SIMCAST_VIEW_EXE at target/release/simcast-view"
     });
     Error::Other(msg)
 }
@@ -87,8 +87,8 @@ struct Plan {
     ask: Option<(String, String)>,
 }
 
-/// The candidates for the window exe, in order: `DEVBRIDGE_VIEW_EXE` (when set),
-/// then devbridge-view(.exe) next to devbridge(.exe).
+/// The candidates for the window exe, in order: `SIMCAST_VIEW_EXE` (when set),
+/// then simcast-view(.exe) next to simcast(.exe).
 fn candidates(env: Option<OsString>, current_exe: Option<PathBuf>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(p) = env.filter(|p| !p.is_empty()) {
@@ -143,7 +143,7 @@ fn plan(
     }
     let dev = match_device(devices, query).ok_or_else(|| {
         Error::Other(format!(
-            "No simulator matches \"{query}\". Run \"devbridge devices\" to list them."
+            "No simulator matches \"{query}\". Run \"simcast devices\" to list them."
         ))
     })?;
     plan.device = Some(dev.udid.clone());
@@ -214,11 +214,11 @@ fn viewer_args(plan: &Plan, quality: Option<&str>) -> Vec<String> {
 /// recognised only to say the browser window is gone and to use the native window
 /// (decision Q1).
 /// 1. (Since 0.8 the window runs on Windows, macOS and Linux.)
-/// 2. the exe: `DEVBRIDGE_VIEW_EXE`, else `devbridge-view(.exe)` next to `current_exe`;
+/// 2. the exe: `SIMCAST_VIEW_EXE`, else `simcast-view(.exe)` next to `current_exe`;
 ///    missing: an error with install hints
 /// 3. with `--device` and open windows (`WindowsState::read` + `platform::pid_alive`):
 ///    `client.devices(false)` (5 s timeout; failure skips this step), `match_device`
-///    (none: `No simulator matches "{d}". Run "devbridge devices" to list them.`),
+///    (none: `No simulator matches "{d}". Run "simcast devices" to list them.`),
 ///    and unless `--new-window`/`--replace` or already open, the 1/2 prompt of
 ///    `askWhere` on a TTY ("Cancelled." on anything else)
 /// 4. `platform::spawn_detached(exe, [--device udid] [--quality q] [--action new|replace])`
@@ -231,7 +231,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     let store = ConfigStore::from_env();
     let cfg = super::ready(&store).await?;
     let exe = find_exe(&candidates(
-        std::env::var_os("DEVBRIDGE_VIEW_EXE"),
+        std::env::var_os("SIMCAST_VIEW_EXE"),
         std::env::current_exe().ok(),
     ))?;
 
@@ -396,7 +396,7 @@ mod tests {
         let e = plan(Some("pixel"), None, &open, Some(&d)).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "No simulator matches \"pixel\". Run \"devbridge devices\" to list them."
+            "No simulator matches \"pixel\". Run \"simcast devices\" to list them."
         );
     }
 
@@ -454,9 +454,9 @@ mod tests {
         assert_eq!(
             view_exe_name(),
             if cfg!(windows) {
-                "devbridge-view.exe"
+                "simcast-view.exe"
             } else {
-                "devbridge-view"
+                "simcast-view"
             }
         );
     }
@@ -466,7 +466,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let next_to = dir.path().join("bin");
         std::fs::create_dir(&next_to).unwrap();
-        let cli = next_to.join("devbridge.exe");
+        let cli = next_to.join("simcast.exe");
         let override_exe = dir.path().join("custom-view.exe");
 
         let c = candidates(Some(override_exe.clone().into()), Some(cli.clone()));
@@ -484,7 +484,7 @@ mod tests {
         assert!(e.contains(if cfg!(windows) {
             "install.ps1 | iex"
         } else {
-            "cargo build --release -p devbridge-view"
+            "cargo build --release -p simcast-view"
         }));
         assert!(e.contains(&override_exe.display().to_string()));
 

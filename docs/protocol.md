@@ -1,32 +1,32 @@
-# devbridge agent protocol
+# simcast agent protocol
 
 This is the contract between the agent on the Mac (`src/agent/`) and its clients:
-the Rust client core (`crates/core`), which the `devbridge` command (`crates/cli`)
-and the simulator window `devbridge-view` (`desktop/`) are built on, on Windows,
+the Rust client core (`crates/core`), which the `simcast` command (`crates/cli`)
+and the simulator window `simcast-view` (`desktop/`) are built on, on Windows,
 macOS and Linux. It is written from the code; if the two disagree, the code wins
 and this file needs fixing. (`test/client/` is a Node test driver that speaks
 the same protocol.)
 
-Protocol version described here: **2** (devbridge 0.8.0). Items marked
+Protocol version described here: **2** (simcast 0.9.0). Items marked
 **(unverified)** are read from the code but not
 confirmed against a real Mac.
 
-The agent is the `devbridge-host` command (short alias `dbh`), and the server
-runs as `devbridge-host serve` (`src/agent/cli.js`, which calls `startAgent` in
+The agent is the `simcast-host` command, and the server
+runs as `simcast-host serve` (`src/agent/cli.js`, which calls `startAgent` in
 `src/agent/server.js`). It is installed with npm (`install-host.sh` runs
-`npm i -g devbridge-host` and `devbridge-host setup`) and runs as the
-LaunchAgent `com.devbridge.agent`; see
+`npm i -g simcast-host` and `simcast-host setup`) and runs as the
+LaunchAgent `com.simcast.host`; see
 [docs/guide/install-host.md](guide/install-host.md).
 
 ## Transport
 
 - Plain HTTP/1.1 and WebSocket on one port, default **7878** (`DEFAULT_PORT` in
-  `src/common.js`; the agent's `~/.devbridge/agent.json` `port`, `--port` or
-  `DEVBRIDGE_PORT` override it). The agent listens on `0.0.0.0`.
+  `src/common.js`; the agent's `~/.simcast/agent.json` `port`, `--port` or
+  `SIMCAST_PORT` override it). The agent listens on `0.0.0.0`.
 - No TLS (M9). Traffic, tokens included, is plaintext on the LAN.
-- **Discovery:** the agent advertises `_devbridge._tcp` with Bonjour
-  (see Bonjour), and `devbridge pair` lists the Macs it finds. Pairing by
-  address (`devbridge pair <mac-ip>`) always works too.
+- **Discovery:** the agent advertises `_simcast._tcp` with Bonjour
+  (see Bonjour), and `simcast pair` lists the Macs it finds. Pairing by
+  address (`simcast pair <mac-ip>`) always works too.
 - JSON bodies are UTF-8 with `content-type: application/json`. The agent parses an
   empty body as `{}`.
 - The agent never times a request out (`server.requestTimeout = 0`), because builds
@@ -42,15 +42,15 @@ Every request and WebSocket upgrade, except `GET /health`, `POST /pair/code`
 | Header | Value |
 | --- | --- |
 | `authorization` | `Bearer <token>`: this PC's own token, 24 random bytes, base64url. See Tokens. |
-| `x-devbridge-client` | This PC's client id: `^[A-Za-z0-9_-]{8,64}$`. Generated once per PC and saved in the PC's config.json as `clientId`: 16 random bytes in base64url, 22 characters (`new_client_id()` in the Rust core). config.json is in `%APPDATA%\devbridge` on Windows and `~/.config/devbridge` on macOS and Linux (`DEVBRIDGE_CLIENT_HOME` overrides it; `crates/core/src/config.rs`). |
-| `x-devbridge-client-name` | A display name: the hostname, with characters outside printable ASCII removed (`PC` if nothing is left). The agent strips other characters, cuts it to 80 and uses `another PC` if it's empty. |
-| `x-devbridge-protocol` | The newest protocol the client speaks, as a decimal integer (`2` from `devbridge` and the window). Sent with every request and upgrade, `GET /health` included. A missing header counts as protocol 1, which the agent doesn't serve. See Versioning. |
+| `x-simcast-client` | This PC's client id: `^[A-Za-z0-9_-]{8,64}$`. Generated once per PC and saved in the PC's config.json as `clientId`: 16 random bytes in base64url, 22 characters (`new_client_id()` in the Rust core). config.json is in `%APPDATA%\simcast` on Windows and `~/.config/simcast` on macOS and Linux (`SIMCAST_CLIENT_HOME` overrides it; `crates/core/src/config.rs`). |
+| `x-simcast-client-name` | A display name: the hostname, with characters outside printable ASCII removed (`PC` if nothing is left). The agent strips other characters, cuts it to 80 and uses `another PC` if it's empty. |
+| `x-simcast-protocol` | The newest protocol the client speaks, as a decimal integer (`2` from `simcast` and the window). Sent with every request and upgrade, `GET /health` included. A missing header counts as protocol 1, which the agent doesn't serve. See Versioning. |
 
 ### Tokens
 
 - **Own tokens.** The agent issues each PC its own token (code pairing,
   or `POST /token/rotate`) and stores only its SHA-256 (base64url) in
-  `~/.devbridge/clients.json` (mode 0600). The PC saves it as config.json
+  `~/.simcast/clients.json` (mode 0600). The PC saves it as config.json
   `token` with `tokenKind: "pc"` and `tokenIssuedAt`. These are the only
   tokens.
 - **Rotation.** The client rotates its own token when it is more than
@@ -64,7 +64,7 @@ Every request and WebSocket upgrade, except `GET /health`, `POST /pair/code`
 
 The Mac remembers up to **16** paired PCs and works with **one at a time**, the
 *active* PC. Pairing a 17th is refused with 403
-`{ "code": "too-many-pcs", "error": "This Mac already has 16 paired PCs. Unpair one on the Mac first: devbridge-host pcs, then devbridge-host unpair <name>." }`.
+`{ "code": "too-many-pcs", "error": "This Mac already has 16 paired PCs. Unpair one on the Mac first: simcast-host pcs, then simcast-host unpair <name>." }`.
 
 `clients.json`:
 
@@ -90,7 +90,7 @@ Which PC a request is for is decided at step 8 of the order of checks below:
   connected. The old PC's `/session` and `/tunnel` get 4003 (it isn't
   connected, so that is only stray sockets such as live views), and the switch
   is logged. If the active PC is connected, the request gets
-  **403** `{ "code": "in-use", "by": "<name>", "error": "This Mac is in use by <name> right now. Run \"devbridge pair --force\" on this PC to take it over." }`.
+  **403** `{ "code": "in-use", "by": "<name>", "error": "This Mac is in use by <name> right now. Run \"simcast pair --force\" on this PC to take it over." }`.
 
 `POST /pair` (with a token) makes the calling PC the active one: 409
 `{ "code": "in-use", "by", "error": "This Mac is in use by <name> right now. Pair again with --force to take it over." }`
@@ -107,17 +107,17 @@ and its other connections are destroyed about 300 ms later.
 2. `/admin` and `/admin/*`, any method: the Mac-local admin API (see there).
    Never reaches the steps below.
 3. `POST /pair/code`: no bearer token. A missing or malformed
-   `x-devbridge-client` gives **400**
-   `This PC runs an older devbridge. Update devbridge on this PC and run "devbridge pair" again.`;
+   `x-simcast-client` gives **400**
+   `This PC runs an older simcast. Update simcast on this PC and run "simcast pair" again.`;
    otherwise see Pairing by code.
 4. **The bearer token:** its SHA-256 is looked up in `clients.json`, against
    each PC's `tokenHash`, and `prevTokenHash` while its grace hasn't run out. A
    match is that PC (`via: "pc"`, the only value). Otherwise
-   **401**: `{ "error": "This PC isn't paired with this Mac. Pair again: devbridge pair" }`.
-5. A missing or malformed `x-devbridge-client`: **403**
-   `{ "code": "other-client", "error": "This PC runs an older devbridge. Update devbridge on this PC and run \"devbridge pair\" again." }`.
-6. An `x-devbridge-client` other than the token's PC:
-   **401** `{ "error": "This token belongs to another PC. Pair again: devbridge pair" }`.
+   **401**: `{ "error": "This PC isn't paired with this Mac. Pair again: simcast pair" }`.
+5. A missing or malformed `x-simcast-client`: **403**
+   `{ "code": "other-client", "error": "This PC runs an older simcast. Update simcast on this PC and run \"simcast pair\" again." }`.
+6. An `x-simcast-client` other than the token's PC:
+   **401** `{ "error": "This token belongs to another PC. Pair again: simcast pair" }`.
 7. The pairing routes run here, before admission: `POST /pair`, `DELETE /pair`,
    `POST /token/rotate`. So a PC that isn't the active one can still take the
    Mac over, unpair itself or rotate its token.
@@ -135,7 +135,7 @@ On `/session` and `/tunnel` (and `/live` where noted there):
 
 | Code | Meaning | Client |
 | --- | --- | --- |
-| 4001 | This PC was unpaired (on the Mac, or by itself with `DELETE /pair`). Reason: `This PC was unpaired on the Mac. Pair again: devbridge pair`. | Final: stop and show the reason (the same text when there is none). |
+| 4001 | This PC was unpaired (on the Mac, or by itself with `DELETE /pair`). Reason: `This PC was unpaired on the Mac. Pair again: simcast pair`. | Final: stop and show the reason (the same text when there is none). |
 | 4003 | Another PC became the active one. Reason: `This Mac was paired with <name>`. | Final. |
 | 4009 | (`/tunnel` only) Replaced by a newer `/tunnel` from the same PC. Reason: `Replaced by a newer tunnel from this PC`. | The connection's owner (the tunnel helper) exits. |
 | 1001 | The agent is stopping (reason `The agent is stopping` on `/session`, `agent stopping` on `/tunnel`). | Reconnect. |
@@ -181,10 +181,10 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether an agent is running: `devbridge-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a devbridge agent already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "devbridge-host", "version": "0.8.0", "protocol": 2, "protocolMin": 2, "protocolMax": 2, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 2, also for a request without `x-devbridge-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the agent's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`devbridge doctor` just calls `GET /doctor`). |
+| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether an agent is running: `simcast-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a simcast agent already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "simcast-host", "version": "0.9.0", "protocol": 2, "protocolMin": 2, "protocolMax": 2, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 2, also for a request without `x-simcast-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the agent's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`simcast doctor` just calls `GET /doctor`). |
 | `POST /pair` | `{ "force"?: true }` (64 KiB limit). Makes this PC the active one; see Paired PCs. | `{ "ok": true, "previous": "<old PC name>" \| null }`; 409 `in-use` while another PC is connected and `force` isn't `true`. |
 | `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, pairedWith, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the agent is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. Also `agentId`, `macName`; `pcs` (the number of paired PCs); `wake`: `{ mac, interface, address, netmask }` of the Mac's interface this request came in on (`req.socket.localAddress` matched against `os.networkInterfaces()`), or `null`; `tunnel`: this PC's `{ connected, ports }` as `GET /tunnel/ports`; `bonjour`: `{ state: "starting" \| "registered" \| "failed" \| "off", name }`. `awake.reasons` can also hold `"tunnel"` (while a tunnel data stream is open). |
-| `GET /doctor` | Advertised as `doctor` in `/health` `features`. Checked like `/info` (token, then admission). | `{ "checks": [ { id, title, status, detail, fix, manual } ] }`: the Mac's own checks, as `devbridge-host doctor` runs them (`runChecks({ scope: "doctor" })` in `src/agent/checks.js`, through `publicResult`). `status` is `ok`, `warn`, `fail` or `skipped`. `fix` is `{ commands, sudo, slow }` (`commands` a list of argv lists, or `null`) or `null`; `manual` is a hint for the user, or empty. `devbridge doctor` shows these under "The Mac (<name>)". |
+| `GET /doctor` | Advertised as `doctor` in `/health` `features`. Checked like `/info` (token, then admission). | `{ "checks": [ { id, title, status, detail, fix, manual } ] }`: the Mac's own checks, as `simcast-host doctor` runs them (`runChecks({ scope: "doctor" })` in `src/agent/checks.js`, through `publicResult`). `status` is `ok`, `warn`, `fail` or `skipped`. `fix` is `{ commands, sudo, slow }` (`commands` a list of argv lists, or `null`) or `null`; `manual` is a hint for the user, or empty. `simcast doctor` shows these under "The Mac (<name>)". |
 | `GET /devices[?all]` | `all` (any value) includes non-iOS runtimes. | `{ "devices": [device, ...] }`, newest runtime first. |
 | `GET /probe?url=` | An `http://` or `https://` URL the Mac should fetch (3 s timeout). Used to check that the Mac reaches Metro. | `{ "ok", "status", "body" }` (body cut to 200 chars), or `{ "ok": false, "error" }`. Always 200 once the URL is accepted. |
 | `POST /sync/manifest` | `{ "project": id, "files": { "<rel path>": "<sha1 hex>" } }` (64 MiB limit). | `{ "need": ["<rel path>", ...], "deleted": n }`. See Sync. |
@@ -196,14 +196,14 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 | `POST /pasteboard` | `{ "text": string, "device"? }` (1 MiB limit). | `{ "ok": true }`; 400 if `text` isn't a string. |
 | `POST /record` | `{ "action": "start" \| "stop", "device"? }` | `start`: `{ "ok": true }`. `stop`: `video/mp4` bytes of the recording. 400 for any other action. |
 | `GET /logs?project=&device=&all=` | All optional. Without `device`, the device of the project's last run. Without `all`, filtered to the last run's executable. | `text/plain; charset=utf-8`, streamed from `simctl spawn <udid> log stream --style compact` until the client closes. 400 if there's no device to use. |
-| `GET /stream?device=&fps=` | `fps` 1 to 30, default 30. Boots the device if needed. | `multipart/x-mixed-replace; boundary=devbridgeframe` with header `x-device-udid`. Each part: `--devbridgeframe\r\nContent-Type: image/jpeg\r\nContent-Length: <n>\r\n\r\n<jpeg>\r\n`. Frames are dropped, not queued, for a slow reader. This is the fallback view, from `simctl` screenshots (a few frames per second). |
+| `GET /stream?device=&fps=` | `fps` 1 to 30, default 30. Boots the device if needed. | `multipart/x-mixed-replace; boundary=simcastframe` with header `x-device-udid`. Each part: `--simcastframe\r\nContent-Type: image/jpeg\r\nContent-Length: <n>\r\n\r\n<jpeg>\r\n`. Frames are dropped, not queued, for a slow reader. This is the fallback view, from `simctl` screenshots (a few frames per second). |
 | `GET /screen?device=` | | `{ "device": device, "points": { width, height, at } \| null, "stream": { mode, size, frames, viewers, lastError } \| null }`. `mode` is always `screenshot`. |
 | `POST /input` | Fallback-view input, `{ "device"?, "kind", ... }` (64 KiB limit). See the input table. Sent through idb_companion's HID service (started if needed); a bad event is a 400. | `{ "ok": true }`. Events for one device run in order. |
-| `POST /pair/code` | No bearer token; needs a valid `x-devbridge-client` (else 400). `{ "code": "123456", "force"?: true }` (64 KiB limit; spaces and dashes in `code` are stripped). See Pairing by code. | `{ "ok": true, "token", "agentId", "macName", "previous": "<old PC name>" \| null, "active": true }` |
+| `POST /pair/code` | No bearer token; needs a valid `x-simcast-client` (else 400). `{ "code": "123456", "force"?: true }` (64 KiB limit; spaces and dashes in `code` are stripped). See Pairing by code. | `{ "ok": true, "token", "agentId", "macName", "previous": "<old PC name>" \| null, "active": true }` |
 | `DELETE /pair` | | `{ "ok": true }`. Removes this PC's record and token, and closes its connections with 4001. |
 | `POST /token/rotate` | No body. Needs the PC's own token. | `{ "token", "agentId", "macName", "issuedAt" }`: a new token; the old one stays valid for 7 days. |
 | `GET /tunnel/ports` | | `{ "connected": bool, "ports": [ { "port", "pcPort", "macPort", "listening": bool, "error"?, "connections" } ] }` for this PC. `connected` is whether its `/tunnel` is up (false during the grace); `connections` counts the port's waiting and open streams; `error` is there when `listening` is false. With no tunnel: `{ "connected": false, "ports": [] }`. |
-| `GET /tunnel/data?id=` | An upgrade (`Upgrade: devbridge-tcp`), not a plain request. See Tunnel. | `101`, then raw bytes. |
+| `GET /tunnel/data?id=` | An upgrade (`Upgrade: simcast-tcp`), not a plain request. See Tunnel. | `101`, then raw bytes. |
 
 ### `POST /sim` actions
 
@@ -216,7 +216,7 @@ the default for `push`.
 | `rotate-left`, `rotate-right` | unused. Needs idb_companion. Returns `rotation`: `from` and `reported` are what the companion reports before and after (or null), `to` is the target (`PORTRAIT`, `LANDSCAPE_LEFT`, `PORTRAIT_UPSIDE_DOWN`, `LANDSCAPE_RIGHT`), `via` lists which routes worked (`set_orientation`, `hid`), `errors` lists failures. |
 | `url` | the URL to open (required) |
 | `location` | `"lat,lon"` or `"clear"` |
-| `push` | a JSON payload object (default `{ aps: { alert: "Hello from devbridge" } }`); `bundleId` overrides the last run's |
+| `push` | a JSON payload object (default `{ aps: { alert: "Hello from simcast" } }`); `bundleId` overrides the last run's |
 
 ### `POST /input` events (fallback view)
 
@@ -233,7 +233,7 @@ the default for `push`.
 
 ## Sync
 
-The client mirrors the project into `~/.devbridge/projects/<id>/src` on the Mac.
+The client mirrors the project into `~/.simcast/projects/<id>/src` on the Mac.
 
 **Project id.** The client derives it from the project root (`projectId` in
 `test/client/sync.js`, `project_id` in `crates/core/src/sync/project.rs`): the
@@ -268,7 +268,7 @@ manifest with 400 `Unsafe path: <p>` if any path fails `isSafeRelPath`:
    with node-tar in strict mode (which refuses entries that escape the folder),
    then records hash, size and mtime for each pending path that now exists.
 
-Which files the client lists (ignore rules, `.devbridgeignore`, prebuild mode) is
+Which files the client lists (ignore rules, `.simcastignore`, prebuild mode) is
 client policy, not protocol. **(unverified)** Files in the tar that weren't in
 `need` are extracted but not recorded, so the next manifest asks for them again.
 
@@ -289,9 +289,9 @@ treat the run as lost.
 
 Clients should ignore unknown `t` values and unknown fields.
 
-**Tunnel mode.** `devbridge run ios` uses the
+**Tunnel mode.** `simcast run ios` uses the
 tunnel unless told not to (`--direct`, `--metro-host`, or
-`DEVBRIDGE_NETWORK=direct`). It sends `devServerUrl: "http://localhost:<macPort>"`
+`SIMCAST_NETWORK=direct`). It sends `devServerUrl: "http://localhost:<macPort>"`
 once the Mac listens on the Metro port (see Tunnel), so the app on the
 simulator reaches Metro through the Mac's loopback. In direct mode it sends
 `http://<pc-address>:<port>`. The recipe checks Metro
@@ -299,7 +299,7 @@ simulator reaches Metro through the Mac's loopback. In direct mode it sends
 depends on the mode:
 
 - a loopback URL (`localhost`, `127.0.0.1` or `::1`) on a port the tunnel listens on: `Metro on the PC didn't answer through the tunnel (<error>). Is "npx expo start" running on the PC?`
-- a `localhost` URL on a port no tunnel listens on: `No tunnel from the PC for port <p>. Run devbridge run ios again, or devbridge tunnel to check it.`
+- a `localhost` URL on a port no tunnel listens on: `No tunnel from the PC for port <p>. Run simcast run ios again, or simcast tunnel to check it.`
 - any other URL (direct mode): `The Mac can't reach Metro at <url> (<error>). Is "npx expo start" running, and is port <p> allowed through your computer's firewall?`, or for EHOSTUNREACH a hint to allow node under Local Network on the Mac.
 
 ## Control WebSocket (`/session`)
@@ -309,8 +309,8 @@ depends on the mode:
 lost connection within about 3 seconds.
 
 - Right after the upgrade the agent sends one text message:
-  `{ "t": "hello", "version": "0.8.0", "protocol": 2 }`. `protocol` is the
-  negotiated one (from the upgrade's `x-devbridge-protocol`, as for `/health`).
+  `{ "t": "hello", "version": "0.9.0", "protocol": 2 }`. `protocol` is the
+  negotiated one (from the upgrade's `x-simcast-protocol`, as for `/health`).
 - Nothing else is sent on it today. Clients send nothing.
 - **Heartbeat** (`heartbeat` in `src/common.js`, `pump` in `crates/core/src/ws.rs`):
   each side sends a WebSocket ping every 1000 ms. Any pong or message counts as a
@@ -330,12 +330,12 @@ lost connection within about 3 seconds.
 
 For `/session`, `/live`, `/tunnel` and `/tunnel/data`, a refused upgrade is a
 bare HTTP response (no body) with the reason in a URI-encoded
-`x-devbridge-error` header:
+`x-simcast-error` header:
 
 | Status | When |
 | --- | --- |
 | 404 | Path other than `/live`, `/session`, `/tunnel` or `/tunnel/data`. Clients take this as an agent too old to have the endpoint. Also a `/tunnel/data` id that is unknown or belongs to another PC: `No such tunnel connection.` |
-| 400 | `/tunnel/data` without `Upgrade: devbridge-tcp`. |
+| 400 | `/tunnel/data` without `Upgrade: simcast-tcp`. |
 | 401 | Bad or missing token, or another PC's token. |
 | 403 | A missing or malformed client id (`other-client`), or another PC is connected (`in-use`). |
 | 410 | `/tunnel/data` for a connection that has expired or was already used (for 60 s afterwards): `This tunnel connection has expired.` |
@@ -404,25 +404,25 @@ An unknown `t` gets an `error` reply (`Unknown message <t>`).
 ## Pairing by code
 
 The user opens a pairing window on the Mac
-(`devbridge-host pair`, through the admin API) and types the 6-digit code it
-shows into `devbridge pair` on the PC.
+(`simcast-host pair`, through the admin API) and types the 6-digit code it
+shows into `simcast pair` on the PC.
 
 **The window** (`src/agent/pairing.js`, in memory only): 2 minutes by default
-(10 s to 10 minutes with `devbridge-host pair --seconds N`), 3 tries, single
+(10 s to 10 minutes with `simcast-host pair --seconds N`), 3 tries, single
 use. The code is `crypto.randomInt(0, 1e6)`, zero-padded to 6 digits. Only its
 SHA-256 is kept, and it is compared in constant time. Opening a window replaces
 any open one. While one is open, `/health` has `pairing: true`. The agent
 restarting closes it.
 
 **`POST /pair/code { code, force? }`** (no bearer token; a valid
-`x-devbridge-client` is required, else 400). The cases, in the order they are
+`x-simcast-client` is required, else 400). The cases, in the order they are
 checked:
 
 | Case | Answer | The window |
 | --- | --- | --- |
-| No window open (never opened, expired, used, locked or cancelled) | 403 `{ "code": "pairing-closed", "error": "Pairing isn't open on the Mac. Run devbridge-host pair on the Mac." }` | |
+| No window open (never opened, expired, used, locked or cancelled) | 403 `{ "code": "pairing-closed", "error": "Pairing isn't open on the Mac. Run simcast-host pair on the Mac." }` | |
 | Wrong code (anything but the 6 digits), tries left | 403 `{ "code": "wrong-code", "attemptsLeft": n, "error": "That code is wrong. <n> tries left." }` (`1 try left.` for one) | one try used |
-| Wrong code, the third | 403 `{ "code": "pairing-locked", "error": "Too many wrong codes, so the Mac closed pairing. Run devbridge-host pair on the Mac for a new code." }` | closed (`locked`) |
+| Wrong code, the third | 403 `{ "code": "pairing-locked", "error": "Too many wrong codes, so the Mac closed pairing. Run simcast-host pair on the Mac for a new code." }` | closed (`locked`) |
 | Right code, but 16 other PCs are paired | 403 `too-many-pcs` (see Paired PCs) | unchanged |
 | Right code, another PC connected, `force` isn't `true` | 409 `{ "code": "in-use", "by": "<name>", "error": "This Mac is in use by <name> right now. Pair again with --force to take it over." }` | unchanged: no try counted, the code still works, so the PC can resend with `force` |
 | Right code | 200 `{ ok, token, agentId, macName, previous, active: true }` | used up and closed (`paired`) |
@@ -437,14 +437,14 @@ Anyone on the LAN can burn the 3 tries; that only closes the window, and the
 user opens a new one. The odds of guessing are 3 in 10⁶ per window.
 
 **The PC side** (`pairing::pair_with_code`): `GET /health` first (with
-`x-devbridge-protocol`); an agent of another protocol is refused as in
+`x-simcast-protocol`); an agent of another protocol is refused as in
 Versioning. After `POST /pair/code` it saves config.json with `host`, `port`, `token`,
 `tokenKind: "pc"`, `tokenIssuedAt`, `agentId`, `macName` and `wake` (from
 `GET /info`), keeping `clientId`. On `in-use` it asks whether to take the Mac
 over and resends with `force: true`.
 
 **Taking over without a code:** a PC that already has its own token takes the
-Mac over with `POST /pair { force: true }` (`devbridge pair --force` with no
+Mac over with `POST /pair { force: true }` (`simcast pair --force` with no
 address).
 
 **Unpairing from the PC:** `DELETE /pair`, then the PC forgets `host`, `token`
@@ -453,7 +453,7 @@ answers 401 or 404, the PC only forgets it locally.
 
 ## Tunnel
 
-Metro and `devbridge reverse` ports reach `localhost` on the Mac without the
+Metro and `simcast reverse` ports reach `localhost` on the Mac without the
 Mac ever opening a connection to the PC (so no Windows Firewall rule, and no
 macOS Local Network permission for the agent): the Mac listens on its own
 loopback, and the PC opens every connection.
@@ -486,7 +486,7 @@ A port's `error` is one of:
 
 - `Port <macPort> is in use on the Mac.`
 - `Ports below 1024 can't be used on the Mac.`
-- `Port <macPort> is the devbridge agent's own port.`
+- `Port <macPort> is the simcast agent's own port.`
 - `Port <macPort> can't be used on the Mac.` (above 65535 with the test
   offset), or `Port <macPort> can't be used on the Mac (<error code>).`
 
@@ -499,8 +499,8 @@ PC to agent:
 
 **Limits:** at most 16 ports per PC (more are left out, with an `error`); ports
 1024–65535 only; never the agent's own port. `macPort = port +
-DEVBRIDGE_TUNNEL_PORT_OFFSET`, an offset for tests on one machine that is 0 in
-real use (so the Mac port equals the PC port). The PC's `devbridge reverse`
+SIMCAST_TUNNEL_PORT_OFFSET`, an offset for tests on one machine that is 0 in
+real use (so the Mac port equals the PC port). The PC's `simcast reverse`
 refuses a PC port that differs from the Mac port unless that offset is set.
 
 **Mac listeners:** for each port, `net.createServer({ pauseOnConnect: true,
@@ -536,21 +536,21 @@ For each `open`, the PC opens a new TCP connection to the agent's port and sends
 GET /tunnel/data?id=<id> HTTP/1.1
 Host: <mac>:<port>
 Connection: Upgrade
-Upgrade: devbridge-tcp
+Upgrade: simcast-tcp
 authorization: Bearer <token>
-x-devbridge-client: <client id>
-x-devbridge-client-name: <name>
-x-devbridge-protocol: 2
+x-simcast-client: <client id>
+x-simcast-client-name: <name>
+x-simcast-protocol: 2
 ```
 
 It goes through the usual checks; the id must belong to a pending connection of
 the same PC (else 404 `No such tunnel connection.`; 410
 `This tunnel connection has expired.` for 60 s after it expired or was used),
-and the request must have `Upgrade: devbridge-tcp` (else 400). The agent
+and the request must have `Upgrade: simcast-tcp` (else 400). The agent
 answers exactly
 
 ```
-HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: devbridge-tcp\r\n\r\n
+HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: simcast-tcp\r\n\r\n
 ```
 
 then writes any bytes that arrived after the request's header to the Mac-side
@@ -580,20 +580,20 @@ Backpressure: `pipe()` on the agent, `copy_bidirectional` on the PC.
   fails, it closes both (and sends `refused` if the local side failed).
 - It copies with `copy_bidirectional` (64 KiB buffers each way), with
   `TCP_NODELAY` on both sockets.
-- A background helper (`devbridge tunnel serve`) holds the tunnel so it
-  outlives `devbridge run ios`. It is single-instance (`tunnel.lock`), reads
+- A background helper (`simcast tunnel serve`) holds the tunnel so it
+  outlives `simcast run ios`. It is single-instance (`tunnel.lock`), reads
   `tunnel.json` every 500 ms, writes `tunnel-state.json` and logs to
   `tunnel.log` (truncated at 1 MB), all in the PC's config folder. It reloads
   config.json before each connect and reconnects 1 s after a loss. It exits on
-  401/403, 4001, 4003, 4009, a protocol mismatch, `devbridge tunnel stop`,
-  `devbridge unpair`, or a change of Mac. `devbridge tunnel` shows its state.
+  401/403, 4001, 4003, 4009, a protocol mismatch, `simcast tunnel stop`,
+  `simcast unpair`, or a change of Mac. `simcast tunnel` shows its state.
 
 ## Bonjour
 
 After it starts listening, the agent runs
 
 ```
-dns-sd -R "<macName>" _devbridge._tcp local <port> id=<agentId> name=<macName> proto=2 port=<port> ver=<version>
+dns-sd -R "<macName>" _simcast._tcp local <port> id=<agentId> name=<macName> proto=2 port=<port> ver=<version>
 ```
 
 The instance name is `macName`, cut to 63 bytes (a DNS label). Each TXT string
@@ -616,32 +616,32 @@ also in `GET /info`. `state` is `starting` (before the first registration),
 or `off`. `name` is the name mDNSResponder registered, which can differ from
 the one asked for after a conflict. If dns-sd exits it is restarted with a
 backoff from 1 s up to 30 s; it is killed when the agent stops. agent.json
-`bonjour: false` or `DEVBRIDGE_BONJOUR=0` (also `false`, `off` or `no`) turns
+`bonjour: false` or `SIMCAST_BONJOUR=0` (also `false`, `off` or `no`) turns
 it off; PCs then pair by address. **(unverified)** Whether `dns-sd` started by
 the agent under launchd needs macOS's Local Network permission isn't known
-yet; `devbridge-host doctor` shows the Local Network hint when Bonjour failed.
+yet; `simcast-host doctor` shows the Local Network hint when Bonjour failed.
 
 **Clients** find agents with one-shot legacy-unicast mDNS queries
 (RFC 6762 §5.1 and §6.7) from an ephemeral UDP port, never binding 5353: a PTR
-query for `_devbridge._tcp.local` to 224.0.0.251:5353 from each up, non-loopback
+query for `_simcast._tcp.local` to 224.0.0.251:5353 from each up, non-loopback
 IPv4 interface, three times over 2 s. Responders answer by unicast; the host is
 the A record on the receiving interface's subnet, else the packet's source.
 When SRV or TXT is missing from an answer, a follow-up query asks for them.
 Results are deduplicated by `id`, sorted by name, and each is checked with
 `GET /health` (1.5 s), which gives the real protocol and version; a Mac whose
-`/health` doesn't answer is left out. `DEVBRIDGE_MDNS_TARGET=<ip:port>` sends
-the queries there instead; `DEVBRIDGE_MDNS_TARGET=off` (or any value that
+`/health` doesn't answer is left out. `SIMCAST_MDNS_TARGET=<ip:port>` sends
+the queries there instead; `SIMCAST_MDNS_TARGET=off` (or any value that
 isn't an address) turns discovery off. Tests always set it.
 
 A client that knows the Mac's `agentId` re-finds it this way (2 s) when its
 saved address stops answering, or answers with another `agentId`, and saves
 the new address. A window that is already open isn't re-pointed; the next
-`devbridge view` is.
+`simcast view` is.
 
 ## Wake-on-LAN
 
 Not a route of its own: the client saves `GET /info` `wake` (`{ mac, interface,
-address, netmask }`) in config.json at pairing, and `devbridge doctor`
+address, netmask }`) in config.json at pairing, and `simcast doctor`
 refreshes it. When the Mac doesn't answer (a timeout, EHOSTUNREACH or
 ENETUNREACH, not a refused connection), the client sends the magic packet
 (6 × 0xFF, then 16 copies of the MAC address) to `255.255.255.255:9` and to the
@@ -649,12 +649,12 @@ Mac's directed broadcast on ports 9 and 7, from each local IPv4 interface,
 three times 300 ms apart, then polls `/health` every second for up to 30 s.
 The window sends it once when the Mac becomes unreachable. A Mac on Wi-Fi
 usually can't wake this way, and "Wake for network access" must be on.
-`DEVBRIDGE_WAKE_TARGET=<ip:port>` sends the packets there instead, and `off`
+`SIMCAST_WAKE_TARGET=<ip:port>` sends the packets there instead, and `off`
 sends nothing (tests).
 
 ## Mac-local admin API
 
-**Not part of the client protocol**: only `devbridge-host` on the Mac uses it
+**Not part of the client protocol**: only `simcast-host` on the Mac uses it
 (`pair`, `pcs`, `unpair`, `status` while the agent runs). Every
 `/admin` request must come from a socket on `127.0.0.1` or `::1` (else 403
 `The admin API only answers on this Mac.`) and carry
@@ -670,8 +670,8 @@ Errors are `{ error }`; an unknown admin route is 404.
 | `GET /admin/pcs` | | `{ pcs: [ { id, name, via, pairedAt, lastSeenAt, tokenIssuedAt, ownToken, active, connected, tunnel: { connected, ports } } ] }`. No hashes. |
 | `DELETE /admin/pcs/:id` | | `{ ok: true, pc }`, or 404 when no PC has that id. Unpairs one PC: 4001 to its connections, its sockets destroyed, its tunnel listeners closed. |
 
-Without a running agent, `devbridge-host pcs` and `unpair` read and edit
-`clients.json` directly (the agent loads it at start). `devbridge-host pair`
+Without a running agent, `simcast-host pcs` and `unpair` read and edit
+`clients.json` directly (the agent loads it at start). `simcast-host pair`
 needs the running agent.
 
 ## Versioning
@@ -683,7 +683,7 @@ needs the running agent.
   protocol 2 from the other. `test/version.test.js` checks that the two copies of
   `PROTOCOL` and `MIN_CLIENT_PROTOCOL` are equal; `desktop/src/core/net.rs`
   re-exports the core's.
-- **Negotiation:** the client sends `x-devbridge-protocol: <its PROTOCOL>` with
+- **Negotiation:** the client sends `x-simcast-protocol: <its PROTOCOL>` with
   every request and upgrade. The agent works out `p`:
   - header missing (or not a decimal integer): `p = 1`;
   - otherwise `p = min(header, PROTOCOL)`;
@@ -694,10 +694,10 @@ needs the running agent.
   `/tunnel`, plus `protocolMin` and `protocolMax` (its range) in `/health`.
 - **The client's check** (`protocol_problem`) on the reported `protocol`:
   - in `[MIN_AGENT_PROTOCOL, PROTOCOL]`: fine;
-  - below (including 0 or missing): `The Mac runs devbridge <X> (protocol <N>). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash`;
-  - above: `This PC runs devbridge <X> but the Mac expects protocol <N>. Update devbridge on this PC.`
-- Where it's checked: `devbridge pair` (from `/health`, before pairing),
-  `devbridge doctor` (reports both protocols), every command through
+  - below (including 0 or missing): `The Mac runs simcast <X> (protocol <N>). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash`;
+  - above: `This PC runs simcast <X> but the Mac expects protocol <N>. Update simcast on this PC.`
+- Where it's checked: `simcast pair` (from `/health`, before pairing),
+  `simcast doctor` (reports both protocols), every command through
   `ensure_ready`, and the native window (from the `hello`; a mismatch is shown
   as a refused Mac).
 - **Bump `PROTOCOL`** when a change would break the other side: a route, message

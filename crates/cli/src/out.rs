@@ -8,7 +8,7 @@ use std::fmt::Display;
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
-use devbridge_core::Error;
+use simcast_core::Error;
 
 /// Prints `question` (no newline), reads one line from stdin and returns it
 /// trimmed; None when stdin isn't a terminal (or at EOF). For `pair`'s "Which
@@ -114,8 +114,8 @@ pub fn js_opt(v: &Option<String>) -> &str {
     v.as_deref().unwrap_or("null")
 }
 
-/// A command's failure, as bin/devbridge.js prints it on stderr: red "✗ {message}",
-/// then the agent's tail lines (plain), then with `DEVBRIDGE_DEBUG` set, the
+/// A command's failure, as bin/simcast.js prints it on stderr: red "✗ {message}",
+/// then the agent's tail lines (plain), then with `SIMCAST_DEBUG` set, the
 /// error's Debug form and its source chain. (Node always colours this line;
 /// here it follows `use_color` like everything else.)
 pub fn print_error(err: &Error) {
@@ -124,7 +124,7 @@ pub fn print_error(err: &Error) {
     if !tail.is_empty() {
         eprintln!("{}", tail.join("\n"));
     }
-    if std::env::var_os("DEVBRIDGE_DEBUG").is_some_and(|v| !v.is_empty()) {
+    if std::env::var_os("SIMCAST_DEBUG").is_some_and(|v| !v.is_empty()) {
         eprintln!("{err:?}");
         let mut source = std::error::Error::source(err);
         while let Some(s) = source {

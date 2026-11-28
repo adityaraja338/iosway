@@ -8,7 +8,7 @@
 //! from it (a Bonjour Sleep Proxy may still wake it); "Wake for network access"
 //! must be on.
 //!
-//! **Test seam:** [`TARGET_ENV`] (`DEVBRIDGE_WAKE_TARGET`): `<ip:port>` sends the
+//! **Test seam:** [`TARGET_ENV`] (`SIMCAST_WAKE_TARGET`): `<ip:port>` sends the
 //! three packets unicast there instead (to a mock UDP listener); `off`, or a
 //! value that isn't a socket address, sends nothing (and `send` succeeds), so
 //! tests never broadcast on the real network.
@@ -33,8 +33,8 @@ pub const RESEND_GAP: Duration = Duration::from_millis(300);
 pub const PORTS: [u16; 2] = [9, 7];
 /// How many times the packets are sent.
 pub const SENDS: usize = 3;
-/// `DEVBRIDGE_WAKE_TARGET`: `<ip:port>` or `off` (see the module docs).
-pub const TARGET_ENV: &str = "DEVBRIDGE_WAKE_TARGET";
+/// `SIMCAST_WAKE_TARGET`: `<ip:port>` or `off` (see the module docs).
+pub const TARGET_ENV: &str = "SIMCAST_WAKE_TARGET";
 
 /// The 102-byte magic packet for `mac`.
 pub fn magic_packet(mac: [u8; 6]) -> [u8; 102] {

@@ -1,5 +1,5 @@
-// devbridge-host: the Mac side of devbridge, as a command (installed with npm).
-// main(argv) returns the exit code; bin/devbridge-host.js sets it.
+// simcast-host: the Mac side of simcast, as a command (installed with npm).
+// main(argv) returns the exit code; bin/simcast-host.js sets it.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -14,14 +14,14 @@ import { loadAgentConfig, readAgentConfigSafe } from './state.js';
 const USAGE = 64;
 const UNAVAILABLE = 70;
 
-const HELP = `devbridge-host ${VERSION}: the Mac side of devbridge (use this Mac's iOS Simulator from a Windows, Linux or Mac computer)
+const HELP = `simcast-host ${VERSION}: the Mac side of simcast (use this Mac's iOS Simulator from a Windows, Linux or Mac computer)
 
-Usage: devbridge-host <command> [options]
+Usage: simcast-host <command> [options]
 
 Getting started:
   setup [--check] [--yes]    Check this Mac and fix what's missing (Xcode, simulators, CocoaPods)
         [--download]         With --yes, also download the iOS Simulator runtime (about 8 GB)
-  pair [--seconds N]         Show a pairing code to type into devbridge pair on your computer
+  pair [--seconds N]         Show a pairing code to type into simcast pair on your computer
   status                     Is the agent running? Version, port, active PC
   doctor                     Check everything, change nothing
 
@@ -43,7 +43,7 @@ Options:
   --help                     Show this help
   --version                  Print the version
 
-setup starts the agent at login as a LaunchAgent (com.devbridge.agent).
+setup starts the agent at login as a LaunchAgent (com.simcast.host).
 Log: ${LOG_FILE}
 `;
 
@@ -61,18 +61,18 @@ export async function main(argv = []) {
   const [cmd, ...args] = argv;
   const handler = COMMANDS[cmd];
   if (!handler) {
-    console.error(`Unknown command "${cmd}". Run devbridge-host --help to see the commands.`);
+    console.error(`Unknown command "${cmd}". Run simcast-host --help to see the commands.`);
     return USAGE;
   }
   if (!isMac()) {
-    console.error(`devbridge-host ${cmd} runs on the Mac. On your computer, use the devbridge command.`);
+    console.error(`simcast-host ${cmd} runs on the Mac. On your computer, use the simcast command.`);
     return 1;
   }
   try {
     return await handler(args);
   } catch (err) {
     if (err.code?.startsWith?.('ERR_PARSE_ARGS')) {
-      console.error(`${err.message}\nRun devbridge-host --help for usage.`);
+      console.error(`${err.message}\nRun simcast-host --help for usage.`);
       return USAGE;
     }
     throw err;
@@ -117,7 +117,7 @@ async function pairedPC() {
   return pairedClient() || null;
 }
 
-// /health's body when a devbridge agent answers on this Mac's port, else null.
+// /health's body when a simcast agent answers on this Mac's port, else null.
 async function runningAgent(port) {
   const h = await agentHealth(port);
   return isAgentHealth(h) ? h : null;
@@ -159,8 +159,8 @@ async function serveCmd(args) {
   const prev = readStatus();
   if (prev && prev.pid !== process.pid && pidAlive(prev.pid) && prev.port && await runningAgent(prev.port)) {
     const how = { launchd: 'by the LaunchAgent', foreground: 'in a terminal' }[prev.manager] || 'elsewhere';
-    console.log(`Another devbridge-host is already running ${how} (pid ${prev.pid}, port ${prev.port}).`);
-    console.log('  Use the running one, or stop it first: devbridge-host uninstall.');
+    console.log(`Another simcast-host is already running ${how} (pid ${prev.pid}, port ${prev.port}).`);
+    console.log('  Use the running one, or stop it first: simcast-host uninstall.');
     return 0;
   }
 
@@ -169,7 +169,7 @@ async function serveCmd(args) {
     setInterval(rotateLog, ROTATE_CHECK_MS).unref(); // the agent runs for weeks
   }
   const cfg = loadAgentConfig();
-  const port = Number(values.port ?? (process.env.DEVBRIDGE_PORT || cfg.port));
+  const port = Number(values.port ?? (process.env.SIMCAST_PORT || cfg.port));
   const ownStatus = (boundPort) => ({
     pid: process.pid,
     port: boundPort,
@@ -211,7 +211,7 @@ async function serveCmd(args) {
   if (process.env.XPC_SERVICE_NAME === AGENT_LABEL) watchForUpgrade({
     isBusy: () => Boolean(readStatus()?.busy) || liveStatus().some((l) => l.viewers > 0) || fallbackViewers() > 0,
     exit: (code) => process.exit(code),
-    intervalMs: Number(process.env.DEVBRIDGE_UPGRADE_CHECK_MS) || undefined,
+    intervalMs: Number(process.env.SIMCAST_UPGRADE_CHECK_MS) || undefined,
   });
   // Runs until a signal; resolves only if the server closes on its own.
   return new Promise((resolve) => server.once('close', () => resolve(0)));
@@ -301,8 +301,8 @@ async function pairCmd(args) {
     if (values.json) printJson({ running: false, port, error: 'The agent is not running.' });
     else {
       console.error(color.yellow(`The agent isn't running (nothing answered on port ${port}).`));
-      console.error(`Start it with: ${color.cyan('devbridge-host setup')}`);
-      console.error(`or, in this terminal: ${color.cyan('devbridge-host serve')}`);
+      console.error(`Start it with: ${color.cyan('simcast-host setup')}`);
+      console.error(`or, in this terminal: ${color.cyan('simcast-host serve')}`);
     }
     return 2;
   }
@@ -328,9 +328,9 @@ async function pairCmd(args) {
   const show = (w) => {
     const mins = Math.max(1, Math.round((Date.parse(w.expiresAt) - Date.now()) / 60000));
     console.log(`\nPairing code: ${color.bold(prettyCode(w.code))}`);
-    console.log(`On your computer, run ${color.cyan('devbridge pair')} and type this code.`);
+    console.log(`On your computer, run ${color.cyan('simcast pair')} and type this code.`);
     console.log(color.dim(`  It works once, for ${mins} minute${mins === 1 ? '' : 's'}. Pick ${health.macName || 'this Mac'} if the PC lists several Macs.`));
-    console.log(color.dim(`  Or, if the PC doesn't find this Mac: devbridge pair ${info.addresses[0] || '<mac-ip>'}${port !== DEFAULT_PORT ? ` --port ${port}` : ''}`));
+    console.log(color.dim(`  Or, if the PC doesn't find this Mac: simcast pair ${info.addresses[0] || '<mac-ip>'}${port !== DEFAULT_PORT ? ` --port ${port}` : ''}`));
   };
   show(win);
   console.log(color.dim(process.stdin.isTTY
@@ -358,7 +358,7 @@ async function pairCmd(args) {
         return 0;
       }
       if (st.closedBecause === 'locked') {
-        console.error(color.red('✗ Three wrong codes, so pairing closed. Run devbridge-host pair for a new code.'));
+        console.error(color.red('✗ Three wrong codes, so pairing closed. Run simcast-host pair for a new code.'));
         return 1;
       }
       if (st.closedBecause === 'expired' && process.stdin.isTTY) {
@@ -369,7 +369,7 @@ async function pairCmd(args) {
         continue;
       }
       if (st.closedBecause === 'expired') {
-        console.error(color.yellow('The code expired. Run devbridge-host pair for a new one.'));
+        console.error(color.yellow('The code expired. Run simcast-host pair for a new one.'));
         return 1;
       }
       console.error('Pairing was cancelled.');
@@ -390,7 +390,7 @@ async function pcsCmd(args) {
     return 0;
   }
   if (!pcs.length) {
-    console.log(`No PC is paired yet. Run ${color.cyan('devbridge-host pair')} on this Mac, then ${color.cyan('devbridge pair')} on the PC.`);
+    console.log(`No PC is paired yet. Run ${color.cyan('simcast-host pair')} on this Mac, then ${color.cyan('simcast pair')} on the PC.`);
     return 0;
   }
   console.log(`Paired PCs (${pcs.length}):`);
@@ -408,7 +408,7 @@ async function unpairCmd(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { all: { type: 'boolean' }, json: { type: 'boolean' } } });
   const query = positionals.join(' ').trim();
   if (!values.all === !query) {
-    console.error('Usage: devbridge-host unpair <name|id-prefix>, or devbridge-host unpair --all');
+    console.error('Usage: simcast-host unpair <name|id-prefix>, or simcast-host unpair --all');
     return USAGE;
   }
   const port = agentPort();
@@ -418,7 +418,7 @@ async function unpairCmd(args) {
     matches = pcs.filter((pc) => pc.name.toLowerCase() === query.toLowerCase());
     if (!matches.length) matches = pcs.filter((pc) => pc.id.startsWith(query));
     if (!matches.length) {
-      console.error(`No paired PC matches "${query}". devbridge-host pcs lists them.`);
+      console.error(`No paired PC matches "${query}". simcast-host pcs lists them.`);
       return 1;
     }
     if (matches.length > 1) {
@@ -442,7 +442,7 @@ async function unpairCmd(args) {
     return 0;
   }
   if (!matches.length) console.log('No PC is paired, so there was nothing to unpair.');
-  for (const pc of matches) console.log(`Unpaired ${pc.name}. It has to pair again (devbridge pair) to use this Mac.`);
+  for (const pc of matches) console.log(`Unpaired ${pc.name}. It has to pair again (simcast pair) to use this Mac.`);
   return 0;
 }
 
@@ -507,7 +507,7 @@ async function statusCmd(args) {
 
   if (!running) {
     console.log(color.yellow(`The agent is not running (nothing answered on port ${port}).`));
-    console.log(`Start it with: ${color.cyan('devbridge-host setup')}, or ${color.cyan('devbridge-host serve')}`);
+    console.log(`Start it with: ${color.cyan('simcast-host setup')}, or ${color.cyan('simcast-host serve')}`);
   } else {
     console.log(color.green(`The agent is running on port ${port}.`));
   }
@@ -517,8 +517,8 @@ async function statusCmd(args) {
     running && ['Uptime', formatUptime(uptimeSeconds) ?? 'unknown'],
     running && ['Started by', out.manager],
     ['Log', out.logFile],
-    ['Active PC', active ? `${active.name}${live && active.connected ? ' (connected)' : ''}` : 'none (run devbridge-host pair)'],
-    ['Paired PCs', `${pcs.length} (devbridge-host pcs)`],
+    ['Active PC', active ? `${active.name}${live && active.connected ? ' (connected)' : ''}` : 'none (run simcast-host pair)'],
+    ['Paired PCs', `${pcs.length} (simcast-host pcs)`],
     running && out.connected != null && ['Connected now', describe(out.connected)],
     running && out.busy != null && ['Busy', describe(out.busy, 'no')],
     running && out.awake != null && ['Keep-awake', describeAwake(out.awake)],
@@ -565,7 +565,7 @@ async function logsCmd(args) {
       fs.closeSync(fd);
     }
   } else if (!values.follow) {
-    console.error(`No log yet at ${LOG_FILE}. The agent writes it when its LaunchAgent runs it (devbridge-host setup).`);
+    console.error(`No log yet at ${LOG_FILE}. The agent writes it when its LaunchAgent runs it (simcast-host setup).`);
     return 1;
   }
   if (!values.follow) return 0;

@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in devbridge doesn't work as described.
+description: Something in simcast doesn't work as described.
 labels: ["bug"]
 body:
   - type: markdown
@@ -22,7 +22,7 @@ body:
       label: Steps to reproduce
       placeholder: |
         1. Start Metro with `npx expo start --dev-client`
-        2. Run `devbridge run ios`
+        2. Run `simcast run ios`
         3. ...
     validations:
       required: true
@@ -37,18 +37,18 @@ body:
   - type: input
     id: version-pc
     attributes:
-      label: devbridge version on the PC
-      description: Output of `devbridge --version` on your computer.
-      placeholder: "0.8.0"
+      label: simcast version on the PC
+      description: Output of `simcast --version` on your computer.
+      placeholder: "0.9.0"
     validations:
       required: true
 
   - type: input
     id: version-mac
     attributes:
-      label: devbridge-host version on the Mac
-      description: Output of `devbridge-host --version` on the Mac.
-      placeholder: "0.8.0"
+      label: simcast-host version on the Mac
+      description: Output of `simcast-host --version` on the Mac.
+      placeholder: "0.9.0"
     validations:
       required: true
 
@@ -78,7 +78,7 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `devbridge doctor`
+      label: Output of `simcast doctor`
       description: Run it on your computer from your project folder, with Metro running.
       render: text
 
@@ -87,7 +87,7 @@ body:
     attributes:
       label: Logs
       description: |
-        The agent's log is at `~/Library/Logs/devbridge-agent.log` on the Mac. When a run fails, devbridge prints the path of that run's full log on the Mac at the end of its output. Paste the relevant part of either.
+        The agent's log is at `~/Library/Logs/simcast-host.log` on the Mac. When a run fails, simcast prints the path of that run's full log on the Mac at the end of its output. Paste the relevant part of either.
       render: text
 
   - type: textarea

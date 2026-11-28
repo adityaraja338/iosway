@@ -9,16 +9,16 @@ const CLIENT_PROTOCOL = 2;
 // Null when this PC can work with the agent, else what to update.
 export function protocolProblem(msg) {
   if (msg.protocol === CLIENT_PROTOCOL) return null;
-  return `This PC runs devbridge ${VERSION} but the Mac speaks protocol ${msg.protocol}. Update devbridge.`;
+  return `This PC runs simcast ${VERSION} but the Mac speaks protocol ${msg.protocol}. Update simcast.`;
 }
 
 // Sent with every request: the token, and which PC this is.
 export function agentHeaders(cfg) {
   return {
     authorization: `Bearer ${cfg.token}`,
-    'x-devbridge-client': cfg.clientId || '',
-    'x-devbridge-client-name': os.hostname().replace(/[^\x20-\x7e]/g, '') || 'PC',
-    'x-devbridge-protocol': String(CLIENT_PROTOCOL),
+    'x-simcast-client': cfg.clientId || '',
+    'x-simcast-client-name': os.hostname().replace(/[^\x20-\x7e]/g, '') || 'PC',
+    'x-simcast-protocol': String(CLIENT_PROTOCOL),
   };
 }
 

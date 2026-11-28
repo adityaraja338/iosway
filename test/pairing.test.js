@@ -48,22 +48,22 @@ test('/health reports the agent id, the Mac name and whether pairing is open', a
 });
 
 test('an unknown token is told that the PC isn\'t paired', async () => {
-  const now = await api(agent.port, 'GET', '/devices', { headers: { authorization: 'Bearer x', 'x-devbridge-client': 'pc-0000-new', 'x-devbridge-protocol': '2' } });
+  const now = await api(agent.port, 'GET', '/devices', { headers: { authorization: 'Bearer x', 'x-simcast-client': 'pc-0000-new', 'x-simcast-protocol': '2' } });
   assert.equal(now.status, 401);
-  assert.equal(now.body.error, 'This PC isn\'t paired with this Mac. Pair again: devbridge pair');
+  assert.equal(now.body.error, 'This PC isn\'t paired with this Mac. Pair again: simcast pair');
 });
 
 test('no window open: pairing-closed; a missing client id: 400', async () => {
   const res = await agent.pairWithCode({ code: '123456' });
   assert.equal(res.status, 403);
   assert.equal(res.body.code, 'pairing-closed');
-  assert.equal(res.body.error, 'Pairing isn\'t open on the Mac. Run devbridge-host pair on the Mac.');
+  assert.equal(res.body.error, 'Pairing isn\'t open on the Mac. Run simcast-host pair on the Mac.');
   const bad = await api(agent.port, 'POST', '/pair/code', { json: { code: '123456' } });
   assert.equal(bad.status, 400);
 });
 
 test('a window opens, shows in /health, and expires', async () => {
-  process.env.DEVBRIDGE_PAIRING_MS = '300';
+  process.env.SIMCAST_PAIRING_MS = '300';
   try {
     const opened = await agent.admin('POST', '/admin/pairing', {});
     assert.equal(opened.status, 200);
@@ -78,7 +78,7 @@ test('a window opens, shows in /health, and expires', async () => {
     const late = await agent.pairWithCode({ code: opened.body.code });
     assert.equal(late.body.code, 'pairing-closed');
   } finally {
-    delete process.env.DEVBRIDGE_PAIRING_MS;
+    delete process.env.SIMCAST_PAIRING_MS;
   }
   // Without the seam, a window lasts the seconds asked for (2 minutes by default).
   const { body } = await agent.admin('POST', '/admin/pairing', {});

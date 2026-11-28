@@ -1,12 +1,12 @@
 name: Framework support request
-description: Ask for devbridge to support a framework other than Expo.
+description: Ask for simcast to support a framework other than Expo.
 title: "Support for <framework>"
 labels: ["framework"]
 body:
   - type: markdown
     attributes:
       value: |
-        devbridge supports Expo today. Other frameworks will be added through recipes: one file per framework that says how to install, build and launch a project. This issue is where we work out what a recipe for your framework needs.
+        simcast supports Expo today. Other frameworks will be added through recipes: one file per framework that says how to install, build and launch a project. This issue is where we work out what a recipe for your framework needs.
 
   - type: input
     id: framework

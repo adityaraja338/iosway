@@ -1,8 +1,8 @@
-//! `devbridge devices [--all]` (`devicesCmd`).
+//! `simcast devices [--all]` (`devicesCmd`).
 
-use devbridge_core::config::ConfigStore;
-use devbridge_core::types::Device;
-use devbridge_core::{Client, Result};
+use simcast_core::config::ConfigStore;
+use simcast_core::types::Device;
+use simcast_core::{Client, Result};
 
 use crate::out;
 

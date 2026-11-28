@@ -1,7 +1,7 @@
-//! devbridge-core: the devbridge client, shared by `devbridge.exe` (crates/cli)
+//! simcast-core: the simcast client, shared by `simcast.exe` (crates/cli)
 //! and the simulator window (desktop/).
 //!
-//! It talks to the devbridge agent on the Mac over HTTP and WebSockets (see
+//! It talks to the simcast agent on the Mac over HTTP and WebSockets (see
 //! docs/protocol.md) and keeps every behaviour and message of the Node client in
 //! `src/client/` and `src/cli.js`, word for word: the two clients share the
 //! config file, the client id, the hash cache and the project ids.

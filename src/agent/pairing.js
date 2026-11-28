@@ -2,7 +2,7 @@
 // { codeHash, expiresAt, attemptsLeft, closedBecause, pairedPC }.
 // - The code: crypto.randomInt(0, 1e6), zero-padded, compared in constant time
 //   (only its hash is kept).
-// - 2 minutes (DEVBRIDGE_PAIRING_MS overrides it for tests), 3 tries, single use.
+// - 2 minutes (SIMCAST_PAIRING_MS overrides it for tests), 3 tries, single use.
 // - A wrong code: 403 { code: "wrong-code", attemptsLeft }; the third closes the
 //   window: 403 { code: "pairing-locked" }. No window: 403 { code: "pairing-closed" }.
 // - A right code while another PC is connected and !force: 409 { code: "in-use", by },
@@ -17,8 +17,8 @@ export const DEFAULT_SECONDS = 120;
 export const MAX_SECONDS = 600;
 export const ATTEMPTS = 3;
 
-const CLOSED = 'Pairing isn\'t open on the Mac. Run devbridge-host pair on the Mac.';
-const LOCKED = 'Too many wrong codes, so the Mac closed pairing. Run devbridge-host pair on the Mac for a new code.';
+const CLOSED = 'Pairing isn\'t open on the Mac. Run simcast-host pair on the Mac.';
+const LOCKED = 'Too many wrong codes, so the Mac closed pairing. Run simcast-host pair on the Mac for a new code.';
 const log = (msg) => console.log(`[${new Date().toISOString()}] pairing: ${msg}`);
 
 const hashCode = (code) => crypto.createHash('sha256').update(String(code)).digest();
@@ -27,7 +27,7 @@ let win = null; // { codeHash, expiresAt (ms), attemptsLeft, closedBecause, pair
 
 // How long a window lasts, in ms.
 function durationMs(seconds) {
-  const fromEnv = Number(process.env.DEVBRIDGE_PAIRING_MS);
+  const fromEnv = Number(process.env.SIMCAST_PAIRING_MS);
   if (Number.isFinite(fromEnv) && fromEnv > 0) return fromEnv;
   const s = Number(seconds);
   return Math.round((Number.isFinite(s) && s > 0 ? Math.min(s, MAX_SECONDS) : DEFAULT_SECONDS) * 1000);
@@ -106,7 +106,7 @@ export function tryCode(client, code, force = false) {
   }
   // The right code. Refusals from here on leave the window as it is.
   if (!clients.canPair(client.id)) {
-    throw new HttpError(403, `This Mac already has ${clients.MAX_PCS} paired PCs. Unpair one on the Mac first: devbridge-host pcs, then devbridge-host unpair <name>.`, { code: 'too-many-pcs' });
+    throw new HttpError(403, `This Mac already has ${clients.MAX_PCS} paired PCs. Unpair one on the Mac first: simcast-host pcs, then simcast-host unpair <name>.`, { code: 'too-many-pcs' });
   }
   const by = clients.inUseBy(client.id);
   if (by && !force) {

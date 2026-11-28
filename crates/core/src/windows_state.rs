@@ -1,5 +1,5 @@
-//! `windows.json`, which the window (devbridge-view.exe) writes so that
-//! `devbridge view` knows which devices are open: `{ pid, windows: [{ udid, name, lastActive }] }`.
+//! `windows.json`, which the window (simcast-view.exe) writes so that
+//! `simcast view` knows which devices are open: `{ pid, windows: [{ udid, name, lastActive }] }`.
 
 use serde::{Deserialize, Serialize};
 

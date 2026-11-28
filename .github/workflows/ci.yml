@@ -102,7 +102,7 @@ jobs:
       - name: npm pack
         run: |
           npm pack
-          TGZ="devbridge-host-$VERSION.tgz"
+          TGZ="simcast-host-$VERSION.tgz"
           test -f "$TGZ"
           shasum -a 256 "$TGZ"
           echo "TGZ=$TGZ" >> "$GITHUB_ENV"
@@ -112,9 +112,9 @@ jobs:
         run: |
           npm i -g "./$TGZ"
           hash -r
-          test "$(command -v devbridge-host)" = "$(npm prefix -g)/bin/devbridge-host"
-          GOT="$(devbridge-host --version)"
-          echo "devbridge-host --version: $GOT (package.json: $VERSION)"
+          test "$(command -v simcast-host)" = "$(npm prefix -g)/bin/simcast-host"
+          GOT="$(simcast-host --version)"
+          echo "simcast-host --version: $GOT (package.json: $VERSION)"
           test "$GOT" = "$VERSION"
 
       # --check never changes anything: exit 0 = all ok, 2 = work left (the
@@ -123,7 +123,7 @@ jobs:
       - name: setup --check --json
         run: |
           code=0
-          devbridge-host setup --check --json > "$OUT/setup.json" || code=$?
+          simcast-host setup --check --json > "$OUT/setup.json" || code=$?
           cat "$OUT/setup.json"
           echo "exit code: $code"
           if [ "$code" != 0 ] && [ "$code" != 2 ]; then
@@ -144,18 +144,18 @@ jobs:
           ' "$OUT/setup.json"
 
       - name: doctor --json (advisory)
-        run: devbridge-host doctor --json | tee "$OUT/doctor.json" || true
+        run: simcast-host doctor --json | tee "$OUT/doctor.json" || true
 
       # ---- the LaunchAgent ------------------------------------------------------
-      # `devbridge-host install` (which setup runs) writes the
-      # com.devbridge.agent LaunchAgent.
+      # `simcast-host install` (which setup runs) writes the
+      # com.simcast.host LaunchAgent.
       # continue-on-error on this group: whether a hosted runner's launchd GUI
       # domain (gui/<uid>) behaves like a logged-in Mac's is unproven. Failures
       # show as warnings on the run; read them.
       - name: install, wait for /health
         continue-on-error: true
         run: |
-          devbridge-host install
+          simcast-host install
           for i in $(seq 1 60); do
             if curl -fsS "$AGENT_URL/health"; then
               echo
@@ -165,15 +165,15 @@ jobs:
             sleep 1
           done
           echo "::error::The LaunchAgent did not answer /health within 60s"
-          launchctl print "gui/$(id -u)/com.devbridge.agent" || true
-          tail -n 50 ~/Library/Logs/devbridge-agent.log || true
+          launchctl print "gui/$(id -u)/com.simcast.host" || true
+          tail -n 50 ~/Library/Logs/simcast-host.log || true
           exit 1
 
       - name: status --json (service)
         continue-on-error: true
         run: |
           code=0
-          devbridge-host status --json | tee "$OUT/status.json" || code=$?
+          simcast-host status --json | tee "$OUT/status.json" || code=$?
           echo "exit code: $code"
           test "$code" = 0
           node -e '
@@ -187,13 +187,13 @@ jobs:
       - name: The LaunchAgent plist
         continue-on-error: true
         run: |
-          PLIST=~/Library/LaunchAgents/com.devbridge.agent.plist
+          PLIST=~/Library/LaunchAgents/com.simcast.host.plist
           cat "$PLIST"
           cp "$PLIST" "$OUT/"
           ! grep -q '<key>SuccessfulExit</key>' "$PLIST"
-          grep -q "$HOME/Library/Logs/devbridge-agent.log" "$PLIST"
+          grep -q "$HOME/Library/Logs/simcast-host.log" "$PLIST"
           # The globally installed bin, not this checkout's.
-          grep -q "$(npm prefix -g)/lib/node_modules/devbridge-host/bin/devbridge-host.js" "$PLIST"
+          grep -q "$(npm prefix -g)/lib/node_modules/simcast-host/bin/simcast-host.js" "$PLIST"
 
       # Not continue-on-error: one agent at a time is a hard rule. If the service
       # didn't come up, a foreground `serve` stands in as the first agent.
@@ -201,20 +201,20 @@ jobs:
         run: |
           if ! curl -fsS "$AGENT_URL/health" >/dev/null 2>&1; then
             echo "The service isn't answering, so a foreground agent is the first one."
-            nohup devbridge-host serve > "$OUT/foreground-agent.log" 2>&1 &
+            nohup simcast-host serve > "$OUT/foreground-agent.log" 2>&1 &
             echo $! > "$RUNNER_TEMP/foreground-agent.pid"
             for i in $(seq 1 30); do curl -fsS "$AGENT_URL/health" >/dev/null 2>&1 && break; sleep 1; done
             curl -fsS "$AGENT_URL/health"
             echo
           fi
           # macOS has no `timeout`, so watch the second agent by hand: it must exit by itself.
-          devbridge-host serve > "$OUT/second-serve.txt" 2>&1 &
+          simcast-host serve > "$OUT/second-serve.txt" 2>&1 &
           pid=$!
           for i in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
           if kill -0 "$pid" 2>/dev/null; then
             kill "$pid"
             cat "$OUT/second-serve.txt"
-            echo "::error::A second devbridge-host serve was still running after 30s"
+            echo "::error::A second simcast-host serve was still running after 30s"
             exit 1
           fi
           code=0
@@ -231,7 +231,7 @@ jobs:
       - name: uninstall
         continue-on-error: true
         run: |
-          devbridge-host uninstall
+          simcast-host uninstall
           for i in $(seq 1 15); do
             curl -fsS "$AGENT_URL/health" >/dev/null 2>&1 || { echo "Stopped after ${i}s"; exit 0; }
             sleep 1
@@ -245,16 +245,16 @@ jobs:
       - name: install-host.sh with the packed tgz (advisory)
         continue-on-error: true
         env:
-          DEVBRIDGE_PACKAGE: ${{ github.workspace }}/${{ env.TGZ }}
-          DEVBRIDGE_NO_SETUP: '1'
-          DEVBRIDGE_NO_BREW: '1'
+          SIMCAST_PACKAGE: ${{ github.workspace }}/${{ env.TGZ }}
+          SIMCAST_NO_SETUP: '1'
+          SIMCAST_NO_BREW: '1'
         run: |
-          npm uninstall -g devbridge-host
+          npm uninstall -g simcast-host
           bash install-host.sh
           hash -r
-          command -v devbridge-host
-          test "$(devbridge-host --version)" = "$VERSION"
-          devbridge-host install
+          command -v simcast-host
+          test "$(simcast-host --version)" = "$VERSION"
+          simcast-host install
           for i in $(seq 1 60); do curl -fsS "$AGENT_URL/health" && exit 0; sleep 1; done
           echo "::error::The npm-installed host did not answer /health within 60s"
           exit 1
@@ -262,17 +262,17 @@ jobs:
       - name: Stop the agent
         if: always()
         run: |
-          devbridge-host uninstall || true
+          simcast-host uninstall || true
           if [ -f "$RUNNER_TEMP/foreground-agent.pid" ]; then kill "$(cat "$RUNNER_TEMP/foreground-agent.pid")" || true; fi
 
       - name: Collect logs
         if: always()
         run: |
           mkdir -p "$OUT"
-          cp ~/Library/Logs/devbridge-agent.log* "$OUT/" 2>/dev/null || echo "No agent log at ~/Library/Logs/devbridge-agent.log"
-          cp ~/.devbridge/agent-status.json "$OUT/" 2>/dev/null || true
+          cp ~/Library/Logs/simcast-host.log* "$OUT/" 2>/dev/null || echo "No agent log at ~/Library/Logs/simcast-host.log"
+          cp ~/.simcast/agent-status.json "$OUT/" 2>/dev/null || true
           ls -la "$OUT"
-          tail -n 100 ~/Library/Logs/devbridge-agent.log 2>/dev/null || true
+          tail -n 100 ~/Library/Logs/simcast-host.log 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -281,9 +281,9 @@ jobs:
           path: ${{ runner.temp }}/macos-agent
           if-no-files-found: warn
 
-  # The Rust client core, devbridge.exe and the native simulator window.
+  # The Rust client core, simcast.exe and the native simulator window.
   # fmt and clippy cover core and cli only: the desktop crate is never
-  # reformatted wholesale (it carries hand-formatted code). DEVBRIDGE_E2E=1 runs
+  # reformatted wholesale (it carries hand-formatted code). SIMCAST_E2E=1 runs
   # the golden and e2e tests, which drive the Node code and the fake Mac tools,
   # hence npm ci.
   rust-windows:
@@ -309,28 +309,27 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: cargo fmt --check -p devbridge-core -p devbridge-cli
-      - run: cargo clippy -p devbridge-core -p devbridge-cli --all-targets --locked -- -D warnings
-      - run: cargo test -p devbridge-core -p devbridge-cli --locked
+      - run: cargo fmt --check -p simcast-core -p simcast-cli
+      - run: cargo clippy -p simcast-core -p simcast-cli --all-targets --locked -- -D warnings
+      - run: cargo test -p simcast-core -p simcast-cli --locked
         timeout-minutes: 10
         env:
-          DEVBRIDGE_E2E: '1'
-      - run: cargo build --release --locked -p devbridge-cli -p devbridge-view
+          SIMCAST_E2E: '1'
+      - run: cargo build --release --locked -p simcast-cli -p simcast-view
       # The same files as the release zip (release.yml).
       - name: Stage the Windows files
         shell: pwsh
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP 'devbridge-windows-x64'
+          $stage = Join-Path $env:RUNNER_TEMP 'simcast-windows-x64'
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item target/release/devbridge.exe, target/release/devbridge-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
-          Copy-Item target/release/devbridge.exe (Join-Path $stage 'db.exe')
-          & "$stage/devbridge.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "devbridge.exe --version exited $LASTEXITCODE" }
+          Copy-Item target/release/simcast.exe, target/release/simcast-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
+          & "$stage/simcast.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "simcast.exe --version exited $LASTEXITCODE" }
           Get-ChildItem $stage | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
         with:
-          name: devbridge-windows-x64
-          path: ${{ runner.temp }}/devbridge-windows-x64
+          name: simcast-windows-x64
+          path: ${{ runner.temp }}/simcast-windows-x64
           if-no-files-found: error
 
   # The core, the CLI and the window off Windows; the e2e tests run here.
@@ -357,13 +356,13 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: cargo clippy -p devbridge-core -p devbridge-cli --all-targets --locked -- -D warnings
-      - run: cargo test -p devbridge-cli --bins --locked
+      - run: cargo clippy -p simcast-core -p simcast-cli --all-targets --locked -- -D warnings
+      - run: cargo test -p simcast-cli --bins --locked
         timeout-minutes: 10
-      - run: cargo test -p devbridge-core --tests --locked
+      - run: cargo test -p simcast-core --tests --locked
         timeout-minutes: 10
         env:
-          DEVBRIDGE_E2E: '1'
+          SIMCAST_E2E: '1'
       # Each e2e test on its own, under its own timeout, with its output in a file:
       # a hanging test (or a process it leaves behind holding the output open)
       # can't stall the step, and every test still reports. On a failure, what
@@ -371,9 +370,9 @@ jobs:
       - name: cargo test e2e
         timeout-minutes: 25
         env:
-          DEVBRIDGE_E2E: '1'
+          SIMCAST_E2E: '1'
         run: |
-          bin=$(CARGO_TERM_COLOR=never cargo test -p devbridge-cli --test e2e --locked --no-run 2>&1 | tee /dev/stderr | sed -n 's/.*Executable tests.e2e\.rs (\(.*\))/\1/p')
+          bin=$(CARGO_TERM_COLOR=never cargo test -p simcast-cli --test e2e --locked --no-run 2>&1 | tee /dev/stderr | sed -n 's/.*Executable tests.e2e\.rs (\(.*\))/\1/p')
           [ -x "$bin" ] || { echo "::error::couldn't find the e2e test binary"; exit 1; }
           tests=$("$bin" --list --format terse | sed -n 's/: test$//p')
           [ -n "$tests" ] || { echo "::error::the e2e binary lists no tests"; exit 1; }
@@ -386,11 +385,11 @@ jobs:
             if [ "$code" -ne 0 ]; then
               failed=1
               echo "::error::e2e $t failed (exit $code)"
-              ps -eo pid,ppid,pgid,rss,etime,args --forest | grep -E 'node|devbridge|e2e-' | grep -v grep | tee "e2e-out/$t.ps"
-              pkill -9 -f 'devbridge-host.js|target/debug/devbridge|test/fakes/' || true
+              ps -eo pid,ppid,pgid,rss,etime,args --forest | grep -E 'node|simcast|e2e-' | grep -v grep | tee "e2e-out/$t.ps"
+              pkill -9 -f 'simcast-host.js|target/debug/simcast|test/fakes/' || true
             fi
           done
-          left=$(ps -eo pid,pgid,etime,args | grep -E 'test/fakes/|devbridge-host.js' | grep -v grep || true)
+          left=$(ps -eo pid,pgid,etime,args | grep -E 'test/fakes/|simcast-host.js' | grep -v grep || true)
           if [ -n "$left" ]; then echo "::warning::processes left running after the e2e tests"; echo "$left"; fi
           exit "$failed"
       - uses: actions/upload-artifact@v4
@@ -401,20 +400,20 @@ jobs:
           if-no-files-found: ignore
       # The simulator window on Linux (winit + wgpu). libavcodec comes with
       # ffmpeg; the ignored test decodes a real H.264 frame with it.
-      - name: devbridge-view
+      - name: simcast-view
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
-          cargo clippy -p devbridge-view --all-targets --locked -- -D warnings
-          cargo test -p devbridge-view --locked
-          cargo test -p devbridge-view --locked -- --ignored
+          cargo clippy -p simcast-view --all-targets --locked -- -D warnings
+          cargo test -p simcast-view --locked
+          cargo test -p simcast-view --locked -- --ignored
       - name: Client tarball
         run: |
-          cargo build --release --locked -p devbridge-cli -p devbridge-view
+          cargo build --release --locked -p simcast-cli -p simcast-view
           scripts/package-client.sh linux-x64 "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:
-          name: devbridge-linux-x64
-          path: ${{ runner.temp }}/devbridge-linux-x64.tar.gz
+          name: simcast-linux-x64
+          path: ${{ runner.temp }}/simcast-linux-x64.tar.gz
           if-no-files-found: error
 
   # The client and the window on macOS (a Mac can use another Mac's simulator).
@@ -436,17 +435,17 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: cargo clippy -p devbridge-core -p devbridge-cli -p devbridge-view --all-targets --locked -- -D warnings
-      - run: cargo test -p devbridge-cli --bins --locked
-      - run: cargo test -p devbridge-view --locked
+      - run: cargo clippy -p simcast-core -p simcast-cli -p simcast-view --all-targets --locked -- -D warnings
+      - run: cargo test -p simcast-cli --bins --locked
+      - run: cargo test -p simcast-view --locked
       - name: Client tarball
         run: |
-          cargo build --release --locked -p devbridge-cli -p devbridge-view
+          cargo build --release --locked -p simcast-cli -p simcast-view
           scripts/package-client.sh macos-arm64 "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:
-          name: devbridge-macos-arm64
-          path: ${{ runner.temp }}/devbridge-macos-arm64.tar.gz
+          name: simcast-macos-arm64
+          path: ${{ runner.temp }}/simcast-macos-arm64.tar.gz
           if-no-files-found: error
 
   # End to end on a real Mac: a fresh Expo app with expo-dev-client is synced,
@@ -457,14 +456,14 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     env:
-      DEVBRIDGE_PORT: '7878'
+      SIMCAST_PORT: '7878'
       CI: '1'
     steps:
       # The runner context isn't available in job-level env, so set these here.
       - name: Temp folders for the agent, the client and the app
         run: |
-          echo "DEVBRIDGE_HOME=$RUNNER_TEMP/devbridge-host" >> "$GITHUB_ENV"
-          echo "DEVBRIDGE_CLIENT_HOME=$RUNNER_TEMP/devbridge-client" >> "$GITHUB_ENV"
+          echo "SIMCAST_HOME=$RUNNER_TEMP/simcast-host" >> "$GITHUB_ENV"
+          echo "SIMCAST_CLIENT_HOME=$RUNNER_TEMP/simcast-client" >> "$GITHUB_ENV"
           echo "APP_DIR=$RUNNER_TEMP/ci-app" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -481,13 +480,13 @@ jobs:
           command -v pod || brew install cocoapods
           pod --version
 
-      # Only "devbridge view" needs idb_companion, so a broken tap doesn't fail the job.
+      # Only "simcast view" needs idb_companion, so a broken tap doesn't fail the job.
       - name: idb_companion
         continue-on-error: true
         run: |
           # Through setup's own fix (tap, trust the formula, install), so this job
           # also checks that it works on the runner's current Homebrew.
-          command -v idb_companion || node bin/devbridge-host.js setup --only idb-companion --yes
+          command -v idb_companion || node bin/simcast-host.js setup --only idb-companion --yes
           idb_companion --version
 
       - name: Create an Expo app with expo-dev-client
@@ -499,60 +498,60 @@ jobs:
           node -e "
             const fs = require('fs');
             const app = JSON.parse(fs.readFileSync('app.json', 'utf8'));
-            app.expo.ios = { ...app.expo.ios, bundleIdentifier: 'dev.devbridge.ci' };
+            app.expo.ios = { ...app.expo.ios, bundleIdentifier: 'dev.simcast.ci' };
             fs.writeFileSync('app.json', JSON.stringify(app, null, 2));
           "
           cat app.json
           ls
 
-      - name: Build the devbridge client
+      - name: Build the simcast client
         run: |
-          cargo build -p devbridge-cli --locked
-          echo "DEVBRIDGE=$GITHUB_WORKSPACE/target/debug/devbridge" >> "$GITHUB_ENV"
+          cargo build -p simcast-cli --locked
+          echo "SIMCAST=$GITHUB_WORKSPACE/target/debug/simcast" >> "$GITHUB_ENV"
 
       - name: Start the agent
         run: |
-          mkdir -p "$RUNNER_TEMP/logs" "$DEVBRIDGE_HOME"
-          nohup node bin/devbridge-host.js serve --port "$DEVBRIDGE_PORT" > "$RUNNER_TEMP/logs/agent.log" 2>&1 &
+          mkdir -p "$RUNNER_TEMP/logs" "$SIMCAST_HOME"
+          nohup node bin/simcast-host.js serve --port "$SIMCAST_PORT" > "$RUNNER_TEMP/logs/agent.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/agent.pid"
           for i in $(seq 1 60); do
-            curl -sf "http://127.0.0.1:$DEVBRIDGE_PORT/health" && exit 0
+            curl -sf "http://127.0.0.1:$SIMCAST_PORT/health" && exit 0
             sleep 1
           done
           echo "The agent did not answer /health within 60s"
           cat "$RUNNER_TEMP/logs/agent.log"
           exit 1
 
-      # A pairing code from the Mac-local admin API (what devbridge-host pair
+      # A pairing code from the Mac-local admin API (what simcast-host pair
       # shows), typed in with --code.
       - name: Pair with a code
         run: |
-          ADMIN=$(node -p "require(process.env.DEVBRIDGE_HOME + '/agent.json').adminToken")
+          ADMIN=$(node -p "require(process.env.SIMCAST_HOME + '/agent.json').adminToken")
           CODE=$(curl -sf -X POST -H "authorization: Bearer $ADMIN" -H 'content-type: application/json' -d '{}' \
-            "http://127.0.0.1:$DEVBRIDGE_PORT/admin/pairing" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).code")
-          "$DEVBRIDGE" pair 127.0.0.1 --port "$DEVBRIDGE_PORT" --code "$CODE"
-          "$DEVBRIDGE" doctor || true
+            "http://127.0.0.1:$SIMCAST_PORT/admin/pairing" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).code")
+          "$SIMCAST" pair 127.0.0.1 --port "$SIMCAST_PORT" --code "$CODE"
+          "$SIMCAST" doctor || true
 
-      - name: devbridge run ios (build, install, launch)
+      - name: simcast run ios (build, install, launch)
         working-directory: ${{ env.APP_DIR }}
         run: |
           set -o pipefail
-          "$DEVBRIDGE" run ios --metro-host 127.0.0.1 --verbose 2>&1 | tee "$RUNNER_TEMP/logs/run-1.txt"
+          "$SIMCAST" run ios --metro-host 127.0.0.1 --verbose 2>&1 | tee "$RUNNER_TEMP/logs/run-1.txt"
 
       - name: The app is installed on the simulator
-        run: xcrun simctl get_app_container booted dev.devbridge.ci app
+        run: xcrun simctl get_app_container booted dev.simcast.ci app
 
       - name: A second run reuses the cached build
         working-directory: ${{ env.APP_DIR }}
         run: |
           set -o pipefail
-          "$DEVBRIDGE" run ios --metro-host 127.0.0.1 2>&1 | tee "$RUNNER_TEMP/logs/run-2.txt"
+          "$SIMCAST" run ios --metro-host 127.0.0.1 2>&1 | tee "$RUNNER_TEMP/logs/run-2.txt"
           grep -q "reusing the cached build" "$RUNNER_TEMP/logs/run-2.txt"
 
       - name: Screenshot
         if: always()
         working-directory: ${{ env.APP_DIR }}
-        run: '"$DEVBRIDGE" sim screenshot "$RUNNER_TEMP/logs/simulator.png" || true'
+        run: '"$SIMCAST" sim screenshot "$RUNNER_TEMP/logs/simulator.png" || true'
 
       - name: Stop the agent
         if: always()
@@ -562,7 +561,7 @@ jobs:
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/logs/agent-runs"
-          cp "$DEVBRIDGE_HOME"/projects/*/logs/*.log "$RUNNER_TEMP/logs/agent-runs/" 2>/dev/null || true
+          cp "$SIMCAST_HOME"/projects/*/logs/*.log "$RUNNER_TEMP/logs/agent-runs/" 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()

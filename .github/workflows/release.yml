@@ -1,9 +1,9 @@
 name: Release
 
 # Push a tag vX.Y.Z (matching package.json, VERSION in src/common.js and the
-# Cargo workspace version) to: build the Windows zip (devbridge.exe, db.exe,
-# devbridge-view.exe) and the macOS and Linux client tarballs, then test, npm
-# pack, publish devbridge-host to npm (with the NPM_TOKEN secret), create the
+# Cargo workspace version) to: build the Windows zip (simcast.exe,
+# simcast-view.exe) and the macOS and Linux client tarballs, then test, npm
+# pack, publish simcast-host to npm (with the NPM_TOKEN secret), create the
 # GitHub release with the tgz, the install scripts, the client archives and
 # their .sha256 files.
 #
@@ -24,8 +24,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # devbridge.exe and devbridge-view.exe, zipped with LICENSE, README.txt and
-  # install.ps1 (the same files as CI's devbridge-windows-x64 artifact).
+  # simcast.exe and simcast-view.exe, zipped with LICENSE, README.txt and
+  # install.ps1 (the same files as CI's simcast-windows-x64 artifact).
   windows:
     runs-on: windows-latest
     env:
@@ -47,7 +47,7 @@ jobs:
         run: |
           $meta = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw "cargo metadata exited $LASTEXITCODE" }
-          $cargoVersion = ($meta.packages | Where-Object { $_.name -eq 'devbridge-cli' }).version
+          $cargoVersion = ($meta.packages | Where-Object { $_.name -eq 'simcast-cli' }).version
           Write-Host "tag=$env:TAG Cargo=$cargoVersion"
           if ($env:TAG -ne "v$cargoVersion") {
             Write-Host "::error::Tag $env:TAG and the Cargo workspace version $cargoVersion must agree (tag = v<version>)."
@@ -63,23 +63,22 @@ jobs:
             target
           key: cargo-release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: cargo test -p devbridge-core -p devbridge-cli --locked
+      - run: cargo test -p simcast-core -p simcast-cli --locked
         env:
-          DEVBRIDGE_E2E: '1'
-      - run: cargo build --release --locked -p devbridge-cli -p devbridge-view
+          SIMCAST_E2E: '1'
+      - run: cargo build --release --locked -p simcast-cli -p simcast-view
 
       - name: Zip and sha256
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP 'devbridge-windows-x64'
+          $stage = Join-Path $env:RUNNER_TEMP 'simcast-windows-x64'
           $dist = Join-Path $env:RUNNER_TEMP 'dist'
           New-Item -ItemType Directory -Path $stage, $dist -Force | Out-Null
-          Copy-Item target/release/devbridge.exe, target/release/devbridge-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
-          Copy-Item target/release/devbridge.exe (Join-Path $stage 'db.exe')
-          $got = & "$stage/devbridge.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "devbridge.exe --version exited $LASTEXITCODE" }
-          Write-Host "devbridge.exe --version: $got"
-          if ("$got".Trim() -ne $env:VERSION) { throw "devbridge.exe --version printed '$got', expected $env:VERSION" }
-          $name = 'devbridge-windows-x64.zip'
+          Copy-Item target/release/simcast.exe, target/release/simcast-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
+          $got = & "$stage/simcast.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "simcast.exe --version exited $LASTEXITCODE" }
+          Write-Host "simcast.exe --version: $got"
+          if ("$got".Trim() -ne $env:VERSION) { throw "simcast.exe --version printed '$got', expected $env:VERSION" }
+          $name = 'simcast-windows-x64.zip'
           $zip = Join-Path $dist $name
           # The files sit at the top of the zip, so install.ps1 unpacks them straight into its folder.
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force
@@ -91,11 +90,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: devbridge-windows-x64
+          name: simcast-windows-x64
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
 
-  # devbridge, db and devbridge-view for macOS and Linux, as tarballs that
+  # simcast and simcast-view for macOS and Linux, as tarballs that
   # install-client.sh unpacks into ~/.local/bin.
   unix:
     strategy:
@@ -115,18 +114,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust }}
-      - run: cargo build --release --locked --target ${{ matrix.rust }} -p devbridge-cli -p devbridge-view
+      - run: cargo build --release --locked --target ${{ matrix.rust }} -p simcast-cli -p simcast-view
       - name: Tarball and sha256
         run: |
           mkdir -p "$RUNNER_TEMP/dist"
           scripts/package-client.sh ${{ matrix.target }} "$RUNNER_TEMP/dist" target/${{ matrix.rust }}/release
           cd "$RUNNER_TEMP/dist"
-          name=devbridge-${{ matrix.target }}.tar.gz
+          name=simcast-${{ matrix.target }}.tar.gz
           echo "$(shasum -a 256 "$name" | cut -d' ' -f1)  $name" > "$name.sha256"
           cat "$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: devbridge-${{ matrix.target }}
+          name: simcast-${{ matrix.target }}
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
 
@@ -168,14 +167,14 @@ jobs:
       - name: npm pack
         run: |
           npm pack
-          TGZ="devbridge-host-$VERSION.tgz"
+          TGZ="simcast-host-$VERSION.tgz"
           test -f "$TGZ"
           sha256sum "$TGZ"
           echo "TGZ=$TGZ" >> "$GITHUB_ENV"
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: devbridge-*-*
+          pattern: simcast-*-*
           path: dist
           merge-multiple: true
 
@@ -184,20 +183,20 @@ jobs:
           ls -l dist
           (cd dist && sha256sum -c ./*.sha256)
 
-      - name: Publish devbridge-host to npm
+      - name: Publish simcast-host to npm
         if: env.HAS_NPM_TOKEN == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if npm view "devbridge-host@$VERSION" version >/dev/null 2>&1; then
-            echo "devbridge-host $VERSION is on npm already."
+          if npm view "simcast-host@$VERSION" version >/dev/null 2>&1; then
+            echo "simcast-host $VERSION is on npm already."
           else
             npm publish "$TGZ" --access public
           fi
 
       - name: No NPM_TOKEN, so npm isn't updated
         if: env.HAS_NPM_TOKEN != 'true'
-        run: echo "::warning::The NPM_TOKEN secret isn't set, so devbridge-host $VERSION wasn't published. Run npm publish $TGZ by hand (the tgz is a release asset)."
+        run: echo "::warning::The NPM_TOKEN secret isn't set, so simcast-host $VERSION wasn't published. Run npm publish $TGZ by hand (the tgz is a release asset)."
 
       - name: GitHub release
         run: |
@@ -206,6 +205,6 @@ jobs:
             echo "Release $TAG exists; replacing its assets."
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" "${ASSETS[@]}" --title "devbridge $VERSION" --generate-notes
+            gh release create "$TAG" "${ASSETS[@]}" --title "simcast $VERSION" --generate-notes
           fi
 

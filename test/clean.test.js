@@ -1,4 +1,4 @@
-// devbridge-host clean: the plan, what --yes deletes, the opt-ins, busy refusal
+// simcast-host clean: the plan, what --yes deletes, the opt-ins, busy refusal
 // and the path-safety guard. Each run is a child process (test/helpers/run-clean.mjs)
 // because agentHome and the home folder are read at import time.
 import assert from 'node:assert/strict';
@@ -32,7 +32,7 @@ function setTime(p, t) {
 // builds of different ages and DerivedData; plus Xcode's own DerivedData and
 // `unavailable` unavailable simulators in the fake state.
 function seed({ unavailable = 3, status } = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-clean-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-clean-'));
   temps.push(tmp);
   const home = path.join(tmp, 'agent');
   const userHome = path.join(tmp, 'home');
@@ -57,8 +57,8 @@ function seed({ unavailable = 3, status } = {}) {
   const fakeLog = path.join(tmp, 'fake-calls.jsonl');
   fs.writeFileSync(fakeLog, '');
 
-  const env = { ...process.env, DEVBRIDGE_HOME: home, HOME: userHome, USERPROFILE: userHome, DEVBRIDGE_FAKE_TOOLS: fakesDir, DEVBRIDGE_FAKE_STATE: stateFile, DEVBRIDGE_FAKE_LOG: fakeLog, NO_COLOR: '1' };
-  for (const k of ['DEVBRIDGE_FAKE_FAIL', 'DEVBRIDGE_ASSUME_TTY', 'DEVBRIDGE_LOG_FILE', 'CLEAN_GUARD', 'CLEAN_BUSY_AT']) delete env[k];
+  const env = { ...process.env, SIMCAST_HOME: home, HOME: userHome, USERPROFILE: userHome, SIMCAST_FAKE_TOOLS: fakesDir, SIMCAST_FAKE_STATE: stateFile, SIMCAST_FAKE_LOG: fakeLog, NO_COLOR: '1' };
+  for (const k of ['SIMCAST_FAKE_FAIL', 'SIMCAST_ASSUME_TTY', 'SIMCAST_LOG_FILE', 'CLEAN_GUARD', 'CLEAN_BUSY_AT']) delete env[k];
   const projectDir = (id, ...rest) => path.join(home, 'projects', id, ...rest);
   return {
     tmp,
@@ -156,7 +156,7 @@ test('the plain output reports freed space and free disk before and after', () =
 
 test('a terminal asks first: no keeps everything, y deletes', () => {
   const s = seed();
-  const tty = { extraEnv: { DEVBRIDGE_ASSUME_TTY: '1' } };
+  const tty = { extraEnv: { SIMCAST_ASSUME_TTY: '1' } };
   const no = s.clean([], { ...tty, input: 'n\n' });
   assert.equal(no.code, 0, no.stderr);
   assert.match(no.stdout, /Delete these\? \[y\/N\]/);
@@ -278,7 +278,7 @@ test('usage errors exit 64', () => {
   for (const args of [['--bogus'], ['--keep-builds'], ['--keep-builds', 'x'], ['--idle-days', '-1']]) {
     const r = s.clean(args);
     assert.equal(r.code, 64, `${args.join(' ')}: ${r.stderr}`);
-    assert.match(r.stderr, /Usage: devbridge-host clean/);
+    assert.match(r.stderr, /Usage: simcast-host clean/);
   }
 });
 

@@ -1,18 +1,18 @@
-# devbridge Windows installer.
+# simcast Windows installer.
 #
-#   irm https://github.com/adityaraja338/devbridge/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/adityaraja338/simcast/releases/latest/download/install.ps1 | iex
 #
-# Downloads devbridge-windows-x64.zip and its .sha256 from the latest release,
-# checks the hash, unpacks devbridge.exe and devbridge-view.exe into
-# %LOCALAPPDATA%\Programs\devbridge and puts that folder first on your user
+# Downloads simcast-windows-x64.zip and its .sha256 from the latest release,
+# checks the hash, unpacks simcast.exe and simcast-view.exe into
+# %LOCALAPPDATA%\Programs\simcast and puts that folder first on your user
 # PATH. Safe to run again: it upgrades in place. Needs no admin rights and
 # never touches the machine PATH.
 #
 # Environment:
-#   DEVBRIDGE_ZIP_URL      zip to install (default: the latest release's).
+#   SIMCAST_ZIP_URL      zip to install (default: the latest release's).
 #                          https:// or file:///; the .sha256 is read from the
 #                          same url plus ".sha256".
-#   DEVBRIDGE_INSTALL_DIR  where to install (default %LOCALAPPDATA%\Programs\devbridge)
+#   SIMCAST_INSTALL_DIR  where to install (default %LOCALAPPDATA%\Programs\simcast)
 #
 # Works in Windows PowerShell 5.1 and PowerShell 7. Run through `iex`, this
 # script shares your session, so it never calls `exit` (that would close the
@@ -25,9 +25,9 @@
   # Invoke-WebRequest's progress bar makes 5.1 downloads many times slower.
   $ProgressPreference = 'SilentlyContinue'
 
-  $DefaultZipUrl = 'https://github.com/adityaraja338/devbridge/releases/latest/download/devbridge-windows-x64.zip'
-  $ZipName = 'devbridge-windows-x64.zip'
-  $Exes = @('devbridge.exe', 'devbridge-view.exe')
+  $DefaultZipUrl = 'https://github.com/adityaraja338/simcast/releases/latest/download/simcast-windows-x64.zip'
+  $ZipName = 'simcast-windows-x64.zip'
+  $Exes = @('simcast.exe', 'simcast-view.exe')
 
   function Step([string]$Text) { Write-Host ''; Write-Host "==> $Text" -ForegroundColor Cyan }
   function Ok([string]$Text) { Write-Host '  ok ' -ForegroundColor Green -NoNewline; Write-Host $Text }
@@ -36,7 +36,7 @@
   # An error the user can act on. The catch at the bottom prints only its message.
   function Fail([string]$Text) {
     $e = New-Object System.Exception $Text
-    $e.Data['devbridge'] = $true
+    $e.Data['simcast'] = $true
     throw $e
   }
 
@@ -79,37 +79,37 @@
   function SetUserPath([string]$Value, [Microsoft.Win32.RegistryValueKind]$Kind) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     try { $key.SetValue('Path', $Value, $Kind) } finally { $key.Close() }
-    if (-not ('DevbridgeInstall.Native' -as [type])) {
-      Add-Type -Namespace DevbridgeInstall -Name Native -MemberDefinition @'
+    if (-not ('SimcastInstall.Native' -as [type])) {
+      Add-Type -Namespace SimcastInstall -Name Native -MemberDefinition @'
 [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
 public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
 '@
     }
     $result = [UIntPtr]::Zero
     # HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG, 5 s
-    [void][DevbridgeInstall.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+    [void][SimcastInstall.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
   }
 
   try {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { Fail 'This installer is for Windows.' }
-    if (-not [Environment]::Is64BitOperatingSystem) { Fail 'devbridge needs 64-bit Windows (x64).' }
+    if (-not [Environment]::Is64BitOperatingSystem) { Fail 'simcast needs 64-bit Windows (x64).' }
 
     # Windows PowerShell 5.1 may default to TLS 1.0, which GitHub refuses.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     $zipUrl = $DefaultZipUrl
-    if ($env:DEVBRIDGE_ZIP_URL) { $zipUrl = $env:DEVBRIDGE_ZIP_URL }
-    if ($env:DEVBRIDGE_INSTALL_DIR) {
-      $installDir = $env:DEVBRIDGE_INSTALL_DIR
+    if ($env:SIMCAST_ZIP_URL) { $zipUrl = $env:SIMCAST_ZIP_URL }
+    if ($env:SIMCAST_INSTALL_DIR) {
+      $installDir = $env:SIMCAST_INSTALL_DIR
     } else {
-      if (-not $env:LOCALAPPDATA) { Fail 'LOCALAPPDATA is not set, so there is no default install folder. Set DEVBRIDGE_INSTALL_DIR.' }
-      $installDir = Join-Path $env:LOCALAPPDATA 'Programs\devbridge'
+      if (-not $env:LOCALAPPDATA) { Fail 'LOCALAPPDATA is not set, so there is no default install folder. Set SIMCAST_INSTALL_DIR.' }
+      $installDir = Join-Path $env:LOCALAPPDATA 'Programs\simcast'
     }
     $installDir = [IO.Path]::GetFullPath($installDir)
 
     # ---- download and check ------------------------------------------------
     Step "Downloading $zipUrl"
-    $work = Join-Path ([IO.Path]::GetTempPath()) ('devbridge-install-' + [Guid]::NewGuid().ToString('N'))
+    $work = Join-Path ([IO.Path]::GetTempPath()) ('simcast-install-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
       $zip = Join-Path $work $ZipName
@@ -132,16 +132,16 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
       # programs started from the install folder count; a window built from a
       # checkout (target\release) is left alone.
       $prefix = $installDir.TrimEnd('\') + '\'
-      $running = @(Get-Process -Name 'devbridge', 'devbridge-view' -ErrorAction SilentlyContinue | Where-Object {
+      $running = @(Get-Process -Name 'simcast', 'simcast-view' -ErrorAction SilentlyContinue | Where-Object {
           $p = $null
           try { $p = $_.Path } catch { }
           $p -and $p.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
         })
       if ($running.Count -gt 0) {
-        Step 'Closing devbridge'
+        Step 'Closing simcast'
         foreach ($proc in $running) {
           if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
-            Note "Closing the devbridge window (pid $($proc.Id)) so it can be upgraded."
+            Note "Closing the simcast window (pid $($proc.Id)) so it can be upgraded."
             [void]$proc.CloseMainWindow()
           }
         }
@@ -153,7 +153,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         $still = @($running | Where-Object { -not $_.HasExited })
         if ($still.Count -gt 0) {
           $list = ($still | ForEach-Object { "$($_.ProcessName).exe (pid $($_.Id))" }) -join ', '
-          Fail "devbridge is still running from $installDir`: $list. Close it (Ctrl+C in its terminal, or close the simulator window), then run the installer again."
+          Fail "simcast is still running from $installDir`: $list. Close it (Ctrl+C in its terminal, or close the simulator window), then run the installer again."
         }
         Ok 'Closed'
       }
@@ -164,11 +164,11 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
       try {
         Expand-Archive -LiteralPath $zip -DestinationPath $installDir -Force
       } catch {
-        Fail "Could not unpack into $installDir`: $($_.Exception.Message)`n     If devbridge or its window is running, close it and run the installer again."
+        Fail "Could not unpack into $installDir`: $($_.Exception.Message)`n     If simcast or its window is running, close it and run the installer again."
       }
       foreach ($exe in $Exes) {
         $path = Join-Path $installDir $exe
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail "The zip has no $exe in it. Is $zipUrl a devbridge Windows zip?" }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail "The zip has no $exe in it. Is $zipUrl a simcast Windows zip?" }
       }
       # Files from the internet carry a "downloaded" mark that makes Windows
       # warn on every start. The hash above says these are the release's files.
@@ -192,8 +192,8 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         }
       } finally { $key.Close() }
     }
-    # It must come first, before %APPDATA%\npm, so devbridge.exe wins over the
-    # Node CLI's devbridge.cmd. An entry further down is moved to the front.
+    # It goes first, so simcast.exe wins over any other simcast on PATH. An
+    # entry further down is moved to the front.
     $entries = @($userPath -split ';' | Where-Object { $_.Trim() -ne '' })
     if ($entries.Count -gt 0 -and (Norm $entries[0]) -eq (Norm $installDir)) {
       Ok "$installDir is first on your user PATH already"
@@ -209,25 +209,16 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 
     # ---- done --------------------------------------------------------------
     Step 'Done'
-    $version = & (Join-Path $installDir 'devbridge.exe') --version
-    if ($LASTEXITCODE -ne 0) { Fail "devbridge.exe --version failed (exit $LASTEXITCODE)." }
-    Ok "devbridge $version"
-
-    $nodeCli = $null
-    if ($env:APPDATA) { $nodeCli = Join-Path $env:APPDATA 'npm\devbridge.cmd' }
-    if ($nodeCli -and (Test-Path -LiteralPath $nodeCli)) {
-      Write-Host ''
-      Note "The Node devbridge CLI is installed too ($nodeCli)."
-      Note 'In new terminals devbridge.exe comes first on PATH, so `devbridge` runs the new one.'
-      Note 'Your pairing and settings are shared. To remove the old one: npm uninstall -g devbridge'
-    }
+    $version = & (Join-Path $installDir 'simcast.exe') --version
+    if ($LASTEXITCODE -ne 0) { Fail "simcast.exe --version failed (exit $LASTEXITCODE)." }
+    Ok "simcast $version"
 
     Write-Host ''
-    Write-Host 'Open a new terminal, then run: devbridge doctor' -ForegroundColor Green
+    Write-Host 'Open a new terminal, then run: simcast doctor' -ForegroundColor Green
   } catch {
     $err = $_.Exception
     Write-Host ''
-    if ($err.Data.Contains('devbridge')) {
+    if ($err.Data.Contains('simcast')) {
       Write-Host "x $($err.Message)" -ForegroundColor Red
     } else {
       Write-Host "x The install failed: $($err.Message)" -ForegroundColor Red

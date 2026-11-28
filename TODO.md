@@ -11,7 +11,7 @@ Milestones in priority order. We work on one at a time; the next starts when the
 ## M0. Safety net and seams
 
 Goal: changes can be tested without a Mac, the two sides know which protocol they speak, and frameworks plug in through recipes.
-Done when: `npm test` passes on Windows and Linux CI, the macOS CI job runs an Expo app on a simulator, and the Mac checklist passes (first run builds, second reuses the cache, `devbridge view` works, old CLI gets the update message, pairing works).
+Done when: `npm test` passes on Windows and Linux CI, the macOS CI job runs an Expo app on a simulator, and the Mac checklist passes (first run builds, second reuses the cache, `simcast view` works, old CLI gets the update message, pairing works).
 
 ### Tests and CI
 - [x] [tests] Fake `xcrun`, `xcodebuild`, `pod`, `npx`, `plutil` and `idb_companion` as Node scripts that record calls and produce outputs; a hook in `src/agent/exec.js` (`DEVBRIDGE_FAKE_TOOLS`) so they run on Windows too.
@@ -25,7 +25,7 @@ Done when: `npm test` passes on Windows and Linux CI, the macOS CI job runs an E
 
 ### Recipes, step 1 (Expo only, no behaviour change)
 
-The generic part is already most of devbridge: sync, remote build, install and launch, the simulator window, logs and tunnels. What differs per framework is how to detect it, which files force a native build, how to build, where the `.app` ends up, and how the app reaches its dev server. Recipes hold that, so a contributor adds a framework with one file.
+The generic part is already most of simcast: sync, remote build, install and launch, the simulator window, logs and tunnels. What differs per framework is how to detect it, which files force a native build, how to build, where the `.app` ends up, and how the app reaches its dev server. Recipes hold that, so a contributor adds a framework with one file.
 
 - [x] [recipes] `src/agent/recipes/index.js`: the recipe contract (documented in the file) and the registry, `pickRecipe(src, id)`. A recipe is `{ id, name, detect(src), deps?(ctx), fingerprint(ctx), build(ctx), launch(ctx, app) }`, plus optional `session` for an interactive dev loop later.
 - [x] [recipes] `src/agent/recipes/kit.js`: shared building blocks moved out of `build.js`: JS deps from the lockfile, hashing files and folders, `pod install`, finding the workspace, `xcodebuild` for the simulator, reading `Info.plist`, checking Metro.
@@ -45,7 +45,7 @@ The generic part is already most of devbridge: sync, remote build, install and l
 ## M1. Mac agent as a brew CLI
 
 Goal: `brew install`, `brew services start`, and the Mac is ready.
-Done when: a clean Mac goes from nothing to a running agent with `brew` (or the one-line script) and `devbridge-agent setup`, and survives a reboot.
+Done when: a clean Mac goes from nothing to a running agent with `brew` (or the one-line script) and `simcast-host setup`, and survives a reboot.
 
 - [x] [packaging] Move the Mac half of `src/cli.js` into `bin/devbridge-agent.js` and `src/agent/cli.js` (`serve`, `token`, `pair`, `setup`, `doctor`, `status`, `clean`, plus `install`, `uninstall`, `logs` and `--json`). On the Mac, `devbridge agent`, `install-agent`, `uninstall-agent` and `token` forward to it with a notice until 0.6.
 - [x] [packaging] Ship the agent as `devbridge-agent`: one package with two bins and one version (0.5.0). The formula installs the `npm pack` tgz from the GitHub release instead of an npm package.
@@ -66,8 +66,8 @@ Done when: a clean Mac goes from nothing to a running agent with `brew` (or the 
 
 ## M2. Rust client core and optional CLI
 
-Goal: the Windows side no longer needs Node for devbridge, and the window and the CLI share one core.
-Done when: `devbridge.exe` does everything the Node CLI does today, `devbridge-view.exe` runs on the core, and CI publishes prebuilt exes.
+Goal: the Windows side no longer needs Node for simcast, and the window and the CLI share one core.
+Done when: `simcast.exe` does everything the Node CLI does today, `simcast-view.exe` runs on the core, and CI publishes prebuilt exes.
 
 - [x] [core] Rust library crate `devbridge-core`: config, pairing, sync (ignore rules, hashing, tar upload), run ios with its build output stream, sim actions, logs, doctor. Ported from `src/client/*` and the Windows half of `src/cli.js` (about 900 lines). Golden tests check the sync against Node.
 - [x] [core] Keep `devbridge-core` free of Windows-only code, so a Linux client later only needs a new simulator window (the current one is Direct3D). Windows-only bits are behind `cfg(windows)`; the `rust-linux` CI job builds it. Not yet run in CI.
@@ -104,7 +104,7 @@ Goal: the app is the product; the CLI is an optional extra.
 Done when: a new user installs one MSI, follows the wizard and runs their app, without a terminal.
 
 - [ ] [gui] Main window with Tauri 2 (Rust + WebView2): Macs (discover, pair, status), projects (pick a folder, Run iOS, build log), devices, settings. Tray icon and start at login.
-- [ ] [gui] Keep the simulator window native (`desktop/`), launched by the app as `devbridge-view.exe`.
+- [ ] [gui] Keep the simulator window native (`desktop/`), launched by the app as `simcast-view.exe`.
 - [ ] [client] `doctor` on a Mac or Linux client says "This PC" and shows a Wake-on-LAN address of 02:00:00:00:00:00 when host and client are the same Mac.
 - [ ] [host] setup marks the iOS runtime and simulator "Waiting for: Xcode components" even when runtimes are installed; the Mac block's Xcode line shows /Applications/Xcode.app when another Xcode is selected.
 - [ ] [client] The Metro firewall hint (`crates/core/src/metro.rs`, `doctor.rs`) gives the Windows PowerShell rule on every OS; on macOS and Linux name the system firewall instead (the Node golden is Windows-only).
@@ -115,12 +115,12 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [gui] Dev server status (Metro on 8081 for Expo), with an optional "Start Metro" for the selected project.
 - [ ] [gui] Backend ports to tunnel (`reverse`), as a list.
 - [ ] [gui] "Copy diagnostics": versions, doctor results and recent logs from both machines in one bundle.
-- [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`devbridge-host clean`).
+- [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`simcast-host clean`).
 - [ ] [installer] Tauri's MSI/NSIS built in CI, signed exes, Windows Firewall rule added where still needed, auto-update, "Add the CLI to PATH" option. Published on winget.
 - [x] [gui] Retire the Node client (`src/client/`, the Windows half of `src/cli.js`). Done in 0.8: the CLI is gone; `test/client/` is the npm tests' driver.
 - [ ] [setup] Install Xcode for the user (`setup` only says to get it from the App Store today). Moved from M1.
 - [ ] [setup] Offer to turn on automatic login, where FileVault allows it (`doctor` only warns today). Moved from M1.
-- [ ] [setup] Delete old simulator runtimes in `devbridge-host clean` (today: Xcode > Settings > Components). Moved from M1.
+- [ ] [setup] Delete old simulator runtimes in `simcast-host clean` (today: Xcode > Settings > Components). Moved from M1.
 - [x] [packaging] Publish to npm: `devbridge-host` (0.8, release.yml with the NPM_TOKEN secret).
 
 ## M5. AI agents drive the simulator
@@ -128,7 +128,7 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 Goal: an agent on the PC (Claude Code, Cursor, others) builds the app, looks at the screen, reads the UI, taps through flows and checks the result, like Claude Code with an attached simulator on a Mac. Most of it maps onto idb_companion calls in `proto/idb.proto`: `screenshot`, `accessibility_info`, `accessibility_action`, `accessibility_quiescence`, `hid`, `launch`/`terminate`, `open_url`, `crash_list`/`crash_show`, `approve`, `ls`/`pull`/`push`, `xctest_run`.
 Done when: Claude Code, through the MCP server, can run the app, sign in through a flow by element labels, and report what it saw.
 
-- [ ] [mcp] `devbridge mcp`: a stdio MCP server on the PC that talks to the agent over the existing connection. The app has a "Connect to Claude Code / Cursor / VS Code" button that writes the MCP config.
+- [ ] [mcp] `simcast mcp`: a stdio MCP server on the PC that talks to the agent over the existing connection. The app has a "Connect to Claude Code / Cursor / VS Code" button that writes the MCP config.
 - [ ] [mcp] Tools:
   - [ ] `run_app` (sync, build if needed, install, launch; returns the build result and errors), `list_devices`, `boot_device`
   - [ ] `screenshot` (PNG, optionally scaled down to save tokens), `describe_ui` (accessibility tree as compact JSON: role, label, value, frame, enabled)
@@ -141,7 +141,7 @@ Done when: Claude Code, through the MCP server, can run the app, sign in through
 - [ ] [mcp] Agent activity in the simulator window: a banner "Claude is controlling this simulator", a dot where it taps, and a Stop button.
 - [ ] [mcp] Safety: only the paired Mac, an optional read-only mode (screenshot, describe, logs), every action logged.
 - [ ] [cli] `--json` on every command (run, devices, sim, logs, doctor) with stable fields and exit codes.
-- [ ] [cli] `devbridge ui describe`, `devbridge ui tap --label "Sign in"`, `devbridge ui wait --label "Welcome"`, `devbridge screenshot --out file.png`.
+- [ ] [cli] `simcast ui describe`, `simcast ui tap --label "Sign in"`, `simcast ui wait --label "Welcome"`, `simcast screenshot --out file.png`.
 - [ ] [docs] `AGENTS.md` / a Claude Code skill explaining the loop: run the app, describe UI, act, wait, screenshot, check logs.
 
 ---
@@ -151,13 +151,13 @@ Done when: Claude Code, through the MCP server, can run the app, sign in through
 ## M6. Universal: recipes for contributors
 
 Goal: anyone can add a framework by adding one recipe, with tests that don't need a Mac. Expo stays the only framework we build ourselves.
-Done when: a contributor can follow CONTRIBUTING.md to add a recipe, and any project that builds with a command works through `devbridge.json`.
+Done when: a contributor can follow CONTRIBUTING.md to add a recipe, and any project that builds with a command works through `simcast.json`.
 
 - [ ] [recipes] The run request carries `devServerUrl` and an optional `recipe` id; `--recipe` in the CLI, a picker in the app.
 - [ ] [recipes] `GET /recipes` so the app can list what the Mac supports.
-- [ ] [recipes] The client stops assuming `package.json`: find the project root by any marker (`package.json`, `pubspec.yaml`, `*.xcodeproj`, `devbridge.json`), and the recipe says what not to sync (Expo's prebuild mode skips `ios/`).
-- [ ] [recipes] `devbridge.json` at the project root: recipe, scheme, configuration, workspace, extra build args, pre/post steps, sync ignores, ports to tunnel.
-- [ ] [recipes] A `custom` recipe built only from `devbridge.json` steps (install / prepare / build / app path).
+- [ ] [recipes] The client stops assuming `package.json`: find the project root by any marker (`package.json`, `pubspec.yaml`, `*.xcodeproj`, `simcast.json`), and the recipe says what not to sync (Expo's prebuild mode skips `ios/`).
+- [ ] [recipes] `simcast.json` at the project root: recipe, scheme, configuration, workspace, extra build args, pre/post steps, sync ignores, ports to tunnel.
+- [ ] [recipes] A `custom` recipe built only from `simcast.json` steps (install / prepare / build / app path).
 - [ ] [recipes] Watch mode (sync on save) as a core feature, since Flutter and native projects have no JS dev server pushing changes.
 - [ ] [recipes] App wording and the wizard talk about "projects" and "dev servers", not Metro.
 - [ ] [oss] CONTRIBUTING.md "Add a framework": the contract, the kit helpers, a copy-paste recipe skeleton, how to test on a Mac, and a checklist (detection doesn't steal other projects, fingerprint covers every native input, README section, sample project).
@@ -180,7 +180,7 @@ Recipes for contributors, roughly in order:
 
 Goal: tests that agents and people can write and run from the PC.
 
-- [ ] [testing] Maestro flows on the Mac from the PC (`devbridge test flow.yaml`).
+- [ ] [testing] Maestro flows on the Mac from the PC (`simcast test flow.yaml`).
 - [ ] [testing] XCUITest bundles through `xctest_run`, with results back on the PC.
 - [ ] [testing] Screenshot comparison: baselines per device and appearance, differences reported as images.
 - [ ] [testing] Repeatable screens: fixed status bar (`simctl status_bar override`: 9:41, full battery), fixed locale and appearance, permissions granted up front.

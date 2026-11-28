@@ -1,9 +1,9 @@
-//! `devbridge doctor [--metro-port <p>]` (`doctorCmd`): this PC's checks, then
+//! `simcast doctor [--metro-port <p>]` (`doctorCmd`): this PC's checks, then
 //! the Mac's own.
 
-use devbridge_core::config::ConfigStore;
-use devbridge_core::doctor::{self, DoctorLine, DoctorOptions, Level};
-use devbridge_core::{Client, Result, DEFAULT_METRO_PORT};
+use simcast_core::config::ConfigStore;
+use simcast_core::doctor::{self, DoctorLine, DoctorOptions, Level};
+use simcast_core::{Client, Result, DEFAULT_METRO_PORT};
 
 use crate::args::{self, value, Opt};
 use crate::out;
@@ -11,7 +11,7 @@ use crate::out;
 const SPEC: &[Opt] = &[value("metro-port")];
 
 /// Options: `--metro-port <p>` (default 8081); no positionals.
-/// Runs `devbridge_core::doctor::doctor` with the current directory, printing
+/// Runs `simcast_core::doctor::doctor` with the current directory, printing
 /// each line as it comes with `out::ok` / `out::bad` / `out::warn` and its
 /// details dim. Exits 0 whatever the checks say (decision Q3). When paired,
 /// `ensure_ready` runs first, so its notes come before the lines.
@@ -114,7 +114,7 @@ mod tests {
                         "/health" => (200, health),
                         "/info" => (
                             200,
-                            json!({ "version": "0.8.0", "macos": "26.0", "arch": "arm64",
+                            json!({ "version": "0.9.0", "macos": "26.0", "arch": "arm64",
                             "xcode": "Xcode 26.0", "cocoapods": "1.16.2", "node": "v24",
                             "memoryGB": 16, "freeMemoryGB": 4, "freeDiskGB": 100 }),
                         ),
@@ -123,7 +123,7 @@ mod tests {
                             json!({ "checks": [
                                 { "id": "xcode", "title": "Xcode", "status": "ok", "detail": "Xcode 26.0", "fix": null, "manual": null },
                                 { "id": "idb", "title": "idb_companion", "status": "warn", "detail": "Not installed",
-                                  "fix": { "commands": [["devbridge-host", "setup", "--only", "idb-companion"]] }, "manual": null },
+                                  "fix": { "commands": [["simcast-host", "setup", "--only", "idb-companion"]] }, "manual": null },
                             ]}),
                         ),
                         _ => (404, json!({ "error": "Not found" })),
@@ -141,7 +141,7 @@ mod tests {
         let port = mock_host(health).await;
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::at(dir.path().join("pc"));
-        let cfg: devbridge_core::Config = serde_json::from_value(json!({
+        let cfg: simcast_core::Config = serde_json::from_value(json!({
             "host": "127.0.0.1", "port": port, "token": "t", "clientId": "c", "tokenKind": "pc"
         }))
         .unwrap();
@@ -175,7 +175,7 @@ mod tests {
 
     #[tokio::test]
     async fn both_machines() {
-        let text = output(json!({ "ok": true, "version": "0.8.0", "protocol": 2,
+        let text = output(json!({ "ok": true, "version": "0.9.0", "protocol": 2,
             "macName": "Studio", "features": ["doctor"] }))
         .await;
         let pc = text.find("This PC").expect(&text);
@@ -185,7 +185,7 @@ mod tests {
         assert!(text[mac..].contains("✓ Xcode: Xcode 26.0"), "{text}");
         assert!(
             text[mac..].contains(
-                "! idb_companion: Not installed\n  Fix: devbridge-host setup --only idb-companion"
+                "! idb_companion: Not installed\n  Fix: simcast-host setup --only idb-companion"
             ),
             "{text}"
         );

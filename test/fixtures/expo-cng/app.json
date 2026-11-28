@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "DevbridgeCng",
-    "slug": "devbridge-cng",
+    "name": "SimcastCng",
+    "slug": "simcast-cng",
     "version": "1.0.0",
     "ios": {
-      "bundleIdentifier": "com.devbridge.test.cng"
+      "bundleIdentifier": "com.simcast.test.cng"
     }
   }
 }

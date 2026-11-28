@@ -1,4 +1,4 @@
-//! `devbridge doctor` (`doctorCmd` in cli.js): the same checks, order and
+//! `simcast doctor` (`doctorCmd` in cli.js): the same checks, order and
 //! wording. The CLI prints each line as it comes:
 //! Ok "✓ {text}" (green ✓), Bad "✗ {text}" (red ✗), Warn "! {text}" (yellow !),
 //! then each of `details` dim on its own line.
@@ -49,16 +49,16 @@ pub struct DoctorReport {
 /// is found (so the CLI prints progressively, as Node does) and returning them all.
 ///
 /// The checks and their exact text (`{…}` are values):
-/// 1. no config: Bad `Not paired with a Mac yet. Run: devbridge pair`, stop.
+/// 1. no config: Bad `Not paired with a Mac yet. Run: simcast pair`, stop.
 ///    Then `store.require()` (errors propagate), Ok `Paired with {host}:{port}`.
 /// 2. `GET /info`; error: Bad `{err}`, stop. Else Ok `Agent {version} on macOS {macos} ({arch})`.
 /// 3. `GET /health` (errors ignored): Bad `protocol_problem` (outside
 ///    `[MIN_AGENT_PROTOCOL, PROTOCOL]`), else Ok `Protocol {theirs} on the Mac and on this PC`.
 /// 4. Xcode: Ok `{xcode}` + `, Device Hub present` if deviceHub, else Bad
 ///    `Xcode not found. Install it and run: sudo xcode-select -s /Applications/Xcode.app`.
-/// 5. CocoaPods: Ok `CocoaPods {v}`, else Bad `CocoaPods not found on the Mac. Install it there with: devbridge-host setup`.
+/// 5. CocoaPods: Ok `CocoaPods {v}`, else Bad `CocoaPods not found on the Mac. Install it there with: simcast-host setup`.
 /// 6. Ok `idb_companion found (real-time video and live touch)`, else Warn
-///    `idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-host setup --only idb-companion`.
+///    `idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: simcast-host setup --only idb-companion`.
 /// 7. hostApp: Warn `{hostApp} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac.`
 /// 8. Ok `Node {node} on the Mac`.
 /// 10. mem = `{memoryGB} GB RAM, {freeMemoryGB} GB free right now`: memoryGB <= 8:
@@ -80,7 +80,7 @@ pub struct DoctorReport {
 /// 14. (M3, Rust only):
 ///     - with an agent id, `discovery::find`: Ok `Bonjour: found {macName} on this network`, or
 ///       Warn `Bonjour: {macName} isn't advertising on this network; pairing by address still works`
-///     - `DEVBRIDGE_NETWORK=direct`: Ok `Network: direct (DEVBRIDGE_NETWORK=direct)`. Else Ok
+///     - `SIMCAST_NETWORK=direct`: Ok `Network: direct (SIMCAST_NETWORK=direct)`. Else Ok
 ///       `Network: tunnel (…)`, then `GET /tunnel/ports`: Ok `Tunnel: connected, {n} port[s]`
 ///       (and Bad `Tunnel port {p}: {error}` for each failed port), then for the Metro port a
 ///       `/probe` of `http://localhost:{macPort}/status`; or Warn that Metro isn't in the
@@ -101,7 +101,7 @@ pub async fn doctor(
     let p = opts.metro_port;
 
     if store.load().is_none() {
-        out.bad("Not paired with a Mac yet. Run: devbridge pair");
+        out.bad("Not paired with a Mac yet. Run: simcast pair");
         return Ok(out.report);
     }
     let cfg = store.require()?;
@@ -148,13 +148,13 @@ pub async fn doctor(
     match truthy(&info.cocoapods) {
         Some(v) => out.ok(format!("CocoaPods {v}")),
         None => {
-            out.bad("CocoaPods not found on the Mac. Install it there with: devbridge-host setup")
+            out.bad("CocoaPods not found on the Mac. Install it there with: simcast-host setup")
         }
     }
     if truthy(&info.idb_companion).is_some() {
         out.ok("idb_companion found (real-time video and live touch)");
     } else {
-        out.warn("idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: devbridge-host setup --only idb-companion");
+        out.warn("idb_companion is not installed on the Mac, so the window is slow and view-only. Install it on the Mac with: simcast-host setup --only idb-companion");
     }
     if let Some(app) = truthy(&info.host_app) {
         out.warn(format!("{app} is open on the Mac. While it shows a simulator, it takes that simulator's screen and the Windows window gets no picture. Quit it on the Mac."));
@@ -214,11 +214,11 @@ pub async fn doctor(
     Ok(out.report)
 }
 
-/// `DEVBRIDGE_NETWORK`: Some(true) for "direct", Some(false) for "tunnel",
+/// `SIMCAST_NETWORK`: Some(true) for "direct", Some(false) for "tunnel",
 /// None when unset, empty or anything else. `--direct` and `--metro-host`
 /// on `run ios` also mean direct.
 pub fn direct_from_env() -> Option<bool> {
-    match std::env::var("DEVBRIDGE_NETWORK")
+    match std::env::var("SIMCAST_NETWORK")
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase()
@@ -260,10 +260,10 @@ async fn connection_checks<F: FnMut(&DoctorLine)>(
     }
 
     if direct_from_env() == Some(true) {
-        out.ok("Network: direct (DEVBRIDGE_NETWORK=direct)");
+        out.ok("Network: direct (SIMCAST_NETWORK=direct)");
     } else {
         out.ok(
-            "Network: tunnel (the Mac reaches Metro and devbridge reverse ports on its localhost)",
+            "Network: tunnel (the Mac reaches Metro and simcast reverse ports on its localhost)",
         );
         match client.tunnel_ports().await {
             Ok(t) if t.connected => {
@@ -292,13 +292,13 @@ async fn connection_checks<F: FnMut(&DoctorLine)>(
                         }
                     }
                     None => out.warn(format!(
-                        "Metro (port {metro_port}) isn't in the tunnel; devbridge run ios adds it"
+                        "Metro (port {metro_port}) isn't in the tunnel; simcast run ios adds it"
                     )),
                 }
             }
-            Ok(_) => out.warn(
-                "The tunnel isn't running (devbridge run ios or devbridge reverse starts it)",
-            ),
+            Ok(_) => {
+                out.warn("The tunnel isn't running (simcast run ios or simcast reverse starts it)")
+            }
             Err(e) => out.warn(format!("Couldn't read the tunnel's state: {e}")),
         }
     }
@@ -329,7 +329,7 @@ pub async fn host_checks(client: &Client) -> Result<Vec<DoctorLine>> {
 
 /// ok → Ok, warn → Warn, fail → Bad, skipped dropped. The text is
 /// "{title}: {detail}"; the detail line is the check's `manual` text, else its
-/// fix's commands as `devbridge-host setup --check` prints them ("Fix: a && b").
+/// fix's commands as `simcast-host setup --check` prints them ("Fix: a && b").
 pub fn host_lines(checks: &[HostCheck]) -> Vec<DoctorLine> {
     checks
         .iter()
@@ -551,6 +551,6 @@ mod tests {
         assert_eq!(report.lines[0].level, Level::Bad);
         assert!(report.lines[0]
             .text
-            .starts_with("Not paired with a Mac yet. Run: devbridge pair"));
+            .starts_with("Not paired with a Mac yet. Run: simcast pair"));
     }
 }

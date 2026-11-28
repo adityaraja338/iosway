@@ -48,7 +48,7 @@ export async function build({ src, derived, options: { cng, clean }, onLine, ste
     if (clean) args.push('--clean');
     await kit.runOk('npx', args, { cwd: src, env: kit.agentEnv({ CI: '1' }), onLine });
   } else if (!fs.existsSync(ios)) {
-    throw new Error('This project has no ios/ folder. Remove it from .gitignore rules or let devbridge run prebuild.');
+    throw new Error('This project has no ios/ folder. Remove it from .gitignore rules or let simcast run prebuild.');
   }
 
   step('Installing CocoaPods');
@@ -85,12 +85,12 @@ export function metroWarning(devServerUrl, error, tunnel) {
     return `Metro on the PC didn't answer through the tunnel (${error}). Is "npx expo start" running on the PC?`;
   }
   if (host === 'localhost') {
-    return `No tunnel from the PC for port ${port}. Run devbridge run ios again, or devbridge tunnel to check it.`;
+    return `No tunnel from the PC for port ${port}. Run simcast run ios again, or simcast tunnel to check it.`;
   }
   // EHOSTUNREACH is macOS's Local Network privacy blocking this agent (the
   // simulator's apps may still get through); Windows Firewall times out instead.
   return String(error).includes('EHOSTUNREACH')
-    ? `The Mac can't reach Metro at ${devServerUrl} (${error}): macOS keeps the agent off your network. On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: devbridge-host install`
+    ? `The Mac can't reach Metro at ${devServerUrl} (${error}): macOS keeps the agent off your network. On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: simcast-host install`
     : `The Mac can't reach Metro at ${devServerUrl} (${error}). Is "npx expo start" running, and is port ${port} allowed through your computer's firewall?`;
 }
 

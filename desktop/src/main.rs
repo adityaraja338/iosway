@@ -1,4 +1,4 @@
-// devbridge-view: native windows for the Mac's iOS Simulators, one device per
+// simcast-view: native windows for the Mac's iOS Simulators, one device per
 // window. One process runs at a time and holds the connection to the Mac;
 // starting it again hands the request (device, quality, what to do) to the
 // running process.

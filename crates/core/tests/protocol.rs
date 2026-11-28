@@ -6,21 +6,21 @@ mod support;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use devbridge_core::client::Client;
-use devbridge_core::mjpeg::PartParser;
-use devbridge_core::run::{RunDone, RunEvent, RunRequest};
-use devbridge_core::session::{Session, SessionState};
-use devbridge_core::types::{LogsQuery, SimRequest};
-use devbridge_core::version::{mac_too_old, pc_too_old, protocol_problem};
-use devbridge_core::ws::{self, check_hello, connect_ws, ConnectError, Hello, OLDER_AGENT};
-use devbridge_core::{metro, Error, VERSION};
 use serde_json::json;
+use simcast_core::client::Client;
+use simcast_core::mjpeg::PartParser;
+use simcast_core::run::{RunDone, RunEvent, RunRequest};
+use simcast_core::session::{Session, SessionState};
+use simcast_core::types::{LogsQuery, SimRequest};
+use simcast_core::version::{mac_too_old, pc_too_old, protocol_problem};
+use simcast_core::ws::{self, check_hello, connect_ws, ConnectError, Hello, OLDER_AGENT};
+use simcast_core::{metro, Error, VERSION};
 use support::{closed_port, hello, MockAgent, Reply, SessionPlan, Then};
 
 fn health(protocol: Option<i64>) -> impl Fn(&support::Request) -> Reply {
     move |req| match req.path.as_str() {
         "/health" => {
-            let mut v = json!({ "ok": true, "name": "devbridge-host", "version": "9.0.0", "platform": "darwin" });
+            let mut v = json!({ "ok": true, "name": "simcast-host", "version": "9.0.0", "platform": "darwin" });
             if let Some(p) = protocol {
                 v["protocol"] = json!(p);
             }
@@ -34,12 +34,12 @@ fn health(protocol: Option<i64>) -> impl Fn(&support::Request) -> Reply {
 async fn health_with_protocol_3_is_pc_too_old() {
     let agent = MockAgent::http(health(Some(3))).await;
     let h = Client::new(agent.config()).health().await.unwrap();
-    assert_eq!(h.name.as_deref(), Some("devbridge-host"));
+    assert_eq!(h.name.as_deref(), Some("simcast-host"));
     let problem = protocol_problem(&h).expect("a problem");
     assert_eq!(problem, pc_too_old(&h));
     assert_eq!(
         problem,
-        format!("This PC runs devbridge {VERSION} but the Mac expects protocol 3. Update devbridge on this PC.")
+        format!("This PC runs simcast {VERSION} but the Mac expects protocol 3. Update simcast on this PC.")
     );
 }
 
@@ -56,7 +56,7 @@ async fn health_with_protocol_2_is_fine_and_1_0_or_none_is_mac_too_old() {
 }
 
 #[tokio::test]
-async fn requests_carry_the_devbridge_headers() {
+async fn requests_carry_the_simcast_headers() {
     let agent = MockAgent::http(|req| match req.path.as_str() {
         "/info" => Reply::json(200, json!({ "version": "0.5.0", "xcode": "Xcode 16.2", "memoryGB": 16, "freeDiskGB": null, "live": [] })),
         _ => support::not_found(req),
@@ -70,9 +70,9 @@ async fn requests_carry_the_devbridge_headers() {
     let req = agent.last_request();
     assert_eq!((req.method.as_str(), req.path.as_str()), ("GET", "/info"));
     assert_eq!(req.header("authorization"), Some("Bearer test-token"));
-    assert_eq!(req.header("x-devbridge-client"), Some(support::CLIENT_ID));
-    assert_eq!(req.header("x-devbridge-client-name"), Some("TEST-PC"));
-    assert_eq!(req.header("x-devbridge-protocol"), Some("2"));
+    assert_eq!(req.header("x-simcast-client"), Some(support::CLIENT_ID));
+    assert_eq!(req.header("x-simcast-client-name"), Some("TEST-PC"));
+    assert_eq!(req.header("x-simcast-protocol"), Some("2"));
 }
 
 #[tokio::test]
@@ -314,11 +314,11 @@ async fn mjpeg_stream_through_the_part_parser() {
     let agent = MockAgent::http(|req| {
         if req.path.starts_with("/stream") {
             Reply::stream(
-                "multipart/x-mixed-replace; boundary=devbridgeframe",
+                "multipart/x-mixed-replace; boundary=simcastframe",
                 &[
-                    (0, "--devbridgeframe\r\nContent-Type: image/jpeg\r\nContent-Len"),
+                    (0, "--simcastframe\r\nContent-Type: image/jpeg\r\nContent-Len"),
                     (20, "gth: 3\r\n\r\nab"),
-                    (20, "c\r\n--devbridgeframe\r\nContent-Type: image/jpeg\r\nContent-Length: 2\r\n\r\nxy\r\n"),
+                    (20, "c\r\n--simcastframe\r\nContent-Type: image/jpeg\r\nContent-Length: 2\r\n\r\nxy\r\n"),
                 ],
             )
         } else {
@@ -377,7 +377,7 @@ async fn run_stream_parses_ndjson_incrementally() {
         (30, "aring simulator\"}\n{\"t\":\"info\",\"msg\":\"iPhone 16\"}\r\n\n  \n"),
         (30, "{\"t\":\"warn\",\"msg\":\"Metro unreachable\"}\n{\"t\":\"log\",\"line\":\"** BUILD SUCCEEDED **\",\"stream\":\"stdout\"}\n"),
         (30, "{\"t\":\"progress\",\"pct\":50}\n"),
-        (30, "{\"t\":\"done\",\"ok\":true,\"ms\":4200,\"logFile\":\"/Users/m/.devbridge/logs/run.log\"}"),
+        (30, "{\"t\":\"done\",\"ok\":true,\"ms\":4200,\"logFile\":\"/Users/m/.simcast/logs/run.log\"}"),
     ])
     .await;
     let client = Client::new(agent.config());
@@ -406,7 +406,7 @@ async fn run_stream_parses_ndjson_incrementally() {
             RunEvent::Done(RunDone {
                 ok: true,
                 ms: 4200.0,
-                log_file: Some("/Users/m/.devbridge/logs/run.log".into()),
+                log_file: Some("/Users/m/.simcast/logs/run.log".into()),
                 error: None,
                 tail: vec![],
             }),
@@ -497,7 +497,9 @@ async fn run_stream_bad_line_and_refusal() {
 async fn hello_with_protocol_3_is_a_mismatch() {
     let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(3)), Then::Serve)).await;
     let mut ws = connect_ws(&agent.config(), "/session").await.unwrap();
-    let expected = format!("This PC runs devbridge {VERSION} but the Mac expects protocol 3. Update devbridge on this PC.");
+    let expected = format!(
+        "This PC runs simcast {VERSION} but the Mac expects protocol 3. Update simcast on this PC."
+    );
     assert_eq!(
         check_hello(&mut ws).await,
         Hello::Mismatch(expected.clone())
@@ -508,7 +510,7 @@ async fn hello_with_protocol_3_is_a_mismatch() {
 
     let s = Session::open(
         &agent.config(),
-        devbridge_core::session::Reconnect::Immediately,
+        simcast_core::session::Reconnect::Immediately,
     );
     let mut rx = s.watch();
     let state = rx
@@ -540,7 +542,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Mismatch("The Mac runs devbridge 0.3.0 (protocol 0). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash".into())
+        Hello::Mismatch("The Mac runs simcast 0.3.0 (protocol 0). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash".into())
     );
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
@@ -553,7 +555,7 @@ async fn hello_variants() {
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
     assert_eq!(
         check_hello(&mut ws).await,
-        Hello::Mismatch("The Mac runs devbridge 9.9.9 (protocol -1). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash".into())
+        Hello::Mismatch("The Mac runs simcast 9.9.9 (protocol -1). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash".into())
     );
 }
 
@@ -592,9 +594,9 @@ async fn close_4003_on_hold_says_who() {
 
 #[tokio::test]
 async fn upgrade_401_with_header_is_refused_with_the_decoded_text() {
-    let header = "Bad%20or%20missing%20token.%20Pair%20again%20with%20%22devbridge%20pair%22.";
+    let header = "Bad%20or%20missing%20token.%20Pair%20again%20with%20%22simcast%20pair%22.";
     let agent = MockAgent::session(move |_| SessionPlan::Refuse(401, Some(header.into()))).await;
-    let decoded = "Bad or missing token. Pair again with \"devbridge pair\".";
+    let decoded = "Bad or missing token. Pair again with \"simcast pair\".";
     let e = connect_ws(&agent.config(), "/session").await.err().unwrap();
     assert_eq!(e, ConnectError::Refused(decoded.into()));
     let e = Session::hold(&agent.config()).await.err().unwrap();
@@ -629,7 +631,7 @@ async fn upgrade_404_is_an_older_agent() {
     assert!(matches!(&e, Error::Refused(m) if m == OLDER_AGENT), "{e:?}");
     assert_eq!(
         e.to_string(),
-        "The Mac runs an older devbridge agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash"
+        "The Mac runs an older simcast agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash"
     );
 }
 
@@ -660,7 +662,7 @@ async fn metro_checks() {
     let req = agent.last_request();
     assert_eq!(req.path, "/status");
     assert_eq!(req.header("authorization"), None);
-    assert_eq!(req.header("x-devbridge-client"), None);
+    assert_eq!(req.header("x-simcast-client"), None);
 
     let other = MockAgent::http(|_| Reply::text(200, "something else")).await;
     assert!(!metro::metro_running(other.port).await);
@@ -705,12 +707,12 @@ async fn sync_uploads_only_files_from_the_manifest() {
     })
     .await;
     let client = Client::new(agent.config());
-    let store = devbridge_core::ConfigStore::at(dir.path().join("client"));
-    let r = devbridge_core::sync::sync_project(
+    let store = simcast_core::ConfigStore::at(dir.path().join("client"));
+    let r = simcast_core::sync::sync_project(
         &client,
         &store,
         &project,
-        devbridge_core::sync::SyncOptions { cng: true },
+        simcast_core::sync::SyncOptions { cng: true },
         |_| {},
     )
     .await
@@ -753,7 +755,7 @@ fn fake_metro() -> u16 {
 
 #[tokio::test]
 async fn doctor_points_ehostunreach_at_local_network_and_timeouts_at_the_firewall() {
-    use devbridge_core::doctor::{doctor, DoctorOptions, Level};
+    use simcast_core::doctor::{doctor, DoctorOptions, Level};
     let metro = fake_metro();
     for (error, hint) in [
         (
@@ -766,14 +768,14 @@ async fn doctor_points_ehostunreach_at_local_network_and_timeouts_at_the_firewal
         ),
     ] {
         let agent = MockAgent::http(move |req| match req.path.split('?').next().unwrap() {
-            "/health" => Reply::json(200, json!({ "ok": true, "name": "devbridge-host", "version": VERSION, "protocol": 2, "platform": "darwin" })),
+            "/health" => Reply::json(200, json!({ "ok": true, "name": "simcast-host", "version": VERSION, "protocol": 2, "platform": "darwin" })),
             "/info" => Reply::json(200, json!({ "version": VERSION, "macos": "26.0", "arch": "arm64", "node": "v24", "memoryGB": 16, "freeMemoryGB": 4, "freeDiskGB": 100 })),
             "/probe" => Reply::json(200, json!({ "ok": false, "error": error })),
             _ => support::not_found(req),
         })
         .await;
         let dir = tempfile::tempdir().unwrap();
-        let store = devbridge_core::ConfigStore::at(dir.path().join("client"));
+        let store = simcast_core::ConfigStore::at(dir.path().join("client"));
         store.save(&agent.config()).unwrap();
         let report = doctor(
             &store,
@@ -804,17 +806,17 @@ async fn doctor_points_ehostunreach_at_local_network_and_timeouts_at_the_firewal
 // M3: pairing by code, own tokens, ensure_ready, unpair, 4001, direct mode
 // ---------------------------------------------------------------------------
 
-use devbridge_core::config::{ConfigStore, TokenKind};
-use devbridge_core::pairing::{ensure_ready, pair_with_code, unpair, CodePairRequest, Note};
-use devbridge_core::tunnel_files;
-use devbridge_core::types::WakeInfo;
+use simcast_core::config::{ConfigStore, TokenKind};
+use simcast_core::pairing::{ensure_ready, pair_with_code, unpair, CodePairRequest, Note};
+use simcast_core::tunnel_files;
+use simcast_core::types::WakeInfo;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 // When the mock Mac issued its tokens: now, so a fresh token is never already
 // due for rotation (a fixed date turned this into a time bomb after 30 days).
 static ISSUED_AT: std::sync::LazyLock<String> =
-    std::sync::LazyLock::new(|| devbridge_core::time::iso_string(std::time::SystemTime::now()));
+    std::sync::LazyLock::new(|| simcast_core::time::iso_string(std::time::SystemTime::now()));
 
 fn wake_info() -> WakeInfo {
     WakeInfo {
@@ -836,7 +838,7 @@ fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::
         let path = req.path.split('?').next().unwrap_or_default();
         match (req.method.as_str(), path) {
             ("GET", "/health") => {
-                let mut v = json!({ "ok": true, "name": "devbridge-host", "version": if m3 { "0.7.0" } else { "0.6.2" }, "platform": "darwin" });
+                let mut v = json!({ "ok": true, "name": "simcast-host", "version": if m3 { "0.7.0" } else { "0.6.2" }, "platform": "darwin" });
                 if let Some(p) = protocol {
                     v["protocol"] = json!(p);
                 }
@@ -862,7 +864,7 @@ fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::
                     ),
                     "333333" => Reply::json(
                         403,
-                        json!({ "code": "pairing-closed", "error": "Pairing isn't open on the Mac. Run devbridge-host pair on the Mac." }),
+                        json!({ "code": "pairing-closed", "error": "Pairing isn't open on the Mac. Run simcast-host pair on the Mac." }),
                     ),
                     "444444" if body["force"] != true => Reply::json(
                         409,
@@ -935,7 +937,7 @@ fn requests_to(agent: &MockAgent, method: &str, path: &str) -> Vec<support::Requ
         .collect()
 }
 
-/// `DEVBRIDGE_MDNS_TARGET` is process-wide: one test at a time.
+/// `SIMCAST_MDNS_TARGET` is process-wide: one test at a time.
 static DISCOVERY_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
@@ -970,10 +972,10 @@ async fn pair_with_code_saves_this_pcs_own_token() {
 
     // /health with the protocol header; the code as typed, with the client id.
     let health = &requests_to(&agent, "GET", "/health")[0];
-    assert_eq!(health.header("x-devbridge-protocol"), Some("2"));
+    assert_eq!(health.header("x-simcast-protocol"), Some("2"));
     let code = &requests_to(&agent, "POST", "/pair/code")[0];
     assert_eq!(code.json(), json!({ "code": "482 913", "force": false }));
-    assert_eq!(code.header("x-devbridge-client"), Some("kept-client-id-1"));
+    assert_eq!(code.header("x-simcast-client"), Some("kept-client-id-1"));
     // /info with the new token.
     let info = &requests_to(&agent, "GET", "/info")[0];
     assert_eq!(info.header("authorization"), Some("Bearer own-code-token"));
@@ -1003,7 +1005,7 @@ async fn pair_with_code_errors_keep_their_codes() {
     assert_eq!(e.code(), Some("pairing-closed"));
     assert_eq!(
         e.to_string(),
-        "Pairing isn't open on the Mac. Run devbridge-host pair on the Mac."
+        "Pairing isn't open on the Mac. Run simcast-host pair on the Mac."
     );
     let e = pair_with_code(&store, code_request(agent.port, "444444", false))
         .await
@@ -1025,17 +1027,17 @@ async fn pair_with_code_against_other_agents() {
     for (protocol, start) in [
         (
             Some(1),
-            "The Mac runs devbridge 0.6.2 (protocol 1). Update it on the Mac",
+            "The Mac runs simcast 0.6.2 (protocol 1). Update it on the Mac",
         ),
         (
             Some(0),
-            "The Mac runs devbridge 0.6.2 (protocol 0). Update it on the Mac",
+            "The Mac runs simcast 0.6.2 (protocol 0). Update it on the Mac",
         ),
         (
             None,
-            "The Mac runs devbridge 0.6.2 (protocol 0). Update it on the Mac",
+            "The Mac runs simcast 0.6.2 (protocol 0). Update it on the Mac",
         ),
-        (Some(3), "This PC runs devbridge"),
+        (Some(3), "This PC runs simcast"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
         let e = pair_with_code(&store, code_request(agent.port, "123456", false))
@@ -1121,7 +1123,7 @@ async fn ensure_ready_rotates_an_own_token_after_30_days_silently() {
     cfg.mac_name = Some("Studio".into());
     cfg.wake = Some(wake_info());
     let days_ago = |d: u64| {
-        devbridge_core::time::iso_string(
+        simcast_core::time::iso_string(
             std::time::SystemTime::now() - Duration::from_secs(d * 86_400),
         )
     };
@@ -1146,9 +1148,9 @@ async fn ensure_ready_rotates_an_own_token_after_30_days_silently() {
 #[tokio::test]
 async fn ensure_ready_refuses_other_protocols() {
     for (protocol, start) in [
-        (Some(1), "The Mac runs devbridge 0.6.2 (protocol 1)."),
-        (Some(0), "The Mac runs devbridge 0.6.2 (protocol 0)."),
-        (Some(3), "This PC runs devbridge"),
+        (Some(1), "The Mac runs simcast 0.6.2 (protocol 1)."),
+        (Some(0), "The Mac runs simcast 0.6.2 (protocol 0)."),
+        (Some(3), "This PC runs simcast"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
         let (_dir, store) = bare_pairing(&agent);
@@ -1184,14 +1186,12 @@ async fn ensure_ready_finds_a_mac_that_moved() {
         port: agent.port,
         addr: std::net::Ipv4Addr::LOCALHOST,
     });
-    std::env::set_var(devbridge_core::discovery::TARGET_ENV, &target);
+    std::env::set_var(simcast_core::discovery::TARGET_ENV, &target);
     let (_dir, store) = temp_store();
     let (_gone, gone_port) = support::silent_port();
     let mut cfg = support::config(gone_port);
     cfg.token_kind = Some(TokenKind::Pc);
-    cfg.token_issued_at = Some(devbridge_core::time::iso_string(
-        std::time::SystemTime::now(),
-    ));
+    cfg.token_issued_at = Some(simcast_core::time::iso_string(std::time::SystemTime::now()));
     cfg.agent_id = Some("mac-1".into());
     cfg.mac_name = Some("Studio".into());
     cfg.wake = Some(wake_info());
@@ -1221,14 +1221,12 @@ async fn ensure_ready_finds_a_mac_whose_old_address_refuses() {
         port: agent.port,
         addr: std::net::Ipv4Addr::LOCALHOST,
     });
-    std::env::set_var(devbridge_core::discovery::TARGET_ENV, &target);
+    std::env::set_var(simcast_core::discovery::TARGET_ENV, &target);
     let (_dir, store) = temp_store();
     let refused_port = closed_port();
     let mut cfg = support::config(refused_port);
     cfg.token_kind = Some(TokenKind::Pc);
-    cfg.token_issued_at = Some(devbridge_core::time::iso_string(
-        std::time::SystemTime::now(),
-    ));
+    cfg.token_issued_at = Some(simcast_core::time::iso_string(std::time::SystemTime::now()));
     cfg.agent_id = Some("mac-1".into());
     cfg.mac_name = Some("Studio".into());
     cfg.wake = Some(wake_info());
@@ -1261,14 +1259,12 @@ async fn ensure_ready_sends_no_wake_when_refused() {
         port: 9999,
         addr: std::net::Ipv4Addr::LOCALHOST,
     });
-    std::env::set_var(devbridge_core::discovery::TARGET_ENV, &target);
+    std::env::set_var(simcast_core::discovery::TARGET_ENV, &target);
     let (_dir, store) = temp_store();
     let refused_port = closed_port();
     let mut cfg = support::config(refused_port);
     cfg.token_kind = Some(TokenKind::Pc);
-    cfg.token_issued_at = Some(devbridge_core::time::iso_string(
-        std::time::SystemTime::now(),
-    ));
+    cfg.token_issued_at = Some(simcast_core::time::iso_string(std::time::SystemTime::now()));
     cfg.agent_id = Some("mac-1".into());
     cfg.mac_name = Some("Studio".into());
     cfg.wake = Some(WakeInfo {
@@ -1286,7 +1282,7 @@ async fn ensure_ready_sends_no_wake_when_refused() {
 
 /// The Mac "sleeps" through the first `/health` (it outlasts the 1.5 s
 /// timeout), then answers. The magic packet goes to a local UDP socket through
-/// `DEVBRIDGE_WAKE_TARGET`, never the LAN.
+/// `SIMCAST_WAKE_TARGET`, never the LAN.
 #[tokio::test]
 async fn ensure_ready_wakes_a_sleeping_mac() {
     let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1294,7 +1290,7 @@ async fn ensure_ready_wakes_a_sleeping_mac() {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     std::env::set_var(
-        devbridge_core::wake::TARGET_ENV,
+        simcast_core::wake::TARGET_ENV,
         listener.local_addr().unwrap().to_string(),
     );
     let asleep = Arc::new(AtomicUsize::new(0));
@@ -1311,9 +1307,7 @@ async fn ensure_ready_wakes_a_sleeping_mac() {
     let (_dir, store) = temp_store();
     let mut cfg = agent.config();
     cfg.token_kind = Some(TokenKind::Pc);
-    cfg.token_issued_at = Some(devbridge_core::time::iso_string(
-        std::time::SystemTime::now(),
-    ));
+    cfg.token_issued_at = Some(simcast_core::time::iso_string(std::time::SystemTime::now()));
     cfg.wake = Some(WakeInfo {
         mac: "02:00:00:00:00:01".into(),
         ..wake_info()
@@ -1345,10 +1339,10 @@ async fn unpair_tells_the_mac_and_forgets_it() {
     tunnel_files::add_port(
         &store,
         "mac-1",
-        devbridge_core::tunnel::PortSpec {
+        simcast_core::tunnel::PortSpec {
             port: 8081,
             pc_port: 8081,
-            name: devbridge_core::tunnel::PortName::Metro,
+            name: simcast_core::tunnel::PortName::Metro,
         },
     )
     .unwrap();
@@ -1387,22 +1381,22 @@ async fn unpair_tells_the_mac_and_forgets_it() {
 async fn close_4001_is_refused_with_the_unpaired_message() {
     let agent = MockAgent::session(|n| match n {
         0 => SessionPlan::Close(4001, String::new()),
-        1 => SessionPlan::Close(4001, "Unpaired by devbridge-host unpair.".into()),
+        1 => SessionPlan::Close(4001, "Unpaired by simcast-host unpair.".into()),
         _ => SessionPlan::Hello(
             hello(Some(2)),
             Then::CloseAfter(Duration::from_millis(300), 4001, String::new()),
         ),
     })
     .await;
-    let unpaired = "This PC was unpaired on the Mac. Pair again: devbridge pair";
+    let unpaired = "This PC was unpaired on the Mac. Pair again: simcast pair";
     let e = Session::hold(&agent.config()).await.err().unwrap();
     assert!(matches!(&e, Error::Refused(m) if m == unpaired), "{e:?}");
     let e = Session::hold(&agent.config()).await.err().unwrap();
-    assert_eq!(e.to_string(), "Unpaired by devbridge-host unpair.");
+    assert_eq!(e.to_string(), "Unpaired by simcast-host unpair.");
     // While online, with reconnects on: final, no retry.
     let s = Session::open(
         &agent.config(),
-        devbridge_core::session::Reconnect::Immediately,
+        simcast_core::session::Reconnect::Immediately,
     );
     let mut rx = s.watch();
     let state = tokio::time::timeout(
@@ -1425,7 +1419,7 @@ async fn direct_host_uses_the_address_the_mac_reaches() {
         (json!({ "ok": true, "status": 200, "body": "packager-status:running" }), None),
         (
             json!({ "ok": false, "error": "connect EHOSTUNREACH 127.0.0.1:8099" }),
-            Some("The Mac can't reach Metro at http://127.0.0.1:8099 (connect EHOSTUNREACH 127.0.0.1:8099).\n  macOS keeps the agent off your network. On the Mac, turn on node in\n  System Settings › Privacy & Security › Local Network, then run: devbridge-host install"),
+            Some("The Mac can't reach Metro at http://127.0.0.1:8099 (connect EHOSTUNREACH 127.0.0.1:8099).\n  macOS keeps the agent off your network. On the Mac, turn on node in\n  System Settings › Privacy & Security › Local Network, then run: simcast-host install"),
         ),
         (
             json!({ "ok": false, "error": "connect ETIMEDOUT 127.0.0.1:8099" }),

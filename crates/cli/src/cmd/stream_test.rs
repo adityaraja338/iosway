@@ -1,13 +1,13 @@
-//! `devbridge stream-test [-d <device>] [--seconds <n>]` (`streamTestCmd`).
+//! `simcast stream-test [-d <device>] [--seconds <n>]` (`streamTestCmd`).
 
 use std::time::{Duration, Instant};
 
-use devbridge_core::config::ConfigStore;
-use devbridge_core::doctor::js_number;
-use devbridge_core::mjpeg::{jpeg_size, JpegSize, PartParser};
-use devbridge_core::session::Session;
-use devbridge_core::types::StreamInfo;
-use devbridge_core::{Client, Error, Result};
+use simcast_core::config::ConfigStore;
+use simcast_core::doctor::js_number;
+use simcast_core::mjpeg::{jpeg_size, JpegSize, PartParser};
+use simcast_core::session::Session;
+use simcast_core::types::StreamInfo;
+use simcast_core::{Client, Error, Result};
 
 use crate::args::{self, value, Opt};
 use crate::out;
@@ -93,13 +93,13 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         println!(
             "{}",
             out::dim(
-                "  On the Mac, check ~/Library/Logs/devbridge-agent.log, and try a screenshot by hand:"
+                "  On the Mac, check ~/Library/Logs/simcast-host.log, and try a screenshot by hand:"
             )
         );
         println!(
             "{}",
             out::dim(format!(
-                "  xcrun simctl io {} screenshot --type=jpeg /tmp/devbridge-test.jpg",
+                "  xcrun simctl io {} screenshot --type=jpeg /tmp/simcast-test.jpg",
                 before.device.udid
             ))
         );
@@ -200,7 +200,7 @@ mod tests {
 
     fn part(body: &[u8]) -> Vec<u8> {
         let mut p = format!(
-            "--devbridgeframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+            "--simcastframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes();

@@ -1,5 +1,5 @@
 //! The PC-side tunnel files in the config folder, so the CLI and the background
-//! helper (`devbridge tunnel serve`) share one definition:
+//! helper (`simcast tunnel serve`) share one definition:
 //!
 //! - `tunnel.json` belongs to the CLI (`run ios`, `reverse`, `tunnel stop`):
 //!   `{ agentId, ports: [PortSpec], stop?: true }`. The helper reads it every
@@ -32,7 +32,7 @@ pub struct TunnelFile {
     pub agent_id: Option<String>,
     #[serde(default)]
     pub ports: Vec<PortSpec>,
-    /// Set by `devbridge tunnel stop`: the helper exits.
+    /// Set by `simcast tunnel stop`: the helper exits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop: bool,
 }
@@ -110,9 +110,9 @@ pub fn save_state(store: &ConfigStore, state: &TunnelStateFile) -> Result<()> {
     write_atomic(&state_file(store), &serde_json::to_string_pretty(state)?)
 }
 
-/// "At most 16 tunnel ports. Remove one first: devbridge reverse --remove <port>"
+/// "At most 16 tunnel ports. Remove one first: simcast reverse --remove <port>"
 pub fn too_many_ports() -> String {
-    format!("At most {MAX_PORTS} tunnel ports. Remove one first: devbridge reverse --remove <port>")
+    format!("At most {MAX_PORTS} tunnel ports. Remove one first: simcast reverse --remove <port>")
 }
 
 /// Adds or replaces (by `port`) a port for the Mac `agent_id`, after

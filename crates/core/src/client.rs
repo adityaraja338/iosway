@@ -212,8 +212,8 @@ impl Client {
     }
 
     /// `GET /health` of a Mac that isn't paired yet (a discovery candidate, or
-    /// `devbridge pair <ip>`): no token or client headers, but with
-    /// `x-devbridge-protocol`, so the answer has the protocol this PC and that
+    /// `simcast pair <ip>`): no token or client headers, but with
+    /// `x-simcast-protocol`, so the answer has the protocol this PC and that
     /// agent agree on. Connect failures and `timeout` as for any JSON call.
     pub async fn probe_health(host: &str, port: u16, timeout: Duration) -> Result<Health> {
         let http = reqwest::Client::builder()

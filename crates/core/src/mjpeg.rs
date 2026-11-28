@@ -1,5 +1,5 @@
 //! The agent's `multipart/x-mixed-replace` JPEG stream (`GET /stream`): each part
-//! is `--devbridgeframe\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n<N bytes>\r\n`.
+//! is `--simcastframe\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n<N bytes>\r\n`.
 
 use serde::Serialize;
 
@@ -96,7 +96,7 @@ mod tests {
 
     fn part(jpeg: &[u8]) -> Vec<u8> {
         let mut p = format!(
-            "--devbridgeframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+            "--simcastframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
             jpeg.len()
         )
         .into_bytes();
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn heads_without_length_and_junk() {
         let mut p = PartParser::new();
-        let mut data = b"--devbridgeframe\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
+        let mut data = b"--simcastframe\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
         data.extend(b"--x\r\nCONTENT-LENGTH:  3 \r\n\r\nabc\r\n");
         assert_eq!(p.push(&data), vec![b"abc".to_vec()]);
         // Over 64 KiB without a part head: dropped, then parsing goes on.

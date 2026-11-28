@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn pick_falls_back_to_jpeg() {
-        let dir = std::env::temp_dir().join(format!("devbridge-pick-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("simcast-pick-test-{}", std::process::id()));
         let err = pick_soft(|| None, || openh264::load(&dir, |_| Err("no network".into()))).err().expect("no decoder");
         assert_eq!(err, "libavcodec not found; openh264 download failed: no network");
     }
@@ -189,12 +189,12 @@ mod tests {
         }
     }
 
-    // Downloads Cisco's library: `cargo test -p devbridge-view -- --ignored`.
+    // Downloads Cisco's library: `cargo test -p simcast-view -- --ignored`.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore]
     fn openh264_decodes_sample() {
-        let dir = std::env::temp_dir().join("devbridge-openh264-test");
+        let dir = std::env::temp_dir().join("simcast-openh264-test");
         decodes_sample(openh264::load(&dir, openh264::fetch).unwrap());
     }
 }

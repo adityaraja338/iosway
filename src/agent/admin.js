@@ -1,5 +1,5 @@
 // The Mac-local admin API, /admin/* (docs/protocol.md, "Mac-local admin API";
-// not part of the client protocol). Used by `devbridge-host pair`, `pcs`,
+// not part of the client protocol). Used by `simcast-host pair`, `pcs`,
 // `unpair` while the agent runs.
 // - The socket must come from 127.0.0.1 or ::1 (else 403), and
 //   `authorization: Bearer <adminToken>` (agent.json) must match (else 401).

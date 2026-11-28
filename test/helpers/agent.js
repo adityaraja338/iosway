@@ -20,20 +20,20 @@ const fakesDir = path.join(testDir, 'fakes');
 http.globalAgent = new http.Agent({ keepAlive: false });
 
 // Options:
-// - env: more environment for the agent (DEVBRIDGE_PAIRING_MS, ...).
+// - env: more environment for the agent (SIMCAST_PAIRING_MS, ...).
 export async function startTestAgent({ env = {} } = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-test-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-test-'));
   const fakeLog = path.join(tmp, 'fake-calls.jsonl');
   // Must be set before the agent and client modules are imported: they read it once.
   Object.assign(process.env, {
-    DEVBRIDGE_HOME: path.join(tmp, 'agent'),
-    DEVBRIDGE_CLIENT_HOME: path.join(tmp, 'client'),
-    DEVBRIDGE_FAKE_TOOLS: fakesDir,
-    DEVBRIDGE_FAKE_LOG: fakeLog,
+    SIMCAST_HOME: path.join(tmp, 'agent'),
+    SIMCAST_CLIENT_HOME: path.join(tmp, 'client'),
+    SIMCAST_FAKE_TOOLS: fakesDir,
+    SIMCAST_FAKE_LOG: fakeLog,
     NO_COLOR: '1',
   });
-  delete process.env.DEVBRIDGE_PORT;
-  delete process.env.DEVBRIDGE_FAKE_FAIL;
+  delete process.env.SIMCAST_PORT;
+  delete process.env.SIMCAST_FAKE_FAIL;
   Object.assign(process.env, env);
   fs.writeFileSync(fakeLog, '');
   fs.mkdirSync(path.join(tmp, 'agent'), { recursive: true });
@@ -68,7 +68,7 @@ export async function startTestAgent({ env = {} } = {}) {
     client,
     agentHome: path.join(tmp, 'agent'),
     // Pairs a PC with a code and saves its config (the test client's
-    // config.json), as "devbridge pair" does.
+    // config.json), as "simcast pair" does.
     async pair({ clientId = client.config.newClientId(), force = false, name = 'PC-TEST' } = {}) {
       const r = await this.pairWithCode({ clientId, name, force });
       if (r.status !== 200) throw new Error(`pairing answered ${r.status}: ${JSON.stringify(r.body)}`);
@@ -85,7 +85,7 @@ export async function startTestAgent({ env = {} } = {}) {
     async pairWithCode({ clientId = client.config.newClientId(), name = 'PC-CODE', code, force } = {}) {
       if (code === undefined) code = (await this.admin('POST', '/admin/pairing', {})).body.code;
       const res = await api(port, 'POST', '/pair/code', {
-        headers: { 'x-devbridge-client': clientId, 'x-devbridge-client-name': name, 'x-devbridge-protocol': '2' },
+        headers: { 'x-simcast-client': clientId, 'x-simcast-client-name': name, 'x-simcast-protocol': '2' },
         json: force === undefined ? { code } : { code, force },
       });
       const cfg = { host: '127.0.0.1', port, token: res.body.token || null, clientId, name };
@@ -123,9 +123,9 @@ export async function startTestAgent({ env = {} } = {}) {
 export function pcHeaders(cfg, protocol = '2') {
   return {
     authorization: `Bearer ${cfg.token}`,
-    'x-devbridge-client': cfg.clientId,
-    'x-devbridge-client-name': cfg.name || 'TEST-PC',
-    ...(protocol ? { 'x-devbridge-protocol': String(protocol) } : {}),
+    'x-simcast-client': cfg.clientId,
+    'x-simcast-client-name': cfg.name || 'TEST-PC',
+    ...(protocol ? { 'x-simcast-protocol': String(protocol) } : {}),
   };
 }
 

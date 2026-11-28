@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# devbridge host installer: makes this Mac a devbridge host.
+# simcast host installer: makes this Mac a simcast host.
 #
-#   curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash
+#   curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash
 #
 # Installs Node.js if it's missing (with Homebrew when you have it, else the
 # official installer from nodejs.org: one admin password prompt), then
-# `npm i -g devbridge-host`, runs `devbridge-host setup` (which also starts the
+# `npm i -g simcast-host`, runs `simcast-host setup` (which also starts the
 # agent at every login) and shows a pairing code for your computer. Safe to run again.
 #
 # Options:
 #   --dry-run           print the steps, change nothing
 # Environment:
-#   DEVBRIDGE_NODE_MAJOR  Node.js major to install when missing (default 24, an LTS)
-#   DEVBRIDGE_NO_SETUP    set to 1 to skip `devbridge-host setup`
-#   DEVBRIDGE_NO_BREW     set to 1 to ignore Homebrew (Node then comes from nodejs.org)
-#   DEVBRIDGE_PACKAGE     what npm installs (default devbridge-host; CI passes a packed .tgz)
+#   SIMCAST_NODE_MAJOR  Node.js major to install when missing (default 24, an LTS)
+#   SIMCAST_NO_SETUP    set to 1 to skip `simcast-host setup`
+#   SIMCAST_NO_BREW     set to 1 to ignore Homebrew (Node then comes from nodejs.org)
+#   SIMCAST_PACKAGE     what npm installs (default simcast-host; CI passes a packed .tgz)
 set -euo pipefail
 
-NODE_MAJOR="${DEVBRIDGE_NODE_MAJOR:-24}"
-PACKAGE="${DEVBRIDGE_PACKAGE:-devbridge-host}"
+NODE_MAJOR="${SIMCAST_NODE_MAJOR:-24}"
+PACKAGE="${SIMCAST_PACKAGE:-simcast-host}"
 MIN_NODE=20
 DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
@@ -41,7 +41,7 @@ run()  { if [ "$DRY_RUN" = 1 ]; then printf '  $ %s\n' "$*"; else "$@"; fi; }
 have_tty() { [ "$DRY_RUN" = 0 ] && (exec </dev/tty) 2>/dev/null; }
 
 load_brew() {
-  [ "${DEVBRIDGE_NO_BREW:-}" = "1" ] && return 1
+  [ "${SIMCAST_NO_BREW:-}" = "1" ] && return 1
   local b
   for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
     if [ -x "$b" ]; then
@@ -86,7 +86,7 @@ install_node_pkg() {
 
 main() {
   if [ "$DRY_RUN" = 0 ]; then
-    [ "$(uname -s)" = "Darwin" ] || die "The devbridge host runs on macOS only. On your Windows or Linux machine, install the devbridge client instead."
+    [ "$(uname -s)" = "Darwin" ] || die "The simcast host runs on macOS only. On your Windows or Linux machine, install the simcast client instead."
     [ "$(id -u)" -ne 0 ] || die "Don't run this as root or with sudo. Run it as your normal user; it asks for your password when it needs to."
   fi
 
@@ -95,8 +95,8 @@ main() {
   if node_ok; then
     ok "Node.js $(node --version) is installed"
   else
-    echo "Installing Node.js (devbridge-host needs Node $MIN_NODE or later)"
-    if [ "${DEVBRIDGE_NO_BREW:-}" != "1" ] && command -v brew >/dev/null 2>&1; then
+    echo "Installing Node.js (simcast-host needs Node $MIN_NODE or later)"
+    if [ "${SIMCAST_NO_BREW:-}" != "1" ] && command -v brew >/dev/null 2>&1; then
       run brew install node </dev/null
     else
       install_node_pkg
@@ -104,32 +104,32 @@ main() {
     [ "$DRY_RUN" = 1 ] || node_ok || die "Node.js was installed but isn't on PATH. Open a new terminal and run this again."
   fi
 
-  step "devbridge-host"
+  step "simcast-host"
   # The .pkg's global folder (/usr/local) belongs to root; Homebrew's is yours.
   if [ "$DRY_RUN" = 0 ] && [ ! -w "$(npm prefix -g)/lib" ]; then
     run sudo npm i -g "$PACKAGE"
   else
     run npm i -g "$PACKAGE"
   fi
-  [ "$DRY_RUN" = 1 ] || command -v devbridge-host >/dev/null 2>&1 || die "devbridge-host isn't on PATH after installing. Check: npm prefix -g"
+  [ "$DRY_RUN" = 1 ] || command -v simcast-host >/dev/null 2>&1 || die "simcast-host isn't on PATH after installing. Check: npm prefix -g"
 
-  if [ "${DEVBRIDGE_NO_SETUP:-}" = "1" ]; then
-    step "Setup (skipped: DEVBRIDGE_NO_SETUP=1)"
+  if [ "${SIMCAST_NO_SETUP:-}" = "1" ]; then
+    step "Setup (skipped: SIMCAST_NO_SETUP=1)"
   else
-    step "Setting up this Mac (devbridge-host setup)"
+    step "Setting up this Mac (simcast-host setup)"
     local code=0
     if have_tty; then
-      devbridge-host setup </dev/tty || code=$?
+      simcast-host setup </dev/tty || code=$?
     else
-      [ "$DRY_RUN" = 1 ] || warn "No terminal for questions, so setup only checks. Run 'devbridge-host setup' yourself later."
-      run devbridge-host setup </dev/null || code=$?
+      [ "$DRY_RUN" = 1 ] || warn "No terminal for questions, so setup only checks. Run 'simcast-host setup' yourself later."
+      run simcast-host setup </dev/null || code=$?
     fi
     [ "$DRY_RUN" = 1 ] && code=-1
     case "$code" in
       -1) ;;
       0) ok "This Mac is ready" ;;
-      2) warn "Setup needs you to finish some steps (see above). Run 'devbridge-host setup' again afterwards." ;;
-      *) warn "Some setup steps failed (see above). Run 'devbridge-host setup' again, or 'devbridge-host doctor' for details." ;;
+      2) warn "Setup needs you to finish some steps (see above). Run 'simcast-host setup' again afterwards." ;;
+      *) warn "Some setup steps failed (see above). Run 'simcast-host setup' again, or 'simcast-host doctor' for details." ;;
     esac
   fi
 
@@ -137,12 +137,12 @@ main() {
   # `pair` waits until a PC pairs, so it only runs where someone can type the
   # code and stop it (not under CI, or `curl | bash` without a terminal).
   if have_tty; then
-    echo "Type the code below into 'devbridge pair' on your PC. Ctrl+C stops waiting; pair later with 'devbridge-host pair'."
-    devbridge-host pair </dev/tty || true
+    echo "Type the code below into 'simcast pair' on your PC. Ctrl+C stops waiting; pair later with 'simcast-host pair'."
+    simcast-host pair </dev/tty || true
   elif [ "$DRY_RUN" = 1 ]; then
-    run devbridge-host pair
+    run simcast-host pair
   else
-    echo "No terminal here, so no pairing code now. To pair your PC, run 'devbridge-host pair' on this Mac, then 'devbridge pair' on the PC."
+    echo "No terminal here, so no pairing code now. To pair your PC, run 'simcast-host pair' on this Mac, then 'simcast pair' on the PC."
   fi
 }
 

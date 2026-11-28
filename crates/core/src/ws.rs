@@ -25,9 +25,9 @@ pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(3000);
 /// For the TCP connect, the WebSocket handshake and the hello.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000);
 
-/// "The Mac runs an older devbridge agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash"
+/// "The Mac runs an older simcast agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash"
 /// (a 404 on the upgrade: an agent from before WebSockets).
-pub const OLDER_AGENT: &str = "The Mac runs an older devbridge agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash";
+pub const OLDER_AGENT: &str = "The Mac runs an older simcast agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash";
 
 /// Close code: this PC was unpaired on the Mac, or its token was revoked. Final:
 /// stop and show the reason (default [`UNPAIRED_REASON`]).
@@ -41,7 +41,7 @@ pub const CLOSE_REPLACED: u16 = 4009;
 pub const CLOSE_GOING_AWAY: u16 = 1001;
 
 /// The reason shown for [`CLOSE_UNPAIRED`] when the close frame has none.
-pub const UNPAIRED_REASON: &str = "This PC was unpaired on the Mac. Pair again: devbridge pair";
+pub const UNPAIRED_REASON: &str = "This PC was unpaired on the Mac. Pair again: simcast pair";
 
 const NO_ANSWER: &str = "no answer; is the Mac awake and on this network?";
 
@@ -56,7 +56,7 @@ pub enum ConnectError {
     /// - handshake timeout: "no answer"
     /// - anything else: the error's text
     Unreachable(String),
-    /// 401 or 403 on the upgrade: the `x-devbridge-error` header, percent-decoded
+    /// 401 or 403 on the upgrade: the `x-simcast-error` header, percent-decoded
     /// ([`decode`]), else "The Mac answered HTTP {status}."
     Refused(String),
     /// 404: [`OLDER_AGENT`]; any other status: the header or "The Mac answered HTTP {status}.";
@@ -98,7 +98,7 @@ pub async fn connect_ws(cfg: &Config, path: &str) -> Result<Ws, ConnectError> {
             let status = resp.status().as_u16();
             let msg = resp
                 .headers()
-                .get("x-devbridge-error")
+                .get("x-simcast-error")
                 .and_then(|v| v.to_str().ok())
                 .map(decode)
                 .filter(|m| !m.is_empty())
@@ -265,7 +265,7 @@ pub fn encode(s: &str) -> String {
 }
 
 /// Percent-decodes (lossy UTF-8), leaving bad escapes as they are:
-/// "100%" stays "100%". For the `x-devbridge-error` header.
+/// "100%" stays "100%". For the `x-simcast-error` header.
 pub fn decode(s: &str) -> String {
     let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     let bytes = s.as_bytes();

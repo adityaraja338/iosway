@@ -1,13 +1,13 @@
 [package]
-name = "devbridge-core"
+name = "simcast-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The devbridge client: pairing, sync, run, sessions and simulator calls to the Mac agent"
+description = "The simcast client: pairing, sync, run, sessions and simulator calls to the Mac agent"
 
 [lib]
-name = "devbridge_core"
+name = "simcast_core"
 path = "src/lib.rs"
 
 # No Windows-only crates here: the core builds and tests on Linux too.

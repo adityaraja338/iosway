@@ -4,7 +4,7 @@
 //! Node side is `scripts/client-golden.mjs`, which imports `src/client/sync.js`.
 //!
 //! Needs `node` and the repo's `node_modules` (`npm ci`). Without them the tests
-//! skip with a message, unless `DEVBRIDGE_E2E=1`, when they fail.
+//! skip with a message, unless `SIMCAST_E2E=1`, when they fail.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -12,18 +12,18 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use devbridge_core::sync::hash::{self, mtime_ms, HashCache};
-use devbridge_core::sync::ignore::{Glob, Ignore};
-use devbridge_core::sync::{detect_cng, find_project_root, project_id, upload, walk};
-use devbridge_core::{ConfigStore, PROTOCOL, VERSION};
 use serde_json::Value;
+use simcast_core::sync::hash::{self, mtime_ms, HashCache};
+use simcast_core::sync::ignore::{Glob, Ignore};
+use simcast_core::sync::{detect_cng, find_project_root, project_id, upload, walk};
+use simcast_core::{ConfigStore, PROTOCOL, VERSION};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// The repo root when node and `node_modules` are there; otherwise None after
-/// saying why (or a panic under `DEVBRIDGE_E2E=1`).
+/// saying why (or a panic under `SIMCAST_E2E=1`).
 fn node_ready() -> Option<PathBuf> {
     let repo = repo();
     let node = Command::new("node")
@@ -40,7 +40,7 @@ fn node_ready() -> Option<PathBuf> {
     };
     match why {
         None => Some(repo),
-        Some(why) if std::env::var("DEVBRIDGE_E2E").as_deref() == Ok("1") => {
+        Some(why) if std::env::var("SIMCAST_E2E").as_deref() == Ok("1") => {
             panic!("golden tests need node and node_modules: {why}")
         }
         Some(why) => {
@@ -99,7 +99,7 @@ fn noise(len: usize) -> Vec<u8> {
         .collect()
 }
 
-const DEVBRIDGEIGNORE: &str = "\u{feff}bom-rule.txt\r\n\
+const SIMCASTIGNORE: &str = "\u{feff}bom-rule.txt\r\n\
 # comment line\r\n\
 \r\n\
    \r\n\
@@ -131,7 +131,7 @@ fn build_project(root: &Path, native: bool) {
             "node_modules\r\n  /ios/  \r\n"
         },
     );
-    write(root, ".devbridgeignore", DEVBRIDGEIGNORE);
+    write(root, ".simcastignore", SIMCASTIGNORE);
     // Built-in names, at the root and nested.
     for dir in ["", "src/", "src/deep/"] {
         for name in [
@@ -154,7 +154,7 @@ fn build_project(root: &Path, native: bool) {
             write(root, &format!("{dir}{name}"), name);
         }
     }
-    // .devbridgeignore rules, each with a near miss that is kept.
+    // .simcastignore rules, each with a near miss that is kept.
     for rel in [
         "bom-rule.txt",
         "src/bom-rule.txt",
@@ -334,7 +334,7 @@ async fn check_project(repo: &Path, home: &Path, root: &Path, native: bool) {
         "hard.tsx",
         "with space.txt",
         "README.MD",
-        ".devbridgeignore",
+        ".simcastignore",
     ] {
         assert!(files.contains_key(kept), "{kept} should be synced");
     }

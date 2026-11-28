@@ -35,7 +35,7 @@ use super::video;
 use crate::core::video::{Overlay, Stats, Toast, VideoCmd, VideoEvent};
 use super::MAIN_CLASS;
 
-pub const VIDEO_CLASS: PCWSTR = w!("DevbridgeVideo");
+pub const VIDEO_CLASS: PCWSTR = w!("SimcastVideo");
 const ID_DEVICE: i32 = 100;
 const ID_HOME: i32 = 101;
 const ID_DARK: i32 = 102;
@@ -248,7 +248,7 @@ impl Viewer {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             MAIN_CLASS,
-            w!("devbridge"),
+            w!("simcast"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -595,8 +595,8 @@ impl Viewer {
 
     unsafe fn update_title(&self, sh: &Shared) {
         let title = match &self.udid {
-            Some(_) => format!("{} — devbridge", self.device_name(sh)),
-            None => "devbridge".to_string(),
+            Some(_) => format!("{} — simcast", self.device_name(sh)),
+            None => "simcast".to_string(),
         };
         let _ = SetWindowTextW(self.hwnd, &HSTRING::from(title));
         self.sync_picker();
@@ -870,7 +870,7 @@ impl Viewer {
         let _ = SetFocus(self.video);
     }
 
-    // A later `devbridge view` for this window: keep the connection and a working
+    // A later `simcast view` for this window: keep the connection and a working
     // stream; restart the stream only for a new quality or to retry live view.
     pub fn refresh(&mut self, quality: Option<&str>) {
         if let Some(q) = quality {

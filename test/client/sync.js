@@ -37,7 +37,7 @@ export function makeIgnore(root, { cng }) {
   const atRoot = new Set(IGNORE_AT_ROOT);
   if (cng) atRoot.add('ios');
   const patterns = [];
-  const file = path.join(root, '.devbridgeignore');
+  const file = path.join(root, '.simcastignore');
   if (fs.existsSync(file)) {
     for (const raw of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
       const line = raw.trim();

@@ -1,12 +1,12 @@
-//! `devbridge logs [--all] [-d <device>]` (`logsCmd`).
+//! `simcast logs [--all] [-d <device>]` (`logsCmd`).
 
 use std::io::Write;
 
-use devbridge_core::config::ConfigStore;
-use devbridge_core::session::Session;
-use devbridge_core::sync::{find_project_root, project_id};
-use devbridge_core::types::LogsQuery;
-use devbridge_core::{Client, Result};
+use simcast_core::config::ConfigStore;
+use simcast_core::session::Session;
+use simcast_core::sync::{find_project_root, project_id};
+use simcast_core::types::LogsQuery;
+use simcast_core::{Client, Result};
 
 use crate::args::{self, flag, value, Opt};
 

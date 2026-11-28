@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devbridge-foundations-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-foundations-'));
 const fakes = path.join(tmp, 'fakes');
 const home = path.join(tmp, 'agent');
 const bin = path.join(tmp, 'bin');
@@ -36,10 +36,10 @@ before(async () => {
   fs.writeFileSync(path.join(home, 'agent.json'), JSON.stringify({ port: 1, extraPath: ['/x/c', '/x/b'] }));
   // Modules read these once at import.
   Object.assign(process.env, {
-    DEVBRIDGE_HOME: home,
-    DEVBRIDGE_FAKE_TOOLS: fakes,
-    DEVBRIDGE_LOG_FILE: path.join(tmp, 'agent.log'),
-    DEVBRIDGE_EXTRA_PATH: ['/x/a', '/x/b', '', '/x/a'].join(D),
+    SIMCAST_HOME: home,
+    SIMCAST_FAKE_TOOLS: fakes,
+    SIMCAST_LOG_FILE: path.join(tmp, 'agent.log'),
+    SIMCAST_EXTRA_PATH: ['/x/a', '/x/b', '', '/x/a'].join(D),
   });
   exec = await import('../src/agent/exec.js');
   paths = await import('../src/agent/paths.js');
@@ -97,17 +97,17 @@ test('agentEnv parses agent.json again only when its mtime changes', () => {
 test('which finds a fake, a real executable on PATH, and null for a missing tool', () => {
   assert.equal(exec.which('recorder'), path.join(fakes, 'recorder.js'));
   assert.equal(exec.which('/some/dir/recorder'), path.join(fakes, 'recorder.js'), 'fakes match on basename');
-  assert.equal(exec.which('devbridge-no-such-tool'), null);
+  assert.equal(exec.which('simcast-no-such-tool'), null);
   assert.equal(exec.which(''), null);
 
-  const saved = process.env.DEVBRIDGE_EXTRA_PATH;
-  process.env.DEVBRIDGE_EXTRA_PATH = bin;
+  const saved = process.env.SIMCAST_EXTRA_PATH;
+  process.env.SIMCAST_EXTRA_PATH = bin;
   try {
     assert.equal(exec.which('plaintool'), path.join(bin, 'plaintool'));
     assert.equal(exec.which(path.join(bin, 'plaintool')), path.join(bin, 'plaintool'));
     assert.equal(exec.which(path.join(bin, 'nothing-here')), null);
   } finally {
-    process.env.DEVBRIDGE_EXTRA_PATH = saved;
+    process.env.SIMCAST_EXTRA_PATH = saved;
   }
 });
 
@@ -127,7 +127,7 @@ test('runInteractive resolves with the exit code and passes env and cwd', async 
   assert.deepEqual(rec.args, ['--x']);
   assert.equal(rec.env, 'yes');
   assert.equal(await exec.runInteractive('broken', []), 3);
-  await assert.rejects(exec.runInteractive('devbridge-no-such-tool', []), { code: 'ENOENT' });
+  await assert.rejects(exec.runInteractive('simcast-no-such-tool', []), { code: 'ENOENT' });
 });
 
 test('run() still goes through the fakes', async () => {
@@ -140,7 +140,7 @@ test('paths honour the env overrides', () => {
   assert.equal(paths.LOG_FILE, path.join(tmp, 'agent.log'));
   assert.equal(paths.STATUS_FILE, path.join(home, 'agent-status.json'));
   assert.equal(paths.LAUNCH_AGENTS_DIR, path.join(os.homedir(), 'Library', 'LaunchAgents'));
-  assert.equal(paths.AGENT_LABEL, 'com.devbridge.agent');
+  assert.equal(paths.AGENT_LABEL, 'com.simcast.host');
   assert.equal(typeof paths.uid(), 'number');
   if (!process.getuid) assert.equal(paths.uid(), 501);
   assert.equal(paths.isMac(), true, 'fakes on counts as macOS');
@@ -179,22 +179,22 @@ test('writeStatus { now } writes at once and { replace } drops the old fields', 
   runtime.clearStatus();
 });
 
-test('agentPort: live status, then a valid DEVBRIDGE_PORT, then agent.json, then the default', () => {
-  const saved = process.env.DEVBRIDGE_PORT;
+test('agentPort: live status, then a valid SIMCAST_PORT, then agent.json, then the default', () => {
+  const saved = process.env.SIMCAST_PORT;
   try {
-    delete process.env.DEVBRIDGE_PORT;
+    delete process.env.SIMCAST_PORT;
     assert.equal(runtime.agentPort({ pid: process.pid, port: 4321 }), 4321);
     assert.equal(runtime.agentPort({ pid: process.pid, port: 'nope' }), 1, 'agent.json port 1');
-    process.env.DEVBRIDGE_PORT = 'abc';
-    assert.equal(runtime.agentPort(null), 1, 'an invalid DEVBRIDGE_PORT is skipped');
-    process.env.DEVBRIDGE_PORT = '5555';
+    process.env.SIMCAST_PORT = 'abc';
+    assert.equal(runtime.agentPort(null), 1, 'an invalid SIMCAST_PORT is skipped');
+    process.env.SIMCAST_PORT = '5555';
     assert.equal(runtime.agentPort({ pid: 0, port: 4321 }), 5555, 'a dead agent\'s port is skipped');
-    delete process.env.DEVBRIDGE_PORT;
+    delete process.env.SIMCAST_PORT;
     fs.rmSync(path.join(home, 'agent.json'));
     assert.equal(runtime.agentPort(null), 7878);
   } finally {
-    if (saved === undefined) delete process.env.DEVBRIDGE_PORT;
-    else process.env.DEVBRIDGE_PORT = saved;
+    if (saved === undefined) delete process.env.SIMCAST_PORT;
+    else process.env.SIMCAST_PORT = saved;
     writeConfig(['/x/c', '/x/b']);
   }
 });
@@ -211,7 +211,7 @@ test('macinfo probes return trimmed output or null', async () => {
   assert.equal(await macinfo.xcodeVersion(), 'Xcode 26.0');
   assert.equal(await macinfo.probe('xcodebuild', ['-version']), 'Xcode 26.0\nBuild version 17A324');
   assert.equal(await macinfo.probe('broken'), null);
-  assert.equal(await macinfo.probe('devbridge-no-such-tool'), null);
+  assert.equal(await macinfo.probe('simcast-no-such-tool'), null);
   const gb = await macinfo.freeDiskGB();
   assert.ok(gb === null || Number.isInteger(gb));
 });

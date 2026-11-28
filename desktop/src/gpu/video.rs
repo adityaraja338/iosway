@@ -18,7 +18,7 @@ pub type Slot = Arc<Mutex<Option<(u64, Frame)>>>;
 pub fn spawn(win: u32, window: Arc<Window>, slot: Slot, stats: Arc<Stats>, ui: UiSink) -> Sender<VideoCmd> {
     let (tx, rx) = channel();
     std::thread::Builder::new()
-        .name(format!("devbridge-video-{win}"))
+        .name(format!("simcast-video-{win}"))
         .spawn(move || {
             let mut gen = 0;
             let mut decoder: Option<Box<dyn Decoder>> = None;

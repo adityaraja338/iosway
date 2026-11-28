@@ -1,6 +1,6 @@
-//! `devbridge pair` (docs/plans/m3-connect.md section 5):
+//! `simcast pair` (docs/plans/m3-connect.md section 5):
 //! - `pair`: finds the Macs on this network (Bonjour), then asks for the code
-//!   that `devbridge-host pair` shows on the Mac
+//!   that `simcast-host pair` shows on the Mac
 //! - `pair <mac-ip>`: the same without discovery
 //! - `pair --force` with no address while paired: takes the Mac over with this
 //!   PC's own token, no code needed
@@ -11,29 +11,29 @@
 use std::io::IsTerminal;
 use std::time::Duration;
 
-use devbridge_core::config::ConfigStore;
-use devbridge_core::discovery::{self, FoundMac};
-use devbridge_core::doctor::js_number;
-use devbridge_core::pairing::{self, CodePairRequest, PairOutcome};
-use devbridge_core::types::Info;
-use devbridge_core::version::protocol_problem;
-use devbridge_core::{Client, Config, Error, Result, DEFAULT_PORT};
+use simcast_core::config::ConfigStore;
+use simcast_core::discovery::{self, FoundMac};
+use simcast_core::doctor::js_number;
+use simcast_core::pairing::{self, CodePairRequest, PairOutcome};
+use simcast_core::types::Info;
+use simcast_core::version::protocol_problem;
+use simcast_core::{Client, Config, Error, Result, DEFAULT_PORT};
 
 use crate::args::{self, flag, value, Opt};
 use crate::out;
 
 const SPEC: &[Opt] = &[value("port"), value("code"), flag("force")];
 
-const USAGE: &str = "Usage: devbridge pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]";
+const USAGE: &str = "Usage: simcast pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]";
 
-const NO_TERMINAL: &str = "There's no terminal to type the code in. Give it with --code: devbridge pair [<mac-ip>] --code <digits>";
+const NO_TERMINAL: &str = "There's no terminal to type the code in. Give it with --code: simcast pair [<mac-ip>] --code <digits>";
 
-const SEVERAL: &str = "There are several Macs and no terminal to pick one in. Give its address: devbridge pair <mac-ip> --code <digits>";
+const SEVERAL: &str = "There are several Macs and no terminal to pick one in. Give its address: simcast pair <mac-ip> --code <digits>";
 
-const LOCKED: &str = "Too many wrong codes, so the Mac closed pairing. Run devbridge-host pair on the Mac for a new code.";
+const LOCKED: &str = "Too many wrong codes, so the Mac closed pairing. Run simcast-host pair on the Mac for a new code.";
 
 const CLOSED: &str =
-    "Pairing isn't open on the Mac (a code lasts 2 minutes). Run devbridge-host pair on the Mac.";
+    "Pairing isn't open on the Mac (a code lasts 2 minutes). Run simcast-host pair on the Mac.";
 
 /// What the command line asks for: `pair [<ip>]` with a code; `host` None
 /// means discovery.
@@ -57,7 +57,7 @@ fn plan(args: &[String]) -> Result<Plan> {
         None => None,
         Some(c) => Some(clean_code(c).ok_or_else(|| {
             Error::Usage(format!(
-                "\"{c}\" isn't a pairing code. Use the 6 digits devbridge-host pair shows on the Mac."
+                "\"{c}\" isn't a pairing code. Use the 6 digits simcast-host pair shows on the Mac."
             ))
         })?),
     };
@@ -131,15 +131,15 @@ async fn check_mac(host: &str, port: u16) -> Result<()> {
 fn no_host_found_lines(macos: bool) -> Vec<String> {
     let mut lines: Vec<String> = [
         "✗ No Mac found on this network.",
-        "  On the Mac, install devbridge-host with one line:",
-        "    curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash",
-        "  Already installed? Check it runs (devbridge-host status) and that both machines are on the same network.",
-        "  Or pair by address: devbridge pair <mac-ip>",
+        "  On the Mac, install simcast-host with one line:",
+        "    curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash",
+        "  Already installed? Check it runs (simcast-host status) and that both machines are on the same network.",
+        "  Or pair by address: simcast pair <mac-ip>",
     ]
     .map(String::from)
     .to_vec();
     if macos {
-        lines.push("  On this Mac, allow your terminal in System Settings › Privacy & Security › Local Network, then run devbridge pair again.".into());
+        lines.push("  On this Mac, allow your terminal in System Settings › Privacy & Security › Local Network, then run simcast pair again.".into());
     }
     lines
 }
@@ -213,7 +213,7 @@ fn ask_code() -> Option<String> {
         }
         println!(
             "{}",
-            out::dim("  Type the 6 digits devbridge-host pair shows on the Mac.")
+            out::dim("  Type the 6 digits simcast-host pair shows on the Mac.")
         );
     }
 }
@@ -236,7 +236,7 @@ async fn with_code(
     let interactive = given.is_none();
     let mut next = given;
     if interactive {
-        println!("On the Mac, run devbridge-host pair and type the code it shows.");
+        println!("On the Mac, run simcast-host pair and type the code it shows.");
     }
     loop {
         let code = match next.take() {
@@ -387,10 +387,10 @@ mod tests {
             no_host_found_lines(false),
             vec![
                 "✗ No Mac found on this network.",
-                "  On the Mac, install devbridge-host with one line:",
-                "    curl -fsSL https://github.com/adityaraja338/devbridge/releases/latest/download/install-host.sh | bash",
-                "  Already installed? Check it runs (devbridge-host status) and that both machines are on the same network.",
-                "  Or pair by address: devbridge pair <mac-ip>",
+                "  On the Mac, install simcast-host with one line:",
+                "    curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash",
+                "  Already installed? Check it runs (simcast-host status) and that both machines are on the same network.",
+                "  Or pair by address: simcast pair <mac-ip>",
             ]
         );
         let mac = no_host_found_lines(true);
@@ -442,7 +442,7 @@ mod tests {
         );
         assert_eq!(
             plan_of(&["--code", "12345"]).unwrap_err().to_string(),
-            "\"12345\" isn't a pairing code. Use the 6 digits devbridge-host pair shows on the Mac."
+            "\"12345\" isn't a pairing code. Use the 6 digits simcast-host pair shows on the Mac."
         );
     }
 
@@ -466,7 +466,7 @@ mod tests {
             host: ip.parse().unwrap(),
             port: 7878,
             protocol: 2,
-            version: "0.8.0".into(),
+            version: "0.9.0".into(),
         };
         let found = [
             mac("a", "Studio", "192.168.1.20"),
@@ -484,12 +484,12 @@ mod tests {
     #[test]
     fn success_lines() {
         let info: Info = serde_json::from_value(serde_json::json!({
-            "version": "0.8.0", "macos": "26.0", "xcode": null, "memoryGB": 16
+            "version": "0.9.0", "macos": "26.0", "xcode": null, "memoryGB": 16
         }))
         .unwrap();
         let mut o = PairOutcome {
             host: "h".into(),
-            agent_version: "0.8.0".into(),
+            agent_version: "0.9.0".into(),
             previous: None,
             info,
             file: "x".into(),
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(
             outcome_lines(&o),
             [
-                "Paired with h (agent 0.8.0).",
+                "Paired with h (agent 0.9.0).",
                 "",
                 "  macOS 26.0, Xcode not found, 16 GB RAM",
                 "  Saved to x"
@@ -513,7 +513,7 @@ mod tests {
         assert_eq!(
             outcome_lines(&o),
             [
-                "Paired with Studio at h (agent 0.8.0).",
+                "Paired with Studio at h (agent 0.9.0).",
                 "  The Mac was paired with PC-2, which is now disconnected.",
                 "  macOS 26.0, Xcode 26.0, 7.5 GB RAM",
                 "  Saved to x"

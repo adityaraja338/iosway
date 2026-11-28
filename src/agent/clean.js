@@ -1,4 +1,4 @@
-// `devbridge-host clean`: frees disk space the agent's caches use.
+// `simcast-host clean`: frees disk space the agent's caches use.
 // planClean() lists what could go, applyClean() deletes it, cleanCmd() is the
 // command (prints the plan, asks, refuses while the agent is busy).
 //
@@ -266,7 +266,7 @@ function printPlan(items, opts) {
   console.log(`Total: ${formatBytes(items.reduce((s, i) => s + i.bytes, 0))}`);
 }
 
-const USAGE = `Usage: devbridge-host clean [--yes] [--dry-run] [--keep-builds N] [--idle-days N]
+const USAGE = `Usage: simcast-host clean [--yes] [--dry-run] [--keep-builds N] [--idle-days N]
                              [--projects] [--xcode-derived-data] [--force] [--json]
 
 Frees disk space: old builds (keeps the newest ${DEFAULTS.keepBuilds} per project), DerivedData of
@@ -318,7 +318,7 @@ function ask(question) {
   });
 }
 
-const isTTY = () => process.env.DEVBRIDGE_ASSUME_TTY === '1' || Boolean(process.stdin.isTTY && process.stdout.isTTY);
+const isTTY = () => process.env.SIMCAST_ASSUME_TTY === '1' || Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
 // What the running agent is busy with (a sync or build), or null. A busy flag
 // left by a dead agent doesn't count.
@@ -340,7 +340,7 @@ export async function cleanCmd(args = [], hooks = {}) {
     return 0;
   }
   if (uid() === 0) {
-    console.error("Don't run devbridge-host clean as root (sudo). Run it as your own user.");
+    console.error("Don't run simcast-host clean as root (sudo). Run it as your own user.");
     return 1;
   }
   const busyAtStart = agentBusy();

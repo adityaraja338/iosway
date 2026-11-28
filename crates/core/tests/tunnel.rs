@@ -1,4 +1,4 @@
-//! The tunnel client (`devbridge_core::tunnel`) against a mock agent with
+//! The tunnel client (`simcast_core::tunnel`) against a mock agent with
 //! `/tunnel` and `/tunnel/data` (tests/support/tunnel.rs): bytes both ways,
 //! the bytes after the 101, half-close, reset, `refused`, the allowlist,
 //! reconnects with the ports sent again, and the final closes.
@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use devbridge_core::tunnel::{
+use serde_json::json;
+use simcast_core::tunnel::{
     connect_data, not_allowed, serve_one, OpenStream, PortName, PortSpec, Tunnel, TunnelState,
     AGENT_STOPPED, LOST, REPLACED_REASON,
 };
-use devbridge_core::version::pc_too_old;
-use devbridge_core::ws::{OLDER_AGENT, UNPAIRED_REASON};
-use devbridge_core::{Error, VERSION};
-use serde_json::json;
+use simcast_core::version::pc_too_old;
+use simcast_core::ws::{OLDER_AGENT, UNPAIRED_REASON};
+use simcast_core::{Error, VERSION};
 use support::tunnel::{header, ControlPlan, TunnelAgent};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -122,11 +122,11 @@ async fn bytes_flow_both_ways_and_the_bytes_after_the_101_are_kept() {
 
     // The data upgrade carried the 4 headers.
     let req = &agent.data_requests()[0];
-    assert_eq!(header(req, "upgrade"), Some("devbridge-tcp"));
+    assert_eq!(header(req, "upgrade"), Some("simcast-tcp"));
     assert_eq!(header(req, "connection"), Some("Upgrade"));
     assert_eq!(header(req, "authorization"), Some("Bearer test-token"));
-    assert_eq!(header(req, "x-devbridge-client"), Some(support::CLIENT_ID));
-    assert_eq!(header(req, "x-devbridge-protocol"), Some("2"));
+    assert_eq!(header(req, "x-simcast-client"), Some(support::CLIENT_ID));
+    assert_eq!(header(req, "x-simcast-protocol"), Some("2"));
     assert_eq!(
         header(req, "host"),
         Some(format!("127.0.0.1:{}", agent.port).as_str())
@@ -358,7 +358,7 @@ async fn it_stops_for_good_on_4001_4003_and_4009() {
         case(4001, "", UNPAIRED_REASON.into()),
         case(
             4001,
-            "This PC was unpaired on the Mac. Pair again: devbridge pair",
+            "This PC was unpaired on the Mac. Pair again: simcast pair",
             UNPAIRED_REASON.into()
         ),
         case(
@@ -374,11 +374,11 @@ async fn it_stops_for_good_on_4001_4003_and_4009() {
 #[tokio::test]
 async fn refused_upgrades_and_protocol_mismatches_are_final() {
     let header =
-        "This%20PC%20isn%27t%20paired%20with%20this%20Mac.%20Pair%20again%3A%20devbridge%20pair";
+        "This%20PC%20isn%27t%20paired%20with%20this%20Mac.%20Pair%20again%3A%20simcast%20pair";
     let cases = [
         (
             ControlPlan::Refuse(401, Some(header.into())),
-            "This PC isn't paired with this Mac. Pair again: devbridge pair".to_string(),
+            "This PC isn't paired with this Mac. Pair again: simcast pair".to_string(),
         ),
         (
             ControlPlan::Refuse(403, None),
@@ -387,7 +387,7 @@ async fn refused_upgrades_and_protocol_mismatches_are_final() {
         (ControlPlan::Refuse(404, None), OLDER_AGENT.to_string()),
         (
             ControlPlan::Hello(json!({ "t": "hello", "version": "9.0.0", "protocol": 3 })),
-            format!("This PC runs devbridge {VERSION} but the Mac expects protocol 3. Update devbridge on this PC."),
+            format!("This PC runs simcast {VERSION} but the Mac expects protocol 3. Update simcast on this PC."),
         ),
     ];
     for (plan, expected) in cases {
