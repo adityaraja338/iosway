@@ -106,11 +106,22 @@ pub fn spawn_detached(
 #[cfg(windows)]
 fn detach(cmd: &mut Command) -> io::Result<u32> {
     use std::os::windows::process::CommandExt;
-    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
+    use windows_sys::Win32::System::Threading::{
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS,
+    };
     keep_std_handles_to_ourselves();
-    cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+    let flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    // Out of the caller's job object too: whatever waits for that job (WSL
+    // interop, `Start-Process -Wait`, CI runners) would otherwise wait for the
+    // helper. A job that forbids breakaway refuses with access denied (5);
+    // then the helper stays in the job.
+    match cmd
+        .creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)
         .spawn()
-        .map(|c| c.id())
+    {
+        Err(e) if e.raw_os_error() == Some(5) => cmd.creation_flags(flags).spawn().map(|c| c.id()),
+        r => r.map(|c| c.id()),
+    }
 }
 
 /// Clears the inherit flag on this process's stdin, stdout and stderr.

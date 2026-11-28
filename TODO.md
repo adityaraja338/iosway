@@ -4,6 +4,13 @@ Milestones in priority order. We work on one at a time; the next starts when the
 
 **Next up:** 0.9.1, the fixes below from the first Windows test. Then the next milestone (M5 or M4, needs a plan). M0–M3 and 0.8–0.9 are released.
 
+## Next: from the 0.9.2 Windows retest (2026-11-28)
+
+- [x] [installer] install.ps1 stops the background tunnel before upgrading (it has no window to close, so the upgrade failed with "still running").
+- [x] [client] The tunnel/window helpers leave the caller's Windows job (CREATE_BREAKAWAY_FROM_JOB), so `simcast run ios` returns when run from WSL, `Start-Process -Wait` or a CI step. Needs a check on Windows after the next release.
+- [ ] [client] Once, right after an upgrade, `simcast.exe --version` failed with "Unknown command '<install dir>\simcast.exe'" (inside the Claude app's MSIX container, where AppData is redirected). Not reproduced; main.rs skips argv[0] without comparing paths, so the cause is unknown.
+- [ ] [host] doctor gives "✓ 17 GB RAM, 0.1 GB free right now"; macOS's free memory is misleading, so check memory pressure instead, or drop the free figure.
+
 ## 0.9.1: fixes from the Windows test (2026-11-28)
 
 Found running 0.9.0 on a Windows 11 PC (PowerShell installer, Bonjour discovery, pairing, a fresh `create-expo-app`, `run ios`, `view`, Fast Refresh: all passed).

@@ -132,6 +132,11 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
       # programs started from the install folder count; a window built from a
       # checkout (target\release) is left alone.
       $prefix = $installDir.TrimEnd('\') + '\'
+      # The background tunnel has no window to close: ask it to stop first.
+      $installed = Join-Path $installDir 'simcast.exe'
+      if (Test-Path -LiteralPath $installed -PathType Leaf) {
+        try { & $installed tunnel stop *> $null } catch { }
+      }
       $running = @(Get-Process -Name 'simcast', 'simcast-view' -ErrorAction SilentlyContinue | Where-Object {
           $p = $null
           try { $p = $_.Path } catch { }
@@ -153,7 +158,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         $still = @($running | Where-Object { -not $_.HasExited })
         if ($still.Count -gt 0) {
           $list = ($still | ForEach-Object { "$($_.ProcessName).exe (pid $($_.Id))" }) -join ', '
-          Fail "simcast is still running from $installDir`: $list. Close it (Ctrl+C in its terminal, or close the simulator window), then run the installer again."
+          Fail "simcast is still running from $installDir`: $list. Close it (Ctrl+C in its terminal, close the simulator window, or run: simcast tunnel stop), then run the installer again."
         }
         Ok 'Closed'
       }
