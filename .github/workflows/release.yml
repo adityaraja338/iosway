@@ -101,10 +101,11 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: macos-14, target: macos-arm64, rust: aarch64-apple-darwin }
-          # GitHub retired the Intel macOS runners (macos-13 queues forever), so
-          # the x64 build is cross-compiled on Apple silicon; Rosetta runs it.
-          - { os: macos-14, target: macos-x64, rust: x86_64-apple-darwin }
+          # macos-latest, as CI: GitHub retires pinned images (macos-13 queued
+          # forever, macos-14 is "not supported"). It is Apple silicon, so the
+          # x64 build is cross-compiled; Rosetta runs its --version check.
+          - { os: macos-latest, target: macos-arm64, rust: aarch64-apple-darwin }
+          - { os: macos-latest, target: macos-x64, rust: x86_64-apple-darwin }
           - { os: ubuntu-latest, target: linux-x64, rust: x86_64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
     env:
