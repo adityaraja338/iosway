@@ -214,7 +214,14 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 
     # ---- done --------------------------------------------------------------
     Step 'Done'
-    $version = & (Join-Path $installDir 'simcast.exe') --version
+    try {
+      $version = & (Join-Path $installDir 'simcast.exe') --version
+    } catch {
+      if ($_.Exception.Message -match 'Application Control') {
+        Fail "Windows blocked simcast.exe: Smart App Control (or another application control policy) only runs signed apps, and this simcast build isn't signed yet. The files are installed in $installDir, but Windows won't start them while Smart App Control is on."
+      }
+      Fail "simcast.exe didn't start: $($_.Exception.Message)"
+    }
     if ($LASTEXITCODE -ne 0) { Fail "simcast.exe --version failed (exit $LASTEXITCODE)." }
     Ok "simcast $version"
 
