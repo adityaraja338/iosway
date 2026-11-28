@@ -2,7 +2,20 @@
 
 Milestones in priority order. We work on one at a time; the next starts when the current one is signed off on a real Mac. Tags in brackets say what area an item belongs to.
 
-**Next up:** finish 0.8 (`docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`: the Mac test as host and client, then a release), then M4 (needs a plan). M0–M3 are merged into `main`.
+**Next up:** 0.9.1, the fixes below from the first Windows test. Then the next milestone (M5 or M4, needs a plan). M0–M3 and 0.8–0.9 are released.
+
+## 0.9.1: fixes from the Windows test (2026-11-28)
+
+Found running 0.9.0 on a Windows 11 PC (PowerShell installer, Bonjour discovery, pairing, a fresh `create-expo-app`, `run ios`, `view`, Fast Refresh: all passed).
+
+- [ ] [host] Stale fingerprint: the long-running agent reuses `@expo/fingerprint` and expo-modules-autolinking's in-process memo, so adding a native module (expo-dev-client) kept the old hash and reused the old build. Compute the fingerprint in a child `node` process each run.
+- [ ] [host] Without expo-dev-client, `run ios` launches with no Metro URL and the app shows "No script URL provided". Point a plain debug build at the tunnel (e.g. `RCT_jsLocation` in the app's defaults) or fail with a clear "install expo-dev-client: npx expo install expo-dev-client" error.
+- [ ] [client] doctor's Metro hint says `npx expo start --dev-client` even when the project has no expo-dev-client (Metro then warns about the URI scheme).
+- [ ] [client] `simcast logs`: drop the "getpwuid_r did not find a match for uid 501" line; it shows nothing from a JS-only app, so say JS console output is in Metro.
+- [ ] [client] Nothing says when Metro on the PC stops while the app runs; the app just stays on the old screen.
+- [ ] [host] doctor shows "✓ Wake-on-LAN: 02:00:00:00:00:00", a placeholder address that can't wake the Mac. Warn instead, and find the real hardware address.
+- [ ] [host] doctor reports Xcode at /Applications/Xcode.app while the selected Xcode is elsewhere (/Volumes/…), both ✓. (Same root as the M4 setup item.)
+- [ ] [host] Maybe: hide CocoaPods' "[!] … script phases" and "close any Xcode sessions" lines from `run ios` output.
 
 ---
 
