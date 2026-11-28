@@ -9,7 +9,7 @@
 //   io <udid> screenshot [--type=png|jpeg] <file>
 //                                          writes a small valid PNG (4x8 pixels) to <file>,
 //                                          or with --type=jpeg a JPEG whose SOF0 says 1206x2622
-//   spawn <udid> log stream [...]          prints a header and three log lines for the
+//   spawn <udid> log stream [...]          prints simctl's getpwuid_r line (stderr), a header and three log lines for the
 //                                          --predicate's process (else "FakeApp"), then
 //                                          keeps running until killed, like the real one;
 //                                          with state logStreamExits it exits 0 instead
@@ -145,6 +145,7 @@ function logStream([udid, tool, ...more]) {
   const at = more.indexOf('--predicate');
   const predicate = at >= 0 ? more[at + 1] || '' : null;
   const proc = predicate === null ? 'FakeApp' : predicate.match(/process == "(.*)"/)?.[1] || predicate;
+  console.error('getpwuid_r did not find a match for uid 501'); // the real one does, too
   console.log(`Filtering the log data using "${predicate ?? 'all'}"`);
   console.log('Timestamp               Ty Process[PID:TID]');
   for (let i = 1; i <= 3; i++) {

@@ -3,9 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { LOCKFILES, sha1File } from '../../common.js';
-import { agentEnv, runOk } from '../exec.js';
+import { agentEnv, run, runOk } from '../exec.js';
 
-export { agentEnv, runOk };
+export { agentEnv, run, runOk };
 
 export function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));

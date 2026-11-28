@@ -227,10 +227,16 @@ export const CHECKS = [
     level: 'fail',
     async check() {
       const apps = await findXcodeApps();
-      if (!apps.length) return { ok: false, detail: 'Xcode is not installed.', data: { apps } };
+      // The Xcode builds use: xcode-select -p without /Contents/Developer.
+      // Without one (or only the Command Line Tools), the newest found.
+      const app = /^(.+\.app)\/Contents\/Developer\/?$/.exec((await developerDir()) || '')?.[1];
+      const selected = app ? { app, version: xcodeAppVersion(app) } : null;
+      if (!apps.length && !selected) return { ok: false, detail: 'Xcode is not installed.', data: { apps } };
       const newest = apps[0];
-      const more = apps.length > 1 ? ` (and ${plural(apps.length - 1, 'other')})` : '';
-      return { ok: true, detail: `${newest.app}${newest.version ? `, version ${newest.version}` : ''}${more}`, data: { apps, newest } };
+      const shown = selected || newest;
+      const others = apps.filter((a) => a.app !== shown.app).length;
+      const more = others ? ` (and ${plural(others, 'other')})` : '';
+      return { ok: true, detail: `${shown.app}${shown.version ? `, version ${shown.version}` : ''}${more}`, data: { apps, newest } };
     },
     manual: 'Install Xcode from the App Store (or developer.apple.com/xcode), then run simcast-host setup again.',
   },

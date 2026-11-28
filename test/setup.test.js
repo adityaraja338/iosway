@@ -136,6 +136,17 @@ test('doctor on a set-up Mac: exit 0, every check ok or warn', async () => {
   assert.deepEqual(fixCalls(m.calls()), [], 'doctor changes nothing');
 });
 
+test('the Xcode line names the selected Xcode, else the newest found', async () => {
+  // Paths that don't exist, so the version comes from the name, not a real plist.
+  const ext = '/Volumes/SimcastTestDisk/Applications/Xcode-27.2.app';
+  let res = await mac({ developerDir: `${ext}/Contents/Developer`, xcodeApps: ['/Applications/Xcode-99.app'] }).run('doctor', ['--json']);
+  assert.equal(byId(json(res))['xcode-app'].detail, `${ext}, version 27.2 (and 1 other)`);
+  res = await mac({ developerDir: `${ext}/Contents/Developer`, xcodeApps: [] }).run('doctor', ['--json']);
+  assert.equal(byId(json(res))['xcode-app'].status, 'ok', 'found through xcode-select alone');
+  res = await mac({ xcodeSelected: false, xcodeApps: ['/Applications/Xcode-98.0.app'] }).run('doctor', ['--json']);
+  assert.equal(byId(json(res))['xcode-app'].detail, '/Applications/Xcode-98.0.app, version 98.0');
+});
+
 test('doctor prints a readable report', async () => {
   const res = await mac().run('doctor');
   assert.equal(res.code, 0, show(res));

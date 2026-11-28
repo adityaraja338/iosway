@@ -1325,9 +1325,9 @@ fn transcript_basics() {
         "basics",
         &t,
         &[
-            "$ simcast --version\n[exit 0]\nout| 0.9.0\n",
-            "$ simcast -v\n[exit 0]\nout| 0.9.0\n",
-            "$ simcast --help\n[exit 0]\nout| simcast 0.9.0 — ",
+            "$ simcast --version\n[exit 0]\nout| 0.9.1\n",
+            "$ simcast -v\n[exit 0]\nout| 0.9.1\n",
+            "$ simcast --help\n[exit 0]\nout| simcast 0.9.1 — ",
             "out|   simcast pair                      Find the Mac on this network and pair with the code that\n",
             "out|   simcast doctor                    Check the Mac, Metro and the network\n",
             "$ simcast frobnicate\n[exit 1]\nerr| ✗ Unknown command 'frobnicate'. Run simcast --help for the list.\n",
@@ -1459,7 +1459,7 @@ fn transcript_pair() {
     }) else {
         return;
     };
-    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.0).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
+    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.1).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
     assert_has(
         "pair",
         &t,
@@ -1467,7 +1467,7 @@ fn transcript_pair() {
             "$ simcast pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: simcast pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
             "$ simcast pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
             &format!("$ simcast pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ simcast pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
-            "$ simcast pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.0).\nout|   The Mac was paired with ",
+            "$ simcast pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.1).\nout|   The Mac was paired with ",
             "out|   Saved to <TMP>/pcs/other/config.json\n",
             "$ simcast devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
         ],
@@ -1725,7 +1725,9 @@ fn transcript_run_ios_and_logs() {
             "err| ✗ Project has not been synced yet\n",
             "$ simcast sim push\n[exit 0]\nout| ✓ push on iPhone 17 Pro\n",
             "$ simcast sim push push.json --bundle com.example.x\n[exit 0]\nout| ✓ push on iPhone 17 Pro\n",
-            "out| Filtering the log data using \"process == \"SimcastCng\"\"\n",
+            // The predicate names the app (the fake logs as that process); simctl's
+            // getpwuid_r line and the "Filtering the log data" header are dropped.
+            "$ simcast logs (until killed)\nout| These are the app's native logs. JavaScript console.log output appears in the Metro terminal on this PC.\nout| Timestamp               Ty Process[PID:TID]\nout| 2026-10-20 12:00:01.000 Df SimcastCng[4242:1001]",
         ],
     );
     assert!(first.contains(built) && first.ends_with(&opened), "{first}");
@@ -1819,7 +1821,7 @@ fn transcript_doctor() {
             run,
             &[
                 "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
-                 out| ✓ Agent 0.9.0 on macOS 26.0 (<ARCH>)\n\
+                 out| ✓ Agent 0.9.1 on macOS 26.0 (<ARCH>)\n\
                  out| ✓ Protocol 2 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM, # GB free right now",
@@ -1828,11 +1830,11 @@ fn transcript_doctor() {
                  out| ! No Wake-on-LAN address saved\n\
                  out| \nout| The Mac (Test Mac)\n",
                 // The Mac's own checks (GET /doctor).
-                "out| ✓ Agent version: 0.9.0\n",
+                "out| ✓ Agent version: 0.9.1\n",
             ],
         );
     }
-    let dead_line = format!("out| ! Metro isn't running on this PC (port {dead}). Start it in your project: npx expo start --dev-client\n");
+    let dead_line = format!("out| ! Metro isn't running on this PC (port {dead}). Start it in your project: npx expo start\n");
     assert_has(
         "doctor",
         runs[1],
@@ -2006,7 +2008,7 @@ fn transcript_logs() {
         return;
     };
     let lines = |udid: &str| {
-        format!("out| Filtering the log data using \"all\"\nout| Timestamp               Ty Process[PID:TID]\nout| 2026-10-20 12:00:01.000 Df FakeApp[4242:1001] [{udid}] fake log line 1\n")
+        format!("out| These are the app's native logs. JavaScript console.log output appears in the Metro terminal on this PC.\nout| Timestamp               Ty Process[PID:TID]\nout| 2026-10-20 12:00:01.000 Df FakeApp[4242:1001] [{udid}] fake log line 1\n")
     };
     assert_has(
         "logs",
@@ -2282,7 +2284,7 @@ fn m3_code_pairing_through_discovery() {
     );
     assert_eq!(lines[1], "Found Test Mac (127.0.0.1).", "{}", out.stdout);
     assert_eq!(
-        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.9.0).",
+        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.9.1).",
         "{}",
         out.stdout
     );
@@ -2677,7 +2679,7 @@ fn m3_two_pcs() {
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
-        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.9.0).",
+        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.9.1).",
         "{}",
         out.stdout
     );

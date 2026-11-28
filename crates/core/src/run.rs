@@ -191,12 +191,19 @@ fn take_line(buf: &mut Vec<u8>, eof: bool) -> Option<Vec<u8>> {
 /// "error" as a whole word (JS `\b`: between `[A-Za-z0-9_]` and anything else),
 /// "** BUILD", "[!]", "fatal", or "❌", all ASCII-case-insensitive (JS `/i` without
 /// `/u` folds only simple cases; ASCII is what matters here).
+///
+/// Except CocoaPods' routine `[!] <pod> has added N script phases` warnings and
+/// its "close any current Xcode sessions" hint, which are noise here (they stay
+/// in the run log and in `--verbose`).
 pub fn is_important(line: &str) -> bool {
     // Without /u, JS /i never folds a non-ASCII character onto an ASCII one, and
     // \w is ASCII only, so ASCII folding over the UTF-8 bytes is exact: bytes of
     // non-ASCII characters are >= 0x80 and are never word characters.
     let lower = line.as_bytes().to_ascii_lowercase();
     let has = |needle: &[u8]| lower.windows(needle.len()).any(|w| w == needle);
+    if (has(b"has added") && has(b"script phase")) || has(b"close any current xcode sessions") {
+        return false;
+    }
     if has(b"** build") || has(b"[!]") || has(b"fatal") || has("❌".as_bytes()) {
         return true;
     }
@@ -286,6 +293,15 @@ mod tests {
             ("**BUILD", false),
             ("* BUILD", false),
             ("[!] CocoaPods could not find", true),
+            (
+                "[!] `React-Core` has added 1 script phases. Please inspect before executing a build.",
+                false,
+            ),
+            ("[!] `hermes-engine` has added 2 script phases.", false),
+            (
+                "[!] Please close any current Xcode sessions and use `App.xcworkspace` for this project from now on.",
+                false,
+            ),
             ("[ !]", false),
             ("fatal: not a git repository", true),
             ("FATAL", true),

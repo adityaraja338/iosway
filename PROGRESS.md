@@ -38,9 +38,21 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 5. (done) PR #2 merged into `main` (3127a36).
 6. Release 0.7.1 (the stall log, the formula audit fixes, the idb_companion trust fix; see the entries below), then push its formula to the tap, when the maintainer says so. Then plan M4. (Superseded by 0.8.)
 7. 0.8: (done) the same-Mac test. (Superseded by 0.9.)
-8. 0.9: rename the GitHub repo to `adityaraja338/simcast`, then tag 0.9.0 (it needs only `NPM_TOKEN`; npm publishes `simcast-host`). The Mac running the 0.8 host moves by hand: uninstall `devbridge-host`, install `simcast-host`, pair again.
+8. (done) 0.9: rename the GitHub repo to `adityaraja338/simcast`, then tag 0.9.0 (it needs only `NPM_TOKEN`; npm publishes `simcast-host`). The Mac running the 0.8 host moves by hand: uninstall `devbridge-host`, install `simcast-host`, pair again.
+9. Release 0.9.1.
 
 ## Log
+
+### 2026-11-28: 0.9.1 — fixes from the Windows test
+
+- **Fingerprint:** `expo.js` computes `@expo/fingerprint` in a child `node` each run, so a new native module (expo-dev-client) changes the hash; the in-process module cache and autolinking memo kept the old one.
+- **No expo-dev-client:** `launch()` writes `RCT_jsLocation` (`sim.setJsLocation`) with the dev server's host:port before launching, instead of "No script URL provided".
+- **Metro hint:** doctor and `run ios` say `npx expo start --dev-client` only when package.json lists expo-dev-client (`metro::expo_start_command`).
+- **`simcast logs`:** the host drops simctl's getpwuid_r line and the "Filtering the log data" header; the client says JS `console.log` is in Metro.
+- **Metro stops:** the `simcast` session checks Metro every 3 s and says once when it stops and once when it's back.
+- **Wake-on-LAN:** `wakeInfo` reads `networksetup -getmacaddress <if>` (ifconfig run from Node is masked too) when Node gives a masked or locally administered MAC (macOS 27's `02:00:00:00:00:00`); the client's doctor warns about a saved one.
+- **Xcode line:** names the Xcode `xcode-select -p` points at, not the newest Spotlight finds.
+- **CocoaPods:** `run ios` hides the `[!] … script phases` warnings and the "close any current Xcode sessions" hint (still in the run log and `--verbose`).
 
 ### 2026-11-28: 0.9 — renamed to simcast
 

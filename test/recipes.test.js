@@ -106,6 +106,50 @@ describe('fingerprint fallback', () => {
   });
 });
 
+describe('fingerprint in a fresh node', () => {
+  // A tiny @expo/fingerprint that memoizes in its module, like
+  // expo-modules-autolinking: in-process, a second call would see the old list.
+  test('a second call sees a package added to node_modules', async () => {
+    const src = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-fp-'));
+    try {
+      fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify({ dependencies: { expo: '*' } }));
+      const fp = path.join(src, 'node_modules', '@expo', 'fingerprint');
+      fs.mkdirSync(fp, { recursive: true });
+      fs.writeFileSync(path.join(fp, 'package.json'), JSON.stringify({ name: '@expo/fingerprint', main: 'index.js' }));
+      fs.writeFileSync(path.join(fp, 'index.js'), `
+        const fs = require('fs'); const path = require('path');
+        let memo;
+        exports.createFingerprintAsync = async (src, opts) => {
+          memo ??= fs.readdirSync(path.join(src, 'node_modules')).sort().join(',') + JSON.stringify(opts);
+          return { hash: memo };
+        };`);
+      const first = await expo.fingerprint({ src, options: { cng: true } });
+      assert.deepEqual(first, { hash: '@expo{"platforms":["ios"],"ignorePaths":["ios/**","android/**"]}', source: '@expo/fingerprint' });
+      fs.mkdirSync(path.join(src, 'node_modules', 'expo-dev-client'));
+      const second = await expo.fingerprint({ src, options: { cng: false } });
+      assert.deepEqual(second, { hash: '@expo,expo-dev-client{"platforms":["ios"]}', source: '@expo/fingerprint' });
+    } finally {
+      fs.rmSync(src, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('launch without expo-dev-client', () => {
+  test('points RCT_jsLocation at the dev server before launching', async () => {
+    const calls = [];
+    const infos = [];
+    const sim = {
+      setJsLocation: async (...a) => calls.push(['setJsLocation', ...a]),
+      launch: async (...a) => calls.push(['launch', ...a]),
+      openUrl: async () => assert.fail('no openurl without exp+'),
+    };
+    const ctx = { options: { devServerUrl: 'http://localhost:18081' }, sim, info: (m) => infos.push(m), warn: () => {}, tunnel: { listening: () => true } };
+    await expo.launch(ctx, { udid: 'UDID', meta: { bundleId: 'com.test.app', urlSchemes: ['myapp'] } });
+    assert.deepEqual(calls, [['setJsLocation', 'UDID', 'com.test.app', 'localhost:18081'], ['launch', 'UDID', 'com.test.app']]);
+    assert.deepEqual(infos, ["expo-dev-client isn't installed; the app loads JS from localhost:18081"]);
+  });
+});
+
 describe('POST /run with a recipe id', () => {
   test('an unknown recipe is a 400 and leaves the agent free for the next run', async () => {
     const root = agent.copyFixture('expo-cng', 'expo-cng-recipe');
@@ -134,14 +178,18 @@ describe('the Metro warning: tunnel, no tunnel, direct', () => {
     const launched = [];
     const ctx = {
       options: { devServerUrl },
-      sim: { launch: async (udid, bundleId) => launched.push([udid, bundleId]), openUrl: async () => assert.fail('no openurl without exp+') },
+      sim: {
+        launch: async (udid, bundleId) => launched.push([udid, bundleId]),
+        setJsLocation: async () => {},
+        openUrl: async () => assert.fail('no openurl without exp+'),
+      },
       info: () => {},
       warn: (msg) => warns.push(msg),
       ...(tunnel === undefined ? {} : { tunnel }),
     };
     await expo.launch(ctx, { udid: 'UDID', meta: { bundleId: 'com.test.app', urlSchemes: [] } });
     assert.deepEqual(launched, [['UDID', 'com.test.app']]);
-    return warns.filter((w) => !w.includes('expo-dev-client'));
+    return warns;
   }
   const listeningOn = (port) => ({ listening: (p) => p === port });
   // A port nothing listens on: refused at once on 127.0.0.1 and ::1.

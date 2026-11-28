@@ -64,6 +64,13 @@ pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
     Some(out)
 }
 
+/// Whether `mac` is locally administered (bit 0x02 of the first octet), like
+/// the `02:00:00:00:00:00` macOS 27 reports to Node for privacy: not the
+/// hardware address, so it can't wake the Mac. False when it doesn't parse.
+pub fn locally_administered(mac: &str) -> bool {
+    parse_mac(mac).is_some_and(|m| m[0] & 0x02 != 0)
+}
+
 /// Where the packets go, from [`TARGET_ENV`].
 enum Target {
     Broadcast,

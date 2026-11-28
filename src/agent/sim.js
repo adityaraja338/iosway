@@ -82,6 +82,11 @@ export const approveScheme = (udid, scheme, bundleId) => run('xcrun', [
   'simctl', 'spawn', udid, 'defaults', 'write', 'com.apple.launchservices.schemeapproval',
   `com.apple.CoreSimulator.CoreSimulatorBridge-->${scheme}`, '-string', bundleId,
 ]);
+// Where a React Native debug build without expo-dev-client loads its JS from
+// ("host:port"): RCTBundleURLProvider reads RCT_jsLocation from the app's defaults.
+export const setJsLocation = (udid, bundleId, hostPort) => run('xcrun', [
+  'simctl', 'spawn', udid, 'defaults', 'write', bundleId, 'RCT_jsLocation', hostPort,
+]);
 export const appearance = (udid, mode) => runOk('xcrun', ['simctl', 'ui', udid, 'appearance', mode]);
 export const setLocation = (udid, latLon) => runOk('xcrun', ['simctl', 'location', udid, 'set', latLon]);
 export const clearLocation = (udid) => runOk('xcrun', ['simctl', 'location', udid, 'clear']);

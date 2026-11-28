@@ -65,7 +65,8 @@ pub struct DoctorReport {
 ///     Warn `{mem}. Keep Xcode's window closed and run one simulator at a time.`, else Ok `{mem}`.
 /// 11. freeDiskGB not null: < 25: Warn `Only {freeDiskGB} GB free on the Mac. Low disk makes macOS swap badly and freeze. Try: xcrun simctl delete unavailable`,
 ///     else Ok `{freeDiskGB} GB free disk on the Mac`.
-/// 12. `metro::metro_running`: no: Warn `Metro isn't running on this PC (port {p}). Start it in your project: npx expo start --dev-client`.
+/// 12. `metro::metro_running`: no: Warn `Metro isn't running on this PC (port {p}). Start it in your project: {start}`,
+///     where `{start}` is [`metro::expo_start_command`] for the project (`--dev-client` only when it lists expo-dev-client).
 ///     Yes: Ok `Metro is running on this PC (port {p})`; then `metro::local_address_to`
 ///     and `GET /probe?url=http://{ip}:{p}/status` (errors propagate, as in Node):
 ///     ok: Ok `The Mac can reach Metro at http://{ip}:{p}`; else Bad
@@ -85,7 +86,9 @@ pub struct DoctorReport {
 ///       (and Bad `Tunnel port {p}: {error}` for each failed port), then for the Metro port a
 ///       `/probe` of `http://localhost:{macPort}/status`; or Warn that Metro isn't in the
 ///       tunnel, or that the tunnel isn't running
-///     - `wake` from `/info` is saved when it changed; Ok `Wake-on-LAN: {mac}` or Warn `No Wake-on-LAN address saved`
+///     - `wake` from `/info` is saved when it changed; Ok `Wake-on-LAN: {mac}`, Warn
+///       `Wake-on-LAN: {mac} is a placeholder, …` for a locally administered address
+///       (macOS 27's `02:00:00:00:00:00`), or Warn `No Wake-on-LAN address saved`
 ///
 /// Numbers print as JS prints them (16, 7.5). The CLI exits 0 whatever the lines
 /// say (decision Q3); only a propagated error exits 1.
@@ -180,8 +183,12 @@ pub async fn doctor(
         }
     }
 
+    let project = find_project_root(&opts.cwd).ok();
     if !metro::metro_running(p).await {
-        out.warn(format!("Metro isn't running on this PC (port {p}). Start it in your project: npx expo start --dev-client"));
+        let start = metro::expo_start_command(project.as_deref());
+        out.warn(format!(
+            "Metro isn't running on this PC (port {p}). Start it in your project: {start}"
+        ));
     } else {
         out.ok(format!("Metro is running on this PC (port {p})"));
         let ip = metro::local_address_to(&cfg).await?;
@@ -197,8 +204,8 @@ pub async fn doctor(
         }
     }
 
-    match find_project_root(&opts.cwd) {
-        Ok(root) => out.ok(format!(
+    match project {
+        Some(root) => out.ok(format!(
             "Project: {} ({})",
             root.display(),
             if detect_cng(&root) {
@@ -207,7 +214,7 @@ pub async fn doctor(
                 "ios/ folder is synced from this PC"
             }
         )),
-        Err(_) => out.warn("Not inside a project folder, so project checks were skipped."),
+        None => out.warn("Not inside a project folder, so project checks were skipped."),
     }
 
     connection_checks(store, &cfg, &client, &info, health.as_ref(), p, &mut out).await?;
@@ -314,11 +321,21 @@ async fn connection_checks<F: FnMut(&DoctorLine)>(
             wake = Some(fresh);
         }
     }
-    match wake.filter(|w| !w.mac.is_empty()) {
-        Some(w) => out.ok(format!("Wake-on-LAN: {}", w.mac)),
-        None => out.warn("No Wake-on-LAN address saved"),
-    }
+    let (level, text) = wake_line(wake.as_ref());
+    out.push(level, text, vec![]);
     Ok(())
+}
+
+/// The Wake-on-LAN line for the saved (or fresh) address.
+fn wake_line(wake: Option<&crate::types::WakeInfo>) -> (Level, String) {
+    match wake.filter(|w| !w.mac.is_empty()) {
+        Some(w) if crate::wake::locally_administered(&w.mac) => (
+            Level::Warn,
+            format!("Wake-on-LAN: {} is a placeholder, not the Mac's hardware address, so it can't wake the Mac. Update simcast-host on the Mac, then run simcast doctor again", w.mac),
+        ),
+        Some(w) => (Level::Ok, format!("Wake-on-LAN: {}", w.mac)),
+        None => (Level::Warn, "No Wake-on-LAN address saved".into()),
+    }
 }
 
 /// `GET /doctor`: the host's own checks as lines, mapped by [`host_lines`].
@@ -488,6 +505,28 @@ mod tests {
         ] {
             assert_eq!(js_number(n), want, "{n}");
         }
+    }
+
+    #[test]
+    fn wake_line_warns_for_a_placeholder_mac() {
+        let w = |mac: &str| crate::types::WakeInfo {
+            mac: mac.into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            wake_line(Some(&w("d0:11:e5:ee:38:8b"))),
+            (Level::Ok, "Wake-on-LAN: d0:11:e5:ee:38:8b".into())
+        );
+        for mac in ["02:00:00:00:00:00", "06:11:22:33:44:55"] {
+            let (level, text) = wake_line(Some(&w(mac)));
+            assert_eq!(level, Level::Warn, "{mac}");
+            assert!(
+                text.starts_with(&format!("Wake-on-LAN: {mac} is a placeholder")),
+                "{text}"
+            );
+        }
+        assert_eq!(wake_line(None).0, Level::Warn);
+        assert_eq!(wake_line(Some(&w(""))).0, Level::Warn);
     }
 
     #[test]

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import * as tar from 'tar';
 import { WebSocketServer } from 'ws';
 import { MIN_CLIENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER, VERSION, color, heartbeat, isSafeRelPath, isValidProjectId, negotiateProtocol, sha1File } from '../common.js';
@@ -76,7 +77,7 @@ async function info(req, client, cfg) {
   const developerDir = await findDeveloperDir();
   const local = String(req.socket.localAddress || '').replace(/^::ffff:/, '');
   let wake = null;
-  try { wake = wakeInfo(local) || null; } catch { /* unknown interface */ }
+  try { wake = (await wakeInfo(local)) || null; } catch { /* unknown interface */ }
   return {
     version: VERSION,
     macos: await macosVersion(),
@@ -310,6 +311,11 @@ async function simAction(body) {
   return { ok: true, device: dev };
 }
 
+// What `log stream` prints before the app's own lines: simctl spawn's
+// "getpwuid_r did not find a match for uid 501" and the "Filtering the log
+// data using ..." header.
+export const logNoise = (line) => /^getpwuid_r did not find a match for uid \d+/.test(line) || /^Filtering the log data using /.test(line);
+
 async function streamLogs(req, res, query) {
   const project = query.get('project');
   const state = isValidProjectId(project) ? loadState(project) : {};
@@ -319,8 +325,11 @@ async function streamLogs(req, res, query) {
   if (!query.get('all') && state.lastRun?.executable) args.push('--predicate', `process == "${state.lastRun.executable.replace(/"/g, '')}"`);
   res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
   const child = spawnTool('xcrun', args);
-  child.stdout.pipe(res);
-  child.stderr.pipe(res);
+  for (const stream of [child.stdout, child.stderr]) {
+    readline.createInterface({ input: stream }).on('line', (line) => {
+      if (!logNoise(line) && !res.destroyed) res.write(`${line}\n`);
+    });
+  }
   child.on('error', () => res.end());
   child.on('close', () => res.end());
   req.on('close', () => child.kill());

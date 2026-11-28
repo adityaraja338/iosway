@@ -349,15 +349,34 @@ describe('macinfo.wakeInfo', () => {
     utun3: [{ address: '10.8.0.2', netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false }],
   };
 
-  test('the interface a request came in on, also through an IPv4-mapped address', () => {
+  test('the interface a request came in on, also through an IPv4-mapped address', async () => {
     const want = { mac: 'a4:83:e7:12:34:56', interface: 'en0', address: '192.168.1.20', netmask: '255.255.255.0' };
-    assert.deepEqual(macinfo.wakeInfo('192.168.1.20', ifaces), want);
-    assert.deepEqual(macinfo.wakeInfo('::ffff:192.168.1.20', ifaces), want);
+    assert.deepEqual(await macinfo.wakeInfo('192.168.1.20', ifaces), want);
+    assert.deepEqual(await macinfo.wakeInfo('::ffff:192.168.1.20', ifaces), want);
   });
 
-  test('null for loopback, IPv6, unknown addresses and interfaces without a hardware address', () => {
+  test('null for loopback, IPv6, unknown addresses and interfaces without a hardware address', async () => {
     for (const addr of ['127.0.0.1', '::1', 'fe80::1', '192.168.1.99', '10.8.0.2', '', undefined]) {
-      assert.equal(macinfo.wakeInfo(addr, ifaces), null, String(addr));
+      assert.equal(await macinfo.wakeInfo(addr, ifaces, () => null), null, String(addr));
     }
+  });
+
+  // macOS 27 masks every MAC as 02:00:00:00:00:00 in os.networkInterfaces().
+  const NETWORKSETUP_EN0 = 'Ethernet Address: d0:11:e5:ee:38:8b (Device: en0)';
+
+  test('parseMacAddress reads networksetup -getmacaddress', () => {
+    assert.equal(macinfo.parseMacAddress(NETWORKSETUP_EN0), 'd0:11:e5:ee:38:8b');
+    assert.equal(macinfo.parseMacAddress('Ethernet Address: N/A (Device: lo0)'), null);
+    assert.equal(macinfo.parseMacAddress(null), null);
+  });
+
+  test('a masked or locally administered MAC is read again from networksetup, else null', async () => {
+    const masked = { en0: [{ address: '192.168.29.148', netmask: '255.255.255.0', family: 'IPv4', mac: '02:00:00:00:00:00', internal: false }] };
+    const asked = [];
+    const wake = await macinfo.wakeInfo('192.168.29.148', masked, async (name) => { asked.push(name); return NETWORKSETUP_EN0; });
+    assert.deepEqual(wake, { mac: 'd0:11:e5:ee:38:8b', interface: 'en0', address: '192.168.29.148', netmask: '255.255.255.0' });
+    assert.deepEqual(asked, ['en0']);
+    assert.equal(await macinfo.wakeInfo('192.168.29.148', masked, async () => null), null, 'networksetup failed');
+    assert.equal(await macinfo.wakeInfo('192.168.29.148', masked, async () => 'Ethernet Address: 06:11:22:33:44:55 (Device: en0)'), null, 'still locally administered');
   });
 });

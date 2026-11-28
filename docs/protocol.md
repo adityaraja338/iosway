@@ -283,7 +283,7 @@ treat the run as lost.
 | --- | --- | --- |
 | `step` | `msg` | A new phase: `Preparing simulator`, `Checking JS dependencies`, `Fingerprinting native code`, `Building native iOS app (...)`, `Installing app`, `Launching`, plus build sub-steps. Clients show these as headers. |
 | `info` | `msg` | Detail for the current step (device name, dependency status, fingerprint, opened URL). |
-| `warn` | `msg` | Something the user should fix but the run continues (Metro unreachable from the Mac, no expo-dev-client). |
+| `warn` | `msg` | Something the user should fix but the run continues (Metro unreachable from the Mac). |
 | `log` | `line`, `stream` | One line of output from a Mac-side command; `stream` is `stdout` or `stderr`. |
 | `done` | `ok`, `ms`, `logFile`; on failure also `error` and `tail` (array of the last lines, possibly empty) | The result. `logFile` is the full log's path on the Mac. |
 

@@ -41,20 +41,34 @@ export async function computerName() {
   return (await probe('scutil', ['--get', 'ComputerName'])) || os.hostname().replace(/\.local$/i, '');
 }
 
+// A hardware address we can't wake with: missing, all zeros, or locally
+// administered (bit 0x02 of the first octet), such as the 02:00:00:00:00:00
+// macOS 27 reports to Node for every interface (privacy masking).
+const unusableMac = (mac) => !mac || /^(00:){5}00$/.test(mac) || (parseInt(mac.slice(0, 2), 16) & 0x02) !== 0;
+
+// The address in `networksetup -getmacaddress <interface>` output
+// ("Ethernet Address: aa:bb:… (Device: en0)"), else null.
+export function parseMacAddress(output) {
+  return /Ethernet Address:\s*([0-9a-f]{2}(?::[0-9a-f]{2}){5})/i.exec(output || '')?.[1].toLowerCase() || null;
+}
+
 // Wake-on-LAN details of the interface a request came in on: the interface in
 // os.networkInterfaces() whose IPv4 address equals `localAddress`
 // (req.socket.localAddress; an IPv4-mapped "::ffff:" prefix is removed):
 // { mac, interface, address, netmask }, else null (an IPv6 or loopback address,
-// no such interface, or one without a hardware address).
-export function wakeInfo(localAddress, interfaces = os.networkInterfaces()) {
+// no such interface, or no usable hardware address). When Node's MAC is masked,
+// the real one comes from networksetup (ifconfig run by Node is masked too).
+export async function wakeInfo(localAddress, interfaces = os.networkInterfaces(), macOf = (name) => probe('networksetup', ['-getmacaddress', name])) {
   const address = String(localAddress || '').replace(/^::ffff:/i, '');
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return null;
   for (const [name, addrs] of Object.entries(interfaces || {})) {
     for (const a of addrs || []) {
       const v4 = a.family === 'IPv4' || a.family === 4;
       if (!v4 || a.internal || a.address !== address) continue;
-      if (!a.mac || /^(00:){5}00$/.test(a.mac)) return null;
-      return { mac: a.mac.toLowerCase(), interface: name, address, netmask: a.netmask || null };
+      let mac = a.mac?.toLowerCase();
+      if (unusableMac(mac)) mac = parseMacAddress(await macOf(name));
+      if (unusableMac(mac)) return null;
+      return { mac, interface: name, address, netmask: a.netmask || null };
     }
   }
   return null;

@@ -1,6 +1,5 @@
 // Expo (dev builds with expo-dev-client). The reference recipe.
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { LOCKFILES } from '../../common.js';
 import * as tunnelModule from '../tunnel.js';
@@ -15,18 +14,27 @@ export function detect(src) {
 
 export const deps = kit.installJsDeps;
 
+// Runs in a fresh `node` so nothing is cached between runs: in the agent's own
+// process, Node's module cache and expo-modules-autolinking's memo kept the old
+// hash after a native module was added. argv: src, options as JSON.
+const FINGERPRINT_SCRIPT = `
+const path = require('node:path');
+const [src, opts] = process.argv.slice(1);
+const mod = require('node:module').createRequire(path.join(src, 'package.json'))('@expo/fingerprint');
+const create = mod.createFingerprintAsync || mod.default?.createFingerprintAsync;
+create(src, JSON.parse(opts)).then((r) => process.stdout.write(JSON.stringify({ hash: r?.hash })));
+`;
+
 // Hash of everything that affects the native binary. Uses Expo's own
 // @expo/fingerprint from the project when available.
 export async function fingerprint({ src, options: { cng } }) {
+  const opts = { platforms: ['ios'] };
+  // In prebuild mode, ios/ is generated on the Mac and must not change the hash.
+  if (cng) opts.ignorePaths = ['ios/**', 'android/**'];
   try {
-    const req = createRequire(path.join(src, 'package.json'));
-    const mod = req('@expo/fingerprint');
-    const create = mod.createFingerprintAsync || mod.default?.createFingerprintAsync;
-    const opts = { platforms: ['ios'] };
-    // In prebuild mode, ios/ is generated on the Mac and must not change the hash.
-    if (cng) opts.ignorePaths = ['ios/**', 'android/**'];
-    const result = await create(src, opts);
-    if (result?.hash) return { hash: result.hash, source: '@expo/fingerprint' };
+    const res = await kit.run(process.execPath, ['-e', FINGERPRINT_SCRIPT, src, JSON.stringify(opts)], { cwd: src, capture: true });
+    const hash = res.code === 0 && JSON.parse(res.stdout.toString().trim().split('\n').at(-1)).hash;
+    if (hash) return { hash, source: '@expo/fingerprint' };
   } catch {
     // fall through to the simple fingerprint
   }
@@ -113,7 +121,14 @@ export async function launch({ options: { devServerUrl }, sim, info, warn, tunne
     await sim.openUrl(udid, url);
     info(`Opened ${url}`);
   } else {
+    // A debug build without expo-dev-client asks React Native's default bundle
+    // location, localhost:8081 on the Mac; the tunnel or --direct is elsewhere.
+    if (!devClientScheme && devServerUrl && URL.canParse(devServerUrl)) {
+      const url = new URL(devServerUrl);
+      const hostPort = `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
+      await sim.setJsLocation(udid, meta.bundleId, hostPort);
+      info(`expo-dev-client isn't installed; the app loads JS from ${hostPort}`);
+    }
     await sim.launch(udid, meta.bundleId);
-    if (!devClientScheme) warn('expo-dev-client was not detected, so the app was launched without a Metro URL.');
   }
 }

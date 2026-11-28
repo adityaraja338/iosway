@@ -50,6 +50,7 @@ const LOST_HINT: &str =
 /// 1. `ensure_ready` (its notes dim); metro port (default 8081)
 /// 2. if `!metro::metro_running(port)`: yellow
 ///    "! Metro isn't running on port {p}. Start it in another terminal: npx expo start --dev-client"
+///    (`npx expo start` when the project doesn't list expo-dev-client)
 /// 3. the mode: direct with `--direct`, `--metro-host` or `SIMCAST_NETWORK=direct`;
 ///    else the tunnel:
 ///    `tunnel_files::add_port(metro)`, the helper started if needed, and up to
@@ -182,8 +183,9 @@ async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
         println!(
             "{}",
             out::yellow(format!(
-                "! Metro isn't running on port {}. Start it in another terminal: npx expo start --dev-client",
-                opts.metro_port
+                "! Metro isn't running on port {}. Start it in another terminal: {}",
+                opts.metro_port,
+                metro::expo_start_command(Some(root))
             ))
         );
     }

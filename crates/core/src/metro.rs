@@ -63,6 +63,25 @@ pub async fn metro_running(port: u16) -> bool {
     }
 }
 
+/// How to start Metro for the project at `root`: `npx expo start --dev-client`
+/// when its package.json lists `expo-dev-client` in dependencies or
+/// devDependencies, else `npx expo start` (also without a project).
+pub fn expo_start_command(root: Option<&std::path::Path>) -> &'static str {
+    let dev_client = root
+        .and_then(|r| std::fs::read(r.join("package.json")).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .is_some_and(|pkg| {
+            ["dependencies", "devDependencies"]
+                .iter()
+                .any(|k| pkg[k].get("expo-dev-client").is_some())
+        });
+    if dev_client {
+        "npx expo start --dev-client"
+    } else {
+        "npx expo start"
+    }
+}
+
 /// `http://<host>:<port>`, the `devServerUrl` sent to `/run`.
 pub fn metro_url(host: &str, port: u16) -> String {
     format!("http://{host}:{port}")
@@ -268,6 +287,26 @@ mod tests {
             reload(port).await.unwrap_err().to_string(),
             format!("Metro isn't running on port {port}. Start it in your project's terminal.")
         );
+    }
+
+    #[test]
+    fn start_command_says_dev_client_only_when_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let cmd = |pkg: &str| {
+            std::fs::write(dir.path().join("package.json"), pkg).unwrap();
+            expo_start_command(Some(dir.path()))
+        };
+        assert_eq!(cmd(r#"{"dependencies":{"expo":"*"}}"#), "npx expo start");
+        assert_eq!(
+            cmd(r#"{"dependencies":{"expo-dev-client":"*"}}"#),
+            "npx expo start --dev-client"
+        );
+        assert_eq!(
+            cmd(r#"{"devDependencies":{"expo-dev-client":"*"}}"#),
+            "npx expo start --dev-client"
+        );
+        assert_eq!(cmd("not json"), "npx expo start");
+        assert_eq!(expo_start_command(None), "npx expo start");
     }
 
     #[test]

@@ -8,14 +8,14 @@ Milestones in priority order. We work on one at a time; the next starts when the
 
 Found running 0.9.0 on a Windows 11 PC (PowerShell installer, Bonjour discovery, pairing, a fresh `create-expo-app`, `run ios`, `view`, Fast Refresh: all passed).
 
-- [ ] [host] Stale fingerprint: the long-running agent reuses `@expo/fingerprint` and expo-modules-autolinking's in-process memo, so adding a native module (expo-dev-client) kept the old hash and reused the old build. Compute the fingerprint in a child `node` process each run.
-- [ ] [host] Without expo-dev-client, `run ios` launches with no Metro URL and the app shows "No script URL provided". Point a plain debug build at the tunnel (e.g. `RCT_jsLocation` in the app's defaults) or fail with a clear "install expo-dev-client: npx expo install expo-dev-client" error.
-- [ ] [client] doctor's Metro hint says `npx expo start --dev-client` even when the project has no expo-dev-client (Metro then warns about the URI scheme).
-- [ ] [client] `simcast logs`: drop the "getpwuid_r did not find a match for uid 501" line; it shows nothing from a JS-only app, so say JS console output is in Metro.
-- [ ] [client] Nothing says when Metro on the PC stops while the app runs; the app just stays on the old screen.
-- [ ] [host] doctor shows "✓ Wake-on-LAN: 02:00:00:00:00:00", a placeholder address that can't wake the Mac. Warn instead, and find the real hardware address.
-- [ ] [host] doctor reports Xcode at /Applications/Xcode.app while the selected Xcode is elsewhere (/Volumes/…), both ✓. (Same root as the M4 setup item.)
-- [ ] [host] Maybe: hide CocoaPods' "[!] … script phases" and "close any Xcode sessions" lines from `run ios` output.
+- [x] [host] Stale fingerprint: the long-running agent reuses `@expo/fingerprint` and expo-modules-autolinking's in-process memo, so adding a native module (expo-dev-client) kept the old hash and reused the old build. Compute the fingerprint in a child `node` process each run.
+- [x] [host] Without expo-dev-client, `run ios` launches with no Metro URL and the app shows "No script URL provided". Point a plain debug build at the tunnel (e.g. `RCT_jsLocation` in the app's defaults) or fail with a clear "install expo-dev-client: npx expo install expo-dev-client" error.
+- [x] [client] doctor's Metro hint says `npx expo start --dev-client` even when the project has no expo-dev-client (Metro then warns about the URI scheme).
+- [x] [client] `simcast logs`: drop the "getpwuid_r did not find a match for uid 501" line; it shows nothing from a JS-only app, so say JS console output is in Metro.
+- [x] [client] Nothing says when Metro on the PC stops while the app runs; the app just stays on the old screen.
+- [x] [host] doctor shows "✓ Wake-on-LAN: 02:00:00:00:00:00", a placeholder address that can't wake the Mac. Warn instead, and find the real hardware address.
+- [x] [host] doctor reports Xcode at /Applications/Xcode.app while the selected Xcode is elsewhere (/Volumes/…), both ✓. (Same root as the M4 setup item.)
+- [x] [host] Maybe: hide CocoaPods' "[!] … script phases" and "close any Xcode sessions" lines from `run ios` output.
 
 ---
 

@@ -168,7 +168,16 @@ pub enum Input {
     Interrupt,
     /// The control connection changed state.
     Conn(SessionState),
+    /// Metro on this PC started or stopped answering; `start` is the command
+    /// to start it again ([`simcast_core::metro::expo_start_command`]).
+    Metro {
+        up: bool,
+        start: &'static str,
+    },
 }
+
+/// How often the session checks Metro on this PC.
+const METRO_POLL: Duration = Duration::from_secs(3);
 
 /// Reads keys on its own thread (crossterm's reads block) and sends them on.
 /// Ends when the session loop is gone.
@@ -273,6 +282,24 @@ pub async fn run() -> Result<i32> {
             }
         }
     });
+    // Metro on this PC: send each change; the loop says when it stops or returns.
+    let (metro_tx, start) = (
+        tx.clone(),
+        simcast_core::metro::expo_start_command(Some(&root)),
+    );
+    tokio::spawn(async move {
+        let mut last = None;
+        loop {
+            let up = simcast_core::metro::metro_running(DEFAULT_METRO_PORT).await;
+            if last != Some(up) {
+                last = Some(up);
+                if metro_tx.send(Input::Metro { up, start }).is_err() {
+                    return;
+                }
+            }
+            tokio::time::sleep(METRO_POLL).await;
+        }
+    });
     // In raw mode Ctrl+C is a key. A SIGINT while a child has the terminal is
     // the child's; any other (the terminal lost raw mode) quits the session.
     let reader = Arc::new(Reader::default());
@@ -341,6 +368,8 @@ pub async fn session_loop<T: Term>(
     out: &mut dyn Write,
 ) -> Result<i32> {
     let mut conn = Conn::Unknown;
+    // None until Metro has been seen running: no line for one never started.
+    let mut metro_up: Option<bool> = None;
     // The background action and its key.
     let mut busy: Option<LocalBoxFuture<'static, Result<i32>>> = None;
     let mut busy_key = Key::RunIos;
@@ -373,6 +402,21 @@ pub async fn session_loop<T: Term>(
         let key = match input {
             Input::Conn(state) => {
                 conn_changed(&mut conn, &state, out);
+                continue;
+            }
+            Input::Metro { up, start } => {
+                match (metro_up, up) {
+                    (Some(true), false) => say(out, out::yellow(format!(
+                        "! Metro stopped on this PC (port {DEFAULT_METRO_PORT}). Start it again: {start}"
+                    ))),
+                    (Some(false), true) => say(out, out::green(format!(
+                        "✓ Metro is running on this PC again (port {DEFAULT_METRO_PORT})."
+                    ))),
+                    _ => {}
+                }
+                if up || metro_up.is_some() {
+                    metro_up = Some(up);
+                }
                 continue;
             }
             Input::Interrupt => Key::Quit,
@@ -740,6 +784,38 @@ mod tests {
             out.text().contains("Busy: checking this PC and the Mac"),
             "{}",
             out.text()
+        );
+    }
+
+    /// One line when Metro stops, none while it stays down, one when it's back;
+    /// nothing for a Metro that was never running.
+    #[tokio::test]
+    async fn metro_stopping_and_coming_back_is_said_once_each() {
+        let out = Buf::default();
+        let mut actions = fake(&out);
+        let mut raw = RawGuard::new(FakeTerm::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let start = "npx expo start";
+        for up in [false, true, false, false, true, true] {
+            tx.send(Input::Metro { up, start }).unwrap();
+        }
+        tx.send(Input::Key(Key::Quit)).unwrap();
+        session_loop(&mut rx, &mut actions, &mut raw, &mut out.clone())
+            .await
+            .unwrap();
+        let text = out.text();
+        let stopped = format!(
+            "Metro stopped on this PC (port {DEFAULT_METRO_PORT}). Start it again: npx expo start"
+        );
+        assert_eq!(text.matches(&stopped).count(), 1, "{text}");
+        assert_eq!(
+            text.matches("Metro is running on this PC again").count(),
+            1,
+            "{text}"
+        );
+        assert!(
+            text.find(&stopped) < text.find("running on this PC again"),
+            "{text}"
         );
     }
 

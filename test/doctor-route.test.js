@@ -26,3 +26,16 @@ test('GET /doctor gives the host checks in their public shape', async () => {
     assert.ok(['ok', 'warn', 'fail', 'skipped'].includes(c.status), c.status);
   }
 });
+
+// GET /logs drops simctl's noise before the app's lines (server.js logNoise).
+test('the log stream drops the getpwuid_r and "Filtering the log data" lines only', async () => {
+  const { logNoise } = await import('../src/agent/server.js');
+  assert.equal(logNoise('getpwuid_r did not find a match for uid 501'), true);
+  assert.equal(logNoise('Filtering the log data using "process == "MyApp""'), true);
+  for (const line of [
+    'Timestamp               Ty Process[PID:TID]',
+    '2026-11-28 12:00:01.000 Df MyApp[4242:1001] getpwuid_r did not find a match for uid 501',
+    'Filtering',
+    '',
+  ]) assert.equal(logNoise(line), false, line);
+});
