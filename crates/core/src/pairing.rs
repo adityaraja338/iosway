@@ -1,6 +1,6 @@
 //! Pairing this PC with a Mac, and keeping the pairing usable:
-//! - `simcast pair [<mac-ip>]` with a code: [`pair_with_code`]
-//! - `simcast unpair`: [`unpair`]
+//! - `iosway pair [<mac-ip>]` with a code: [`pair_with_code`]
+//! - `iosway unpair`: [`unpair`]
 //! - every command: [`ensure_ready`] instead of `store.require()`
 
 use std::path::PathBuf;
@@ -150,13 +150,13 @@ pub struct Unpaired {
     pub mac_name: String,
     /// True when the Mac answered `DELETE /pair`, or answered 401 because it had
     /// already forgotten this PC: "Unpaired from {mac_name}. Run
-    /// simcast pair to pair again." False when it couldn't be reached and only
+    /// iosway pair to pair again." False when it couldn't be reached and only
     /// this PC forgot it: "Forgot {mac_name} on this PC; the Mac still lists it
-    /// (simcast-host unpair on the Mac removes it)."
+    /// (iosway-host unpair on the Mac removes it)."
     pub mac_forgot: bool,
 }
 
-/// `simcast unpair`: `DELETE /pair` (a 401 counts as done: the Mac already
+/// `iosway unpair`: `DELETE /pair` (a 401 counts as done: the Mac already
 /// forgot this PC; any other failure, such as an unreachable Mac, is not an
 /// error, see
 /// [`Unpaired::mac_forgot`]), then saves config.json without `host`, `token`
@@ -287,7 +287,7 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
     let rotate = rotation_due(cfg.token_issued_at.as_deref(), SystemTime::now());
     let mut rotated = false;
     if rotate {
-        // Only one simcast process on this PC rotates at a time (a second
+        // Only one iosway process on this PC rotates at a time (a second
         // terminal, the tunnel helper). Without that, two would both rotate and
         // the one that saved last could keep a token the Mac only accepts for the
         // grace period, or not at all.

@@ -67,7 +67,7 @@ describe('pickRecipe', () => {
   });
 
   test('a project without expo gets an error naming the frameworks and CONTRIBUTING.md', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-norecipe-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iosway-norecipe-'));
     try {
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { react: '19.1.0' } }));
       assert.throws(() => pickRecipe(dir), (err) => /Expo/.test(err.message) && /CONTRIBUTING\.md/.test(err.message));
@@ -110,7 +110,7 @@ describe('fingerprint in a fresh node', () => {
   // A tiny @expo/fingerprint that memoizes in its module, like
   // expo-modules-autolinking: in-process, a second call would see the old list.
   test('a second call sees a package added to node_modules', async () => {
-    const src = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-fp-'));
+    const src = fs.mkdtempSync(path.join(os.tmpdir(), 'iosway-fp-'));
     try {
       fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify({ dependencies: { expo: '*' } }));
       const fp = path.join(src, 'node_modules', '@expo', 'fingerprint');
@@ -210,9 +210,9 @@ describe('the Metro warning: tunnel, no tunnel, direct', () => {
     }
   });
 
-  test('a localhost URL with no tunnel on its port: run ios again, or simcast tunnel', async () => {
+  test('a localhost URL with no tunnel on its port: run ios again, or iosway tunnel', async () => {
     const port = await closedPort();
-    const want = [`No tunnel from the PC for port ${port}. Run simcast run ios again, or simcast tunnel to check it.`];
+    const want = [`No tunnel from the PC for port ${port}. Run iosway run ios again, or iosway tunnel to check it.`];
     assert.deepEqual(await launchWarnings(`http://localhost:${port}`, listeningOn(port + 1)), want);
     // Without ctx.tunnel the recipe asks tunnel.js, where no PC has this port.
     assert.deepEqual(await launchWarnings(`http://localhost:${port}`), want);

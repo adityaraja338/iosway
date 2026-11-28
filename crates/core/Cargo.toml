@@ -1,13 +1,13 @@
 [package]
-name = "simcast-core"
+name = "iosway-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The simcast client: pairing, sync, run, sessions and simulator calls to the Mac agent"
+description = "The iosway client: pairing, sync, run, sessions and simulator calls to the Mac agent"
 
 [lib]
-name = "simcast_core"
+name = "iosway_core"
 path = "src/lib.rs"
 
 # No Windows-only crates here: the core builds and tests on Linux too.

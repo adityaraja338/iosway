@@ -9,16 +9,16 @@ const CLIENT_PROTOCOL = 2;
 // Null when this PC can work with the agent, else what to update.
 export function protocolProblem(msg) {
   if (msg.protocol === CLIENT_PROTOCOL) return null;
-  return `This PC runs simcast ${VERSION} but the Mac speaks protocol ${msg.protocol}. Update simcast.`;
+  return `This PC runs iosway ${VERSION} but the Mac speaks protocol ${msg.protocol}. Update iosway.`;
 }
 
 // Sent with every request: the token, and which PC this is.
 export function agentHeaders(cfg) {
   return {
     authorization: `Bearer ${cfg.token}`,
-    'x-simcast-client': cfg.clientId || '',
-    'x-simcast-client-name': os.hostname().replace(/[^\x20-\x7e]/g, '') || 'PC',
-    'x-simcast-protocol': String(CLIENT_PROTOCOL),
+    'x-iosway-client': cfg.clientId || '',
+    'x-iosway-client-name': os.hostname().replace(/[^\x20-\x7e]/g, '') || 'PC',
+    'x-iosway-protocol': String(CLIENT_PROTOCOL),
   };
 }
 

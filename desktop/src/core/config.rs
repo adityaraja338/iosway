@@ -1,13 +1,13 @@
-// The pairing, from simcast-core: the same file the Node CLI and simcast.exe
-// use (%APPDATA%\simcast\config.json, or $SIMCAST_CLIENT_HOME).
+// The pairing, from iosway-core: the same file the Node CLI and iosway.exe
+// use (%APPDATA%\iosway\config.json, or $IOSWAY_CLIENT_HOME).
 
 use std::path::PathBuf;
 
-use simcast_core::ConfigStore;
+use iosway_core::ConfigStore;
 
-pub use simcast_core::Config;
+pub use iosway_core::Config;
 
-// Which windows are open and on which device, for `simcast view` to read.
+// Which windows are open and on which device, for `iosway view` to read.
 pub fn windows_file() -> PathBuf {
     ConfigStore::from_env().windows_file()
 }

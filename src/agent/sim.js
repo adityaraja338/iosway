@@ -41,7 +41,7 @@ export async function resolveDevice(query) {
     const hit = devices.find((d) => d.udid.toLowerCase() === q)
       || devices.find((d) => d.name.toLowerCase() === q)
       || devices.find((d) => d.name.toLowerCase().includes(q));
-    if (!hit) throw new Error(`No simulator matches "${query}". Run "simcast devices" to list them.`);
+    if (!hit) throw new Error(`No simulator matches "${query}". Run "iosway devices" to list them.`);
     return hit;
   }
   return devices.find((d) => d.state === 'Booted') || devices.find((d) => /^iPhone/.test(d.name)) || devices[0];
@@ -92,7 +92,7 @@ export const setLocation = (udid, latLon) => runOk('xcrun', ['simctl', 'location
 export const clearLocation = (udid) => runOk('xcrun', ['simctl', 'location', udid, 'clear']);
 
 export async function push(udid, bundleId, payload) {
-  const file = path.join(os.tmpdir(), `simcast-push-${Date.now()}.json`);
+  const file = path.join(os.tmpdir(), `iosway-push-${Date.now()}.json`);
   fs.writeFileSync(file, JSON.stringify(payload));
   try {
     await runOk('xcrun', ['simctl', 'push', udid, bundleId, file]);
@@ -119,7 +119,7 @@ export function setPasteboard(udid, text) {
 }
 
 export async function screenshot(udid) {
-  const file = path.join(os.tmpdir(), `simcast-shot-${Date.now()}.png`);
+  const file = path.join(os.tmpdir(), `iosway-shot-${Date.now()}.png`);
   try {
     await runOk('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file]);
     return fs.readFileSync(file);

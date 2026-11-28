@@ -6,6 +6,6 @@ main(process.argv.slice(2)).then((code) => {
 }).catch((err) => {
   console.error(`\x1b[31m✗ ${err.message}\x1b[0m`);
   if (err.tail?.length) console.error(err.tail.join('\n'));
-  if (process.env.SIMCAST_DEBUG) console.error(err.stack);
+  if (process.env.IOSWAY_DEBUG) console.error(err.stack);
   process.exit(1);
 });

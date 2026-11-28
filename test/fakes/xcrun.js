@@ -1,6 +1,6 @@
 // Fake `xcrun simctl ...`. Output is always JSON (-j is accepted, not required).
 // Devices come from state.devices, else simulators.json (or the file named by
-// $SIMCAST_FAKE_SIMULATORS). State unavailableDevices adds that many
+// $IOSWAY_FAKE_SIMULATORS). State unavailableDevices adds that many
 // unavailable devices on a missing iOS 17.5 runtime.
 //   list [devices|runtimes|devicetypes|pairs] [available|unavailable|booted] -j
 //   create <name> <devicetype> <runtime>   adds a device to state.devices, prints its UDID;
@@ -51,7 +51,7 @@ const runtimes = () => (state.runtime ? [['26.0', '23A343'], ['18.6', '22G86']] 
 
 function baseDevices() {
   if (state.devices) return state.devices;
-  const file = process.env.SIMCAST_FAKE_SIMULATORS || path.join(fakesDir, 'simulators.json');
+  const file = process.env.IOSWAY_FAKE_SIMULATORS || path.join(fakesDir, 'simulators.json');
   return JSON.parse(fs.readFileSync(file, 'utf8')).devices;
 }
 

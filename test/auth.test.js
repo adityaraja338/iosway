@@ -50,7 +50,7 @@ test('a new token never starts with "-", so a command line never reads it as an 
 async function session(cfg, { protocol = '2' } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${agent.port}/session`, { headers: pcHeaders(cfg, protocol) });
   const closed = new Promise((resolve) => ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() })));
-  const refused = new Promise((resolve) => ws.on('unexpected-response', (req, res) => resolve({ status: res.statusCode, error: decodeURIComponent(res.headers['x-simcast-error'] || '') })));
+  const refused = new Promise((resolve) => ws.on('unexpected-response', (req, res) => resolve({ status: res.statusCode, error: decodeURIComponent(res.headers['x-iosway-error'] || '') })));
   const first = await Promise.race([
     new Promise((resolve) => ws.once('message', (m) => resolve({ hello: JSON.parse(m.toString()) }))),
     refused.then((r) => ({ refused: r })),
@@ -65,8 +65,8 @@ const close = async (s) => {
 
 test('negotiation: no header gets protocol 2 (so the PC updates), 2 gets 2, 9 gets 2 (in /health and the session hello)', async () => {
   assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health')).body).protocol, 2);
-  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-simcast-protocol': '2' })).body).protocol, 2);
-  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-simcast-protocol': '9' })).body).protocol, 2);
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '2' })).body).protocol, 2);
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '9' })).body).protocol, 2);
   const pc = await agent.pairWithCode({ name: 'NEGOTIATE' });
   for (const [header, want] of [[null, 2], ['2', 2], ['9', 2]]) {
     const s = await session(pc.cfg, { protocol: header });
@@ -85,7 +85,7 @@ test('an own token works, and another PC\'s token is refused', async () => {
   // Another PC presenting A's token.
   const stolen = await agent.as({ ...a, clientId: 'pc-thief-0001' }, 'GET', '/devices');
   assert.equal(stolen.status, 401);
-  assert.equal(stolen.body.error, 'This token belongs to another PC. Pair again: simcast pair');
+  assert.equal(stolen.body.error, 'This token belongs to another PC. Pair again: iosway pair');
   // A token without a client id.
   const noId = await api(agent.port, 'GET', '/devices', { headers: { authorization: `Bearer ${a.token}` } });
   assert.equal(noId.status, 403);
@@ -111,7 +111,7 @@ test('the Mac switches to an idle paired PC by itself, and says in-use while the
   const res = await agent.as(b, 'GET', '/devices');
   assert.equal(res.status, 403);
   assert.equal(res.body.code, 'in-use');
-  assert.equal(res.body.error, 'This Mac is in use by SWITCH-A right now. Run "simcast pair --force" on this PC to take it over.');
+  assert.equal(res.body.error, 'This Mac is in use by SWITCH-A right now. Run "iosway pair --force" on this PC to take it over.');
   const up = await session(b);
   assert.equal(up.refused.status, 403);
   assert.match(up.refused.error, /in use by SWITCH-A/);
@@ -126,7 +126,7 @@ test('the Mac switches to an idle paired PC by itself, and says in-use while the
   assert.equal((await s.closed).code, 4003);
   assert.equal(pairedClient().id, b.clientId);
 });
-test('in-use names "another simcast install" when the holder has the requester\'s own name', async () => {
+test('in-use names "another iosway install" when the holder has the requester\'s own name', async () => {
   const a = (await agent.pairWithCode({ name: 'TWIN-PC' })).cfg;
   const b = (await agent.pairWithCode({ name: 'TWIN-PC' })).cfg;
   assert.equal((await agent.as(a, 'GET', '/devices')).status, 200);
@@ -134,11 +134,11 @@ test('in-use names "another simcast install" when the holder has the requester\'
   const res = await agent.as(b, 'GET', '/devices');
   assert.equal(res.status, 403);
   assert.deepEqual([res.body.code, res.body.by], ['in-use', 'TWIN-PC']);
-  assert.equal(res.body.error, 'This Mac is in use by another simcast install on TWIN-PC right now. Run "simcast pair --force" on this PC to take it over.');
+  assert.equal(res.body.error, 'This Mac is in use by another iosway install on TWIN-PC right now. Run "iosway pair --force" on this PC to take it over.');
   const claim = await agent.as(b, 'POST', '/pair', { json: {} });
   assert.equal(claim.status, 409);
   assert.deepEqual([claim.body.code, claim.body.by], ['in-use', 'TWIN-PC']);
-  assert.equal(claim.body.error, 'This Mac is in use by another simcast install on TWIN-PC right now. Pair again with --force to take it over.');
+  assert.equal(claim.body.error, 'This Mac is in use by another iosway install on TWIN-PC right now. Pair again with --force to take it over.');
   await close(s);
 });
 
@@ -150,10 +150,10 @@ test('unpairing closes the PC\'s session with 4001, and its token gives 401 afte
   assert.equal(res.body.pc.name, 'UNPAIR-A');
   const closed = await s.closed;
   assert.equal(closed.code, 4001);
-  assert.equal(closed.reason, 'This PC was unpaired on the Mac. Pair again: simcast pair');
+  assert.equal(closed.reason, 'This PC was unpaired on the Mac. Pair again: iosway pair');
   const after = await agent.as(a, 'GET', '/devices');
   assert.equal(after.status, 401);
-  assert.equal(after.body.error, 'This PC isn\'t paired with this Mac. Pair again: simcast pair');
+  assert.equal(after.body.error, 'This PC isn\'t paired with this Mac. Pair again: iosway pair');
 
   // DELETE /pair: a PC unpairs itself.
   const b = (await agent.pairWithCode({ name: 'UNPAIR-B' })).cfg;

@@ -12,13 +12,13 @@ import { fileURLToPath } from 'node:url';
 const fakesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes');
 
 function sandbox(initial) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-fakes-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iosway-fakes-'));
   const stateFile = path.join(dir, 'state.json');
   const log = path.join(dir, 'calls.jsonl');
   if (initial) fs.writeFileSync(stateFile, JSON.stringify(initial));
-  const env = { ...process.env, SIMCAST_FAKE_STATE: stateFile, SIMCAST_FAKE_LOG: log };
-  delete env.SIMCAST_FAKE_FAIL;
-  delete env.SIMCAST_FAKE_ROOT;
+  const env = { ...process.env, IOSWAY_FAKE_STATE: stateFile, IOSWAY_FAKE_LOG: log };
+  delete env.IOSWAY_FAKE_FAIL;
+  delete env.IOSWAY_FAKE_ROOT;
   return {
     dir,
     env,
@@ -78,12 +78,12 @@ test('sudo logs itself and the inner call, and runs it as root', withBox({ licen
 
 test('sudo -v succeeds, a refused password fails, unknown commands are not run', withBox(null, (box) => {
   assert.equal(box.run('sudo', ['-v']).code, 0);
-  assert.equal(box.run('sudo', ['-v'], { SIMCAST_FAKE_FAIL: 'sudo' }).code, 1);
+  assert.equal(box.run('sudo', ['-v'], { IOSWAY_FAKE_FAIL: 'sudo' }).code, 1);
   const r = box.run('sudo', ['rm', '-rf', '/']);
   assert.equal(r.code, 1);
   assert.match(r.err, /command not found/);
   assert.equal(box.run('sudo', ['-n', '/usr/bin/true']).code, 0);
-  assert.equal(box.run('sudo', ['xcodebuild', '-license', 'check'], { SIMCAST_FAKE_FAIL: 'xcodebuild' }).code, 1, 'passes the inner exit code');
+  assert.equal(box.run('sudo', ['xcodebuild', '-license', 'check'], { IOSWAY_FAKE_FAIL: 'xcodebuild' }).code, 1, 'passes the inner exit code');
 }));
 
 test('xcode-select: unset exits 2, sudo -s sets it', withBox({ xcodeSelected: false }, (box) => {
@@ -165,7 +165,7 @@ test('pmset: womp and autorestart need root and update -g', withBox({ womp: 0 },
 }));
 
 test('caffeinate holds an assertion while alive and exits when the -w pid dies', withBox(null, async (box) => {
-  fs.writeFileSync(box.env.SIMCAST_FAKE_STATE, '{}');
+  fs.writeFileSync(box.env.IOSWAY_FAKE_STATE, '{}');
   const asserted = () => /PreventUserIdleSystemSleep\s+1/.test(box.run('pmset', ['-g', 'assertions']).out);
   assert.equal(asserted(), false);
 
@@ -194,7 +194,7 @@ test('caffeinate exits on SIGTERM; pmset ignores a killed one', withBox({}, asyn
 }));
 
 test('caffeinate stops after the safety timeout', withBox({}, async (box) => {
-  const caf = spawn(process.execPath, [path.join(fakesDir, 'caffeinate.js')], { env: { ...box.env, SIMCAST_FAKE_CAFFEINATE_MAX_MS: '300' }, stdio: 'ignore' });
+  const caf = spawn(process.execPath, [path.join(fakesDir, 'caffeinate.js')], { env: { ...box.env, IOSWAY_FAKE_CAFFEINATE_MAX_MS: '300' }, stdio: 'ignore' });
   const [code] = await once(caf, 'exit');
   assert.equal(code, 0);
 }));
@@ -212,16 +212,16 @@ test('fdesetup and defaults follow state', withBox({ fileVault: 'On', autoLogin:
 test('sw_vers and df', withBox({ diskFreeKB: 12345678 }, (box) => {
   assert.equal(box.run('sw_vers', ['-productVersion']).out, '26.0\n');
   assert.match(box.run('sw_vers').out, /^ProductVersion:\t\t26\.0$/m);
-  const lines = box.run('df', ['-k', '/Users/adi/.simcast']).out.trim().split('\n');
+  const lines = box.run('df', ['-k', '/Users/adi/.iosway']).out.trim().split('\n');
   assert.match(lines[0], /^Filesystem\s+1024-blocks\s+Used\s+Available\s+Capacity/);
   assert.equal(lines[1].split(/\s+/)[3], '12345678');
   assert.equal(box.run('df', ['/']).out.trim().split('\n')[1].split(/\s+/)[3], String(12345678 * 2));
 }));
 
 test('launchctl: bootstrap, print, list, kickstart, bootout', withBox({}, (box) => {
-  const plist = path.join(box.dir, 'com.simcast.host.plist');
-  fs.writeFileSync(plist, '<plist><dict>\n  <key>Label</key>\n  <string>com.simcast.host</string>\n</dict></plist>\n');
-  const target = 'gui/501/com.simcast.host';
+  const plist = path.join(box.dir, 'com.iosway.host.plist');
+  fs.writeFileSync(plist, '<plist><dict>\n  <key>Label</key>\n  <string>com.iosway.host</string>\n</dict></plist>\n');
+  const target = 'gui/501/com.iosway.host';
   assert.equal(box.run('launchctl', ['print', target]).code, 113);
   assert.equal(box.run('launchctl', ['kickstart', '-k', target]).code, 113);
   assert.equal(box.run('launchctl', ['bootstrap', 'gui/501', plist]).code, 0);
@@ -230,7 +230,7 @@ test('launchctl: bootstrap, print, list, kickstart, bootout', withBox({}, (box) 
   const p = box.run('launchctl', ['print', target]);
   assert.equal(p.code, 0);
   assert.match(p.out, /state = running/);
-  assert.match(box.run('launchctl', ['list']).out, /\t0\tcom\.simcast\.host$/m);
+  assert.match(box.run('launchctl', ['list']).out, /\t0\tcom\.iosway\.host$/m);
   assert.equal(box.run('launchctl', ['kickstart', '-k', target]).code, 0);
   assert.equal(box.run('launchctl', ['bootout', target]).code, 0);
   assert.equal(box.run('launchctl', ['bootout', target]).code, 3, 'not loaded');

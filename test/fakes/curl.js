@@ -17,7 +17,7 @@ const url = args.filter((a) => !a.startsWith('-') && a !== out).pop() || '';
 const NAME = 'idb-companion.macos-arm64.tar.gz';
 
 function tarball() {
-  const dir = process.env.SIMCAST_FAKE_STATE ? path.dirname(process.env.SIMCAST_FAKE_STATE) : os.tmpdir();
+  const dir = process.env.IOSWAY_FAKE_STATE ? path.dirname(process.env.IOSWAY_FAKE_STATE) : os.tmpdir();
   const file = path.join(dir, `fake-${NAME}`);
   if (fs.existsSync(file)) return file;
   const src = fs.mkdtempSync(path.join(dir, 'idb-src-'));

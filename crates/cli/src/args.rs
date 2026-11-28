@@ -9,8 +9,8 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 
+use iosway_core::Error;
 use lexopt::Arg;
-use simcast_core::Error;
 
 /// Whether an option takes a value (Node's `type: 'string'`) or not (`'boolean'`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

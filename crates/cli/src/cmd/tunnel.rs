@@ -1,4 +1,4 @@
-//! `simcast tunnel` (status), `tunnel stop`, and the hidden `tunnel serve`:
+//! `iosway tunnel` (status), `tunnel stop`, and the hidden `tunnel serve`:
 //! the background helper that keeps the tunnel up after `run ios` exits.
 //!
 //! The helper (docs/plans/m3-connect.md section 5):
@@ -15,16 +15,16 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use simcast_core::time::iso_string;
-use simcast_core::tunnel::{PortName, PortSpec, PortStatus, Tunnel, TunnelState};
-use simcast_core::tunnel_files::{self, TunnelFile, TunnelStateFile};
-use simcast_core::{Client, Config, ConfigStore, Error, Result};
+use iosway_core::time::iso_string;
+use iosway_core::tunnel::{PortName, PortSpec, PortStatus, Tunnel, TunnelState};
+use iosway_core::tunnel_files::{self, TunnelFile, TunnelStateFile};
+use iosway_core::{Client, Config, ConfigStore, Error, Result};
 use tokio::sync::watch;
 
 use crate::args;
 use crate::{out, platform};
 
-const USAGE: &str = "Usage: simcast tunnel [stop]";
+const USAGE: &str = "Usage: iosway tunnel [stop]";
 
 /// How often the helper reads `tunnel.json` and config.json.
 const POLL: Duration = Duration::from_millis(500);
@@ -75,7 +75,7 @@ pub(crate) struct Helper {
     pub started: bool,
 }
 
-/// Starts the helper (`simcast tunnel serve`, detached, in the config
+/// Starts the helper (`iosway tunnel serve`, detached, in the config
 /// folder) unless one runs.
 pub(crate) fn ensure_helper(store: &ConfigStore) -> Result<Helper> {
     if let Some(pid) = helper_pid(store) {
@@ -150,7 +150,7 @@ fn log_path(store: &ConfigStore) -> PathBuf {
     tunnel_files::log_file(store)
 }
 
-/// `simcast tunnel stop` (also after `unpair`): sets `stop` in
+/// `iosway tunnel stop` (also after `unpair`): sets `stop` in
 /// `tunnel.json`, waits [`STOP_WAIT`] for the helper to exit, then ends it.
 /// Whether a helper was running.
 pub(crate) async fn stop_helper(store: &ConfigStore) -> Result<bool> {
@@ -211,13 +211,13 @@ pub(crate) fn name_suffix(name: Option<PortName>) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// simcast tunnel
+// iosway tunnel
 // ---------------------------------------------------------------------------
 
 fn status(store: &ConfigStore) {
     let state = tunnel_files::load_state(store);
     let Some(pid) = helper_pid(store) else {
-        println!("Tunnel: not running (simcast run ios or simcast reverse starts it)");
+        println!("Tunnel: not running (iosway run ios or iosway reverse starts it)");
         if let Some(s) = state.filter(|s| s.state == "refused") {
             if let Some(d) = s.detail {
                 println!("{}", out::dim(format!("  It stopped: {d}")));
@@ -261,7 +261,7 @@ fn status(store: &ConfigStore) {
 }
 
 // ---------------------------------------------------------------------------
-// simcast tunnel serve
+// iosway tunnel serve
 // ---------------------------------------------------------------------------
 
 /// `tunnel.log`, emptied when it grows past [`LOG_LIMIT`].
@@ -303,7 +303,7 @@ fn wanted(file: &TunnelFile, agent_id: &Option<String>) -> Vec<PortSpec> {
 /// files now; None to keep going.
 fn reason_to_stop(first: &Config, now: Option<&Config>, file: &TunnelFile) -> Option<&'static str> {
     if file.stop {
-        return Some("stopped (simcast tunnel stop)");
+        return Some("stopped (iosway tunnel stop)");
     }
     let Some(now) = now.filter(|c| !c.host.is_empty() && !c.token.is_empty()) else {
         return Some("this PC isn't paired any more");
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(reason_to_stop(&first, Some(&moved), &f), None);
         assert_eq!(
             reason_to_stop(&first, Some(&first), &file(Some("mac-1"), &[8081], true)),
-            Some("stopped (simcast tunnel stop)")
+            Some("stopped (iosway tunnel stop)")
         );
         assert_eq!(
             reason_to_stop(&first, None, &f),

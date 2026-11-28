@@ -32,7 +32,7 @@ pub struct DevicesResponse {
 /// from 0.7 also `{ protocolMin, protocolMax, agentId, macName, pairing }`.
 /// Also the shape of the hellos of `/session` and `/tunnel`
 /// (`{ t: "hello", version, protocol }`), so `version::protocol_problem` works on
-/// all of them. `protocol` is the negotiated one (`min(x-simcast-protocol,
+/// all of them. `protocol` is the negotiated one (`min(x-iosway-protocol,
 /// the agent's PROTOCOL)`, 1 without the header) and stays raw JSON: a missing
 /// or non-integer protocol counts as 0 (`version::agent_protocol`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -187,7 +187,7 @@ pub struct RotateResponse {
 
 /// One tunnel port as the Mac sees it, in `GET /tunnel/ports` and in the
 /// `/tunnel` `ports` message. `mac_port` is `port` plus the test-only
-/// `SIMCAST_TUNNEL_PORT_OFFSET` (0 in real use).
+/// `IOSWAY_TUNNEL_PORT_OFFSET` (0 in real use).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortStatus {

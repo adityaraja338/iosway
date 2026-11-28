@@ -1,14 +1,14 @@
-//! `simcast sync` (`syncCmd`).
+//! `iosway sync` (`syncCmd`).
 
 use std::path::Path;
 use std::time::Instant;
 
-use simcast_core::config::ConfigStore;
-use simcast_core::sync::{
+use iosway_core::config::ConfigStore;
+use iosway_core::sync::{
     detect_cng, find_project_root, onedrive_root, onedrive_warning, sync_project, SyncEvent,
     SyncOptions, SyncResult,
 };
-use simcast_core::{Client, Result};
+use iosway_core::{Client, Result};
 
 use crate::out;
 

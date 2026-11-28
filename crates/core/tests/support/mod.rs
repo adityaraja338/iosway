@@ -1,4 +1,4 @@
-//! A small mock simcast agent for the core's integration tests: plain HTTP/1.1
+//! A small mock iosway agent for the core's integration tests: plain HTTP/1.1
 //! on a tokio TCP listener, and `/session` WebSockets through tokio-tungstenite,
 //! on one port like the real agent. Each test says how it should answer.
 
@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use iosway_core::Config;
 use serde_json::Value;
-use simcast_core::Config;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::handshake::server::{
@@ -129,7 +129,7 @@ pub enum SessionPlan {
     Hello(Value, Then),
     /// Accept and close straight away with this code and reason, without a hello.
     Close(u16, String),
-    /// Refuse the upgrade with a bare response and this `x-simcast-error` header (raw).
+    /// Refuse the upgrade with a bare response and this `x-iosway-error` header (raw).
     Refuse(u16, Option<String>),
 }
 
@@ -229,7 +229,7 @@ impl MockAgent {
     pub async fn session(
         session: impl Fn(usize) -> SessionPlan + Send + Sync + 'static,
     ) -> MockAgent {
-        std::env::set_var(simcast_core::ws::HEARTBEAT_TIMEOUT_ENV, "3000");
+        std::env::set_var(iosway_core::ws::HEARTBEAT_TIMEOUT_ENV, "3000");
         MockAgent::start(not_found, session).await
     }
 
@@ -444,7 +444,7 @@ async fn websocket(stream: TcpStream, plan: SessionPlan, closes: Arc<AtomicUsize
 fn bare(status: u16, header: Option<String>) -> ErrorResponse {
     let mut b = http::Response::builder().status(status);
     if let Some(h) = header {
-        b = b.header("x-simcast-error", h);
+        b = b.header("x-iosway-error", h);
     }
     b.body(None).unwrap()
 }

@@ -31,7 +31,7 @@ function configExtraPath() {
 }
 
 // LaunchAgents start with a bare PATH and no locale; CocoaPods needs UTF-8.
-// Order: SIMCAST_EXTRA_PATH, agent.json extraPath (custom toolchains such as
+// Order: IOSWAY_EXTRA_PATH, agent.json extraPath (custom toolchains such as
 // rbenv/asdf Ruby for CocoaPods), Homebrew, this Node, then the inherited PATH.
 export function agentEnv(extra = {}) {
   const env = { ...process.env };
@@ -46,7 +46,7 @@ export function agentEnv(extra = {}) {
     }
   }
   const entries = [
-    ...splitPath(process.env.SIMCAST_EXTRA_PATH),
+    ...splitPath(process.env.IOSWAY_EXTRA_PATH),
     ...configExtraPath(),
     '/opt/homebrew/bin', '/usr/local/bin', path.dirname(process.execPath),
     ...splitPath(inherited || '/usr/bin:/bin:/usr/sbin:/sbin'),
@@ -68,11 +68,11 @@ export function agentEnv(extra = {}) {
   };
 }
 
-// Test hook: with SIMCAST_FAKE_TOOLS set to a folder, a command that has a
+// Test hook: with IOSWAY_FAKE_TOOLS set to a folder, a command that has a
 // <folder>/<cmd>.js script runs that script with Node instead (see test/fakes/).
 // Unset, nothing changes.
 function fakeScript(cmd) {
-  const dir = process.env.SIMCAST_FAKE_TOOLS;
+  const dir = process.env.IOSWAY_FAKE_TOOLS;
   if (!dir) return null;
   const script = path.join(dir, `${path.basename(cmd)}.js`);
   return fs.existsSync(script) ? script : null;

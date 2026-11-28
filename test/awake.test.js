@@ -11,13 +11,13 @@ import WebSocket from 'ws';
 import { inOrder, label, runEvents, startDeadMetro, startTestAgent } from './helpers/agent.js';
 
 const GRACE_MS = 300;
-const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-awake-'));
+const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iosway-awake-'));
 const stateFile = path.join(stateDir, 'fake-state.json');
 // Read by the agent and the fakes; must be set before the agent is imported.
-process.env.SIMCAST_AWAKE_GRACE_MS = String(GRACE_MS);
-process.env.SIMCAST_FAKE_STATE = stateFile;
-process.env.SIMCAST_FAKE_CAFFEINATE_MAX_MS = '30000';
-process.env.SIMCAST_AWAKE_RESPAWN_MS = '100';
+process.env.IOSWAY_AWAKE_GRACE_MS = String(GRACE_MS);
+process.env.IOSWAY_FAKE_STATE = stateFile;
+process.env.IOSWAY_FAKE_CAFFEINATE_MAX_MS = '30000';
+process.env.IOSWAY_AWAKE_RESPAWN_MS = '100';
 
 let agent;
 let cfg;
@@ -191,12 +191,12 @@ describe('sync and run', () => {
   });
 
   test('a failed run leaves the Mac free and asleep-able', async () => {
-    process.env.SIMCAST_FAKE_FAIL = 'xcodebuild';
+    process.env.IOSWAY_FAKE_FAIL = 'xcodebuild';
     try {
       const events = await runEvents(agent.client, cfg, { project: id, devServerUrl: metro.url, cng: true, rebuild: true });
       assert.equal(events.find((e) => e.t === 'done')?.ok, false);
     } finally {
-      delete process.env.SIMCAST_FAKE_FAIL;
+      delete process.env.IOSWAY_FAKE_FAIL;
     }
     const events = await runEvents(agent.client, cfg, { project: id, devServerUrl: metro.url, cng: true });
     const done = events.find((e) => e.t === 'done');

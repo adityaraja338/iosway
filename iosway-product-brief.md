@@ -1,22 +1,22 @@
-# simcast: product and engineering brief
+# iosway: product and engineering brief
 
-> **How to use this document.** This is a self-contained handoff prompt. Paste it (or attach it) at the start of a new conversation with an AI assistant or give it to an engineer, together with the `simcast.zip` source. It explains what simcast is, why it exists, every design decision and its reasoning, how each part works internally, what has and hasn't been verified, and what is known to be weak. The final sections list open questions and suggested directions for turning it into a better product.
+> **How to use this document.** This is a self-contained handoff prompt. Paste it (or attach it) at the start of a new conversation with an AI assistant or give it to an engineer, together with the `iosway.zip` source. It explains what iosway is, why it exists, every design decision and its reasoning, how each part works internally, what has and hasn't been verified, and what is known to be weak. The final sections list open questions and suggested directions for turning it into a better product.
 
 ---
 
 ## 1. Your role and how to work
 
-You are taking over **simcast**, a working prototype at version **0.9.0**, and helping refine it into a robust product. Treat the code as the source of truth when this document and the code disagree, and say so when you find a discrepancy.
+You are taking over **iosway**, a working prototype at version **0.9.0**, and helping refine it into a robust product. Treat the code as the source of truth when this document and the code disagree, and say so when you find a discrepancy.
 
 Constraints on how to work:
 
-- **The Mac side cannot be fully tested without a Mac.** Much of the code was written and tested on Linux against fake versions of Apple's tools (`xcrun`, `xcodebuild`, `pod`, `npx`, `plutil`, `axe`, `idb_companion`). Anything that depends on real Apple behaviour is marked below as verified on real hardware, or verified only with fakes. When you change Mac-side code, ask the user to run it and send back logs (the agent log, `simcast doctor` and `simcast stream-test` output), and iterate.
+- **The Mac side cannot be fully tested without a Mac.** Much of the code was written and tested on Linux against fake versions of Apple's tools (`xcrun`, `xcodebuild`, `pod`, `npx`, `plutil`, `axe`, `idb_companion`). Anything that depends on real Apple behaviour is marked below as verified on real hardware, or verified only with fakes. When you change Mac-side code, ask the user to run it and send back logs (the agent log, `iosway doctor` and `iosway stream-test` output), and iterate.
 - **Apple's simulator internals are private and change between Xcode releases.** Prefer stable boundaries (command-line tools, idb_companion's gRPC interface) over linking private frameworks directly, unless there's a strong reason.
 - **The user is an Expo / React Native developer**, comfortable with terminals, using Windows as their main machine.
 
 ---
 
-## 2. Why simcast exists
+## 2. Why iosway exists
 
 ### The user's actual problem
 
@@ -31,7 +31,7 @@ The goal is to **move everything except iOS onto the Windows PC**, and use the M
 3. The two things they need most: **an iOS simulator for testing**, and **product archive and distribution** (archive, export, App Store / TestFlight upload).
 4. Many of their Expo apps need **native development builds**, not Expo Go.
 5. The simulator window on Windows should look and act like the real Simulator: a phone frame with buttons, a device picker, "a proper sim which I need to use for development and testing."
-6. Support **both Xcode 26 and Xcode 27**, so anyone on either can use simcast. The user's Mac runs Xcode 27; their simulator runtime is iOS 26.5 (iPhone 17 Pro).
+6. Support **both Xcode 26 and Xcode 27**, so anyone on either can use iosway. The user's Mac runs Xcode 27; their simulator runtime is iOS 26.5 (iPhone 17 Pro).
 
 ### Status of those requirements
 
@@ -66,13 +66,13 @@ When explaining this to the user, be direct and brief; they understand it now, a
 ```
 Windows PC                                                Mac mini
 ──────────                                                ────────
-editor, Metro :8081 (Expo dev server),                    simcast-host (Node, LaunchAgent, port 7878)
-Android emulator, backend                                   ├─ project mirror ~/.simcast/projects/<id>/src
+editor, Metro :8081 (Expo dev server),                    iosway-host (Node, LaunchAgent, port 7878)
+Android emulator, backend                                   ├─ project mirror ~/.iosway/projects/<id>/src
                                                             ├─ JS deps install (from lockfile)
-simcast CLI (Rust)                                        ├─ native build: expo prebuild → pod install → xcodebuild
+iosway CLI (Rust)                                        ├─ native build: expo prebuild → pod install → xcodebuild
  ├─ run ios ──── HTTP: sync, build, install, launch ──────▶ ├─ simctl / devicectl: boot, install, launch, settings
  ├─ logs, sim, doctor, stream-test ─── HTTP ──────────────▶ ├─ live view: idb_companion per simulator (gRPC)
- └─ view: starts simcast-view.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
+ └─ view: starts iosway-view.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
       └─ native window (Direct3D, hardware H.264 decode)    │    └─ hid (touch, keys, buttons)
            ├─ WebSocket /live, direct ─────────────────────▶│
            │    ◀── H.264 frames      input events ──▶      └─ fallback view: simctl screenshots    
@@ -81,7 +81,7 @@ simcast CLI (Rust)                                        ├─ native build: e
 iOS dev build in the simulator loads JS from Metro on the PC: http://<pc-ip>:8081
 ```
 
-**Language and runtime:** The Mac host is Node.js 20+ (ES modules), the npm package `simcast-host`, installed by `install-host.sh` (which runs `npm i -g simcast-host` and `simcast-host setup`). The clients, `simcast` and the `simcast-view` window, are Rust (`crates/`, `desktop/`) and run on Windows, macOS and Linux. Node was chosen for the host because every Expo developer already has it.
+**Language and runtime:** The Mac host is Node.js 20+ (ES modules), the npm package `iosway-host`, installed by `install-host.sh` (which runs `npm i -g iosway-host` and `iosway-host setup`). The clients, `iosway` and the `iosway-view` window, are Rust (`crates/`, `desktop/`) and run on Windows, macOS and Linux. Node was chosen for the host because every Expo developer already has it.
 
 **Dependencies:** `tar` (sync bundles), `ws` (WebSockets), `@grpc/grpc-js` and `@grpc/proto-loader` (talking to idb_companion). Mac-side tools it shells out to: Xcode command-line tools (`xcodebuild`, `xcrun simctl`, `plutil`), CocoaPods, npm/yarn/pnpm/bun and `idb_companion` (live view and input).
 
@@ -90,14 +90,14 @@ iOS dev build in the simulator loads JS from Metro on the PC: http://<pc-ip>:808
 ## 5. File map
 
 ```
-bin/simcast-host.js       Mac agent command entry (simcast-host)
-crates/cli/                 The simcast command (Windows, macOS, Linux): argument parsing, terminal output
+bin/iosway-host.js       Mac agent command entry (iosway-host)
+crates/cli/                 The iosway command (Windows, macOS, Linux): argument parsing, terminal output
 crates/core/                Client core: config, HTTP/WebSocket client, pairing, sync, tunnel, discovery, wake
-src/agent/cli.js            simcast-host: serve, pair, pcs, unpair, status, logs; loads the others
-src/agent/setup.js          simcast-host setup (check, ask, sudo once, fix) and doctor
+src/agent/cli.js            iosway-host: serve, pair, pcs, unpair, status, logs; loads the others
+src/agent/setup.js          iosway-host setup (check, ask, sudo once, fix) and doctor
 src/agent/checks.js         The setup/doctor checks, as data: probe, fix commands, manual hints
-src/agent/service.js        simcast-host install/uninstall: the LaunchAgent (com.simcast.host)
-src/agent/clean.js          simcast-host clean: old builds, idle DerivedData, unavailable simulators
+src/agent/service.js        iosway-host install/uninstall: the LaunchAgent (com.iosway.host)
+src/agent/clean.js          iosway-host clean: old builds, idle DerivedData, unavailable simulators
 src/agent/awake.js          Keeps the Mac awake (caffeinate -i) while a PC is connected or a build runs
 src/agent/paths.js          Log file, status file, LaunchAgent label and folder, isMac
 src/agent/runtime.js        The running agent's status file (pid, port, manager, busy, awake)
@@ -106,7 +106,7 @@ src/common.js               Version, ports, ignore rules, lockfile→install com
                             glob→regex, safe-path checks, colours, concurrency helper
 src/agent/server.js         Mac HTTP server, auth, routes, sync, run pipeline, sim actions, logs,
                             fallback stream routes, WebSocket upgrade for /live, shutdown handling
-src/agent/state.js          Agent home (~/.simcast), token/port config, per-project paths and state
+src/agent/state.js          Agent home (~/.iosway), token/port config, per-project paths and state
 src/agent/exec.js           Process runner; agentEnv() fixes PATH and locale for LaunchAgent context
 src/agent/sim.js            simctl wrappers: list, resolve, boot, install, launch, openurl, appearance,
                             location, push, screenshot, erase; showUI() opens Device Hub or Simulator
@@ -116,7 +116,7 @@ src/agent/screen.js         Fallback view: simctl screenshot stream hub, structu
                             coordinate mapping, input over idb_companion HID
 src/agent/live.js           Live view: idb_companion lifecycle, H.264 access-unit assembly, shared
                             sessions, GOP cache, backpressure, live HID input, keyboard mapping
-desktop/                    The simulator window (Rust, simcast-view.exe): live decoder, fallback decoder,
+desktop/                    The simulator window (Rust, iosway-view.exe): live decoder, fallback decoder,
                             input
 proto/idb.proto             Vendored from facebook/idb (MIT), unchanged apart from a header comment
 README.md                   User-facing setup and usage documentation
@@ -130,20 +130,20 @@ The automated test suite is in `test/` (`npm test`). It runs the real agent agai
 
 ### Pairing and transport
 
-- `simcast-host serve` (run by the LaunchAgent) listens on `0.0.0.0:7878` over plain HTTP and advertises itself with Bonjour.
-- `simcast-host pair` on the Mac shows a 6-digit code; `simcast pair` on the PC finds the Mac (or takes `<mac-ip>`), sends the code and gets the PC's own token (24 bytes, base64url). The Mac keeps only its SHA-256, in `~/.simcast/clients.json`.
+- `iosway-host serve` (run by the LaunchAgent) listens on `0.0.0.0:7878` over plain HTTP and advertises itself with Bonjour.
+- `iosway-host pair` on the Mac shows a 6-digit code; `iosway pair` on the PC finds the Mac (or takes `<mac-ip>`), sends the code and gets the PC's own token (24 bytes, base64url). The Mac keeps only its SHA-256, in `~/.iosway/clients.json`.
 - Every request except `GET /health` and `POST /pair/code` needs `Authorization: Bearer <token>`, compared in constant time. See `docs/protocol.md`.
 - There's no TLS.
 - Only one sync or build runs at a time (a simple `busy` lock; other requests get HTTP 409).
 
-**Why HTTP plus token rather than SSH:** SSH on Windows plus macOS Remote Login is more setup for the user, and an agent gives structured, streamable responses. The trade-off is that security is now simcast's responsibility (section 11).
+**Why HTTP plus token rather than SSH:** SSH on Windows plus macOS Remote Login is more setup for the user, and an agent gives structured, streamable responses. The trade-off is that security is now iosway's responsibility (section 11).
 
-### `simcast run ios`, step by step
+### `iosway run ios`, step by step
 
 1. **Find the project and Metro address (Windows).** Walk up to the nearest `package.json`. Work out the PC's IP as the Mac sees it by opening a TCP socket to the agent and reading `socket.localAddress`. Metro URL = `http://<that-ip>:8081`. Warn if Metro isn't running locally (`GET /status` should contain `packager-status:running`).
 2. **Sync (Windows → Mac), one way.**
    - Project id = sanitised folder name + first 8 hex chars of SHA-1 of the lowercased absolute path.
-   - Files are listed while skipping `node_modules`, `.git`, `.expo`, `.simcast`, `.turbo`, `.next`, `coverage`, `Pods`, `.DS_Store`, `Thumbs.db`, `.gradle` and `.idea` at any depth, plus root-level `android/`, `dist/` and `web-build/`, plus patterns from an optional `.simcastignore`.
+   - Files are listed while skipping `node_modules`, `.git`, `.expo`, `.iosway`, `.turbo`, `.next`, `coverage`, `Pods`, `.DS_Store`, `Thumbs.db`, `.gradle` and `.idea` at any depth, plus root-level `android/`, `dist/` and `web-build/`, plus patterns from an optional `.ioswayignore`.
    - `ios/` is skipped in **prebuild mode** (no `ios/` folder, or `ios/` in `.gitignore`), and synced otherwise (**synced mode**).
    - SHA-1 hashes are cached per file by size and mtime in the Windows config folder, not in the repo.
    - `POST /sync/manifest` sends `{path: sha1}`. The Mac answers with the paths it needs: hash differs, or the file's size or mtime changed on the Mac (catches files that `expo prebuild` rewrote). The Mac also deletes files that disappeared from the manifest.
@@ -151,7 +151,7 @@ The automated test suite is in `test/` (`npm test`). It runs the real agent agai
 3. **Prepare the simulator (Mac).** Resolve the device by UDID, exact name or partial name; the default is a booted device, then the newest iPhone. Boot it if needed (`simctl boot`, then `simctl bootstatus -b`). Since 0.3.0 it does **not** open Device Hub unless `--show-mac` is passed (section 8 explains why).
 4. **JS dependencies (Mac).** Pick the install command by lockfile (`bun.lock(b)`, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, else `npm install`). Run it only when the lockfile hash changed or `node_modules` is missing, with `CI=1`. Native binaries from Windows `node_modules` won't work on macOS, which is why dependencies are installed on the Mac.
 5. **Fingerprint (Mac).** Use the project's own `@expo/fingerprint` (`createFingerprintAsync`, iOS platform). In prebuild mode it passes `ignorePaths: ['ios/**', 'android/**']`, so the Mac-generated `ios/` folder doesn't change the hash on every run. Fallback: SHA-1 over `package.json`, lockfiles, `app.json`/`app.config.*`, `eas.json`, a `plugins/` folder and (in synced mode) `ios/` without Pods, build output and xcuserdata.
-6. **Build only if needed (Mac).** If `~/.simcast/projects/<id>/builds/<hash>/*.app` exists and no `--rebuild`/`--clean` was given, reuse it. Otherwise:
+6. **Build only if needed (Mac).** If `~/.iosway/projects/<id>/builds/<hash>/*.app` exists and no `--rebuild`/`--clean` was given, reuse it. Otherwise:
    - `npx expo prebuild --platform ios --no-install [--clean]` (prebuild mode only, with `CI=1`)
    - `pod install` in `ios/`
    - `xcodebuild -workspace ios/<X>.xcworkspace -scheme <X> -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath <project>/DerivedData ARCHS=<arm64|x86_64> ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO build`
@@ -164,24 +164,24 @@ The automated test suite is in `test/` (`npm test`). It runs the real agent agai
 
 ### Other Phase 1 commands
 
-- **`simcast run android`:** runs `npx expo run:android` locally on Windows.
-- **`simcast devices`:** lists simulators.
-- **`simcast sim <action>`:** `boot`, `shutdown`, `erase`, `show`, `dark`, `light`, `url <link>`, `location <lat,lon|clear>`, `push [payload.json]` (uses the last-run bundle id), `screenshot [file]`.
-- **`simcast logs [--all]`:** `simctl spawn <udid> log stream --style compact`, filtered by default to `process == "<CFBundleExecutable>"` from the last run.
-- **`simcast doctor`:** checks pairing, agent version, macOS, Xcode, Device Hub presence, CocoaPods, idb_companion, whether Device Hub/Simulator is open, Node, RAM (warns at ≤8 GB), free disk (warns under 25 GB, a likely cause of the original freezes), local Metro, Metro reachability from the Mac (prints the Windows Firewall command if it fails), and project mode.
-- **On the Mac, `simcast-host`:** `setup` and `doctor` (check and fix Xcode, the runtime, CocoaPods, idb_companion, the service), `status`, `pair` (show a pairing code), `pcs` and `unpair`, `serve`, `install`/`uninstall` (the LaunchAgent), `logs` and `clean`.
+- **`iosway run android`:** runs `npx expo run:android` locally on Windows.
+- **`iosway devices`:** lists simulators.
+- **`iosway sim <action>`:** `boot`, `shutdown`, `erase`, `show`, `dark`, `light`, `url <link>`, `location <lat,lon|clear>`, `push [payload.json]` (uses the last-run bundle id), `screenshot [file]`.
+- **`iosway logs [--all]`:** `simctl spawn <udid> log stream --style compact`, filtered by default to `process == "<CFBundleExecutable>"` from the last run.
+- **`iosway doctor`:** checks pairing, agent version, macOS, Xcode, Device Hub presence, CocoaPods, idb_companion, whether Device Hub/Simulator is open, Node, RAM (warns at ≤8 GB), free disk (warns under 25 GB, a likely cause of the original freezes), local Metro, Metro reachability from the Mac (prints the Windows Firewall command if it fails), and project mode.
+- **On the Mac, `iosway-host`:** `setup` and `doctor` (check and fix Xcode, the runtime, CocoaPods, idb_companion, the service), `status`, `pair` (show a pairing code), `pcs` and `unpair`, `serve`, `install`/`uninstall` (the LaunchAgent), `logs` and `clean`.
 - **`sync`:** syncs without building.
 
 ### Why it runs as a LaunchAgent
 
-The agent runs as a LaunchAgent, not a system LaunchDaemon: `com.simcast.host`, from `simcast-host install` (setup runs it). It uses `KeepAlive`, `ProcessType Interactive` and the log at `~/Library/Logs/simcast-host.log`. The simulator needs the user's GUI session, and code signing needs the user's login keychain. `agentEnv()` in `exec.js` puts `SIMCAST_EXTRA_PATH`, `agent.json` `extraPath`, the Homebrew paths and Node's folder first on PATH and sets `LANG=en_US.UTF-8`, which CocoaPods requires. Only one agent runs: a second `serve` exits when one answers `/health`.
+The agent runs as a LaunchAgent, not a system LaunchDaemon: `com.iosway.host`, from `iosway-host install` (setup runs it). It uses `KeepAlive`, `ProcessType Interactive` and the log at `~/Library/Logs/iosway-host.log`. The simulator needs the user's GUI session, and code signing needs the user's login keychain. `agentEnv()` in `exec.js` puts `IOSWAY_EXTRA_PATH`, `agent.json` `extraPath`, the Homebrew paths and Node's folder first on PATH and sets `LANG=en_US.UTF-8`, which CocoaPods requires. Only one agent runs: a second `serve` exits when one answers `/health`.
 
 ---
 
 ## 7. The Expo model the product relies on
 
 - **Expo Go vs development builds.** Expo Go is a prebuilt App Store app with a fixed set of native modules. A development build is the user's own app compiled with Xcode, including `expo-dev-client` and whatever native modules the project uses. Most of the user's apps need development builds.
-- **Native code vs JS.** A development build's native shell is compiled once. Its JavaScript always comes from Metro over HTTP, and Fast Refresh keeps that connection open. So the native build happens on the Mac, but the dev server runs on Windows: `npx expo start --dev-client`. Pressing `i` in Metro doesn't work on Windows; `simcast run ios` replaces it.
+- **Native code vs JS.** A development build's native shell is compiled once. Its JavaScript always comes from Metro over HTTP, and Fast Refresh keeps that connection open. So the native build happens on the Mac, but the dev server runs on Windows: `npx expo start --dev-client`. Pressing `i` in Metro doesn't work on Windows; `iosway run ios` replaces it.
 - **When a rebuild is needed:** only when native things change (native packages, config plugins, native `app.json` settings, Expo SDK upgrades). That's exactly what the fingerprint detects.
 - **Backends:** `localhost` inside the iOS simulator means the Mac, not the PC. The app must call the PC's IP (for example via `EXPO_PUBLIC_API_URL`). Android emulators use `10.0.2.2` or `adb reverse`.
 - **Windows Firewall** must allow inbound TCP 8081 (and any backend port) on the Private profile. Creating the rule needs an admin PowerShell; the user hit "Access is denied" without one.
@@ -190,14 +190,14 @@ The agent runs as a LaunchAgent, not a system LaunchDaemon: `com.simcast.host`, 
 
 ## 8. Phase 2: the simulator window on Windows
 
-`simcast view [--device <name>] [--quality sharp|balanced|light] [--port N]`.
+`iosway view [--device <name>] [--quality sharp|balanced|light] [--port N]`.
 
 ### The Windows side
 
-**Since 0.6 this browser window is gone.** `simcast view` starts the native window, `simcast-view.exe` (Rust, `desktop/`), which connects to the agent directly and decodes with Windows' hardware decoder. `--no-open` and `--browser` were removed. The rest of this section describes the 0.3 browser window.
+**Since 0.6 this browser window is gone.** `iosway view` starts the native window, `iosway-view.exe` (Rust, `desktop/`), which connects to the agent directly and decodes with Windows' hardware decoder. `--no-open` and `--browser` were removed. The rest of this section describes the 0.3 browser window.
 
 - The CLI starts a local HTTP server on `127.0.0.1` (random port) with a random session key. It serves `viewer.html` and proxies a fixed allowlist of `/api/*` calls to the Mac, adding the pairing token. The page never sees the token.
-- Requests must carry the session key (`x-simcast-key` header or `k` query parameter), which stops other local programs and web pages from driving the simulator.
+- Requests must carry the session key (`x-iosway-key` header or `k` query parameter), which stops other local programs and web pages from driving the simulator.
 - It opens the page as a chromeless app window: `start "" msedge --app=<url> --window-size=460,960`, then Chrome, then the default browser.
 - **Why a browser app window and not WinUI/Tauri:** it could be built and partly tested without a Windows machine, it gets WebCodecs hardware video decoding for free, and it looks like a normal app window. A packaged app (Tauri with WebView2, which has the same capabilities) is a natural next step.
 
@@ -207,11 +207,11 @@ The agent runs as a LaunchAgent, not a system LaunchDaemon: `com.simcast.host`, 
 - Meta's idb, and its FBSimulatorControl framework, is the best-maintained public body of knowledge about simulator internals, and it supports Xcode 27.
 - Its README says a booted simulator's screen is available as an IOSurface-backed framebuffer, which it encodes with VideoToolbox. By default it sends frames only when the screen changes.
 - Its HID layer uses the reverse-engineered Indigo protocol on older Xcodes and the `dtuhidd` XPC service on Xcode 27. That's because Xcode 27 drops Indigo button and keyboard events and delivers Indigo touch unreliably, which matches touch failures other tools reported on iOS 27.
-- Its Swift libraries change often, but **its gRPC interface is described as the project's compatibility boundary**. Linking the Swift libraries would mean writing uncompilable-here code against a moving API, so simcast talks gRPC to the prebuilt `idb_companion` (`brew install facebook/fb/idb-companion`). That gives Xcode 26 and 27 support without version-specific simcast code.
+- Its Swift libraries change often, but **its gRPC interface is described as the project's compatibility boundary**. Linking the Swift libraries would mean writing uncompilable-here code against a moving API, so iosway talks gRPC to the prebuilt `idb_companion` (`brew install facebook/fb/idb-companion`). That gives Xcode 26 and 27 support without version-specific iosway code.
 
 **Two facts learned from idb's documentation and another project (umide):**
-- **A simulator shown in Device Hub or Simulator.app has its framebuffer taken by that app**, so other processes get no picture. simcast therefore no longer opens Device Hub. The live session checks `pgrep -x DeviceHub`/`Simulator` and warns in the window if no frames arrive within 6 seconds while one is open.
-- **A plain `simctl boot` may leave the simulator without a rendering surface** for idb's capture. simcast therefore boots with `idb_companion --boot <udid>` first (180 s timeout) and falls back to `simctl boot`. Whether a companion-booted simulator stays alive after that process exits is **unverified** (section 13).
+- **A simulator shown in Device Hub or Simulator.app has its framebuffer taken by that app**, so other processes get no picture. iosway therefore no longer opens Device Hub. The live session checks `pgrep -x DeviceHub`/`Simulator` and warns in the window if no frames arrive within 6 seconds while one is open.
+- **A plain `simctl boot` may leave the simulator without a rendering surface** for idb's capture. iosway therefore boots with `idb_companion --boot <udid>` first (180 s timeout) and falls back to `simctl boot`. Whether a companion-booted simulator stays alive after that process exits is **unverified** (section 13).
 
 **Companion lifecycle (`live.js`):**
 - One `idb_companion --udid <udid> --grpc-port <free port>` per simulator, started on first viewer and launched with `agentEnv()`.
@@ -232,7 +232,7 @@ The agent runs as a LaunchAgent, not a system LaunchDaemon: `com.simcast.host`, 
 - The window sends JSON over the same WebSocket.
 - **Touch:** `{t:'touch', p:'down'|'move'|'up', x, y}` with x/y normalised 0–1. The Mac multiplies by the screen size in points; the proto documents points as the coordinate space for tap/swipe. The companion reports portrait points, so the window sends `{t:'orientation', landscape}` when the decoded frame's aspect changes and the Mac swaps width/height.
 - **One gRPC `hid` client stream per gesture:** `down` opens the stream and writes a touch DOWN; each `move` writes another touch DOWN at the new point (idb's own swipe implementation represents moves as repeated DOWN events); `up` writes UP and ends the stream. Moves are coalesced to one per display refresh (`requestAnimationFrame`). If the window closes mid-gesture, the Mac lifts the finger.
-  - **Why per gesture:** if the companion processes events as they arrive, the drag is live. If it buffers until the stream ends, the gesture still completes correctly on release. Testing confirmed simcast sends moves live (≈60 ms apart as sent); whether the real companion acts on them live is **unverified**.
+  - **Why per gesture:** if the companion processes events as they arrive, the drag is live. If it buffers until the stream ends, the gesture still completes correctly on release. Testing confirmed iosway sends moves live (≈60 ms apart as sent); whether the real companion acts on them live is **unverified**.
 - **Scroll (mouse wheel):** deltas accumulated for 50 ms, converted to points; the Mac sends down, 6 interpolated moves 12 ms apart, then up, clamped to 45% of the screen.
 - **Buttons:** `HOME`, `LOCK`, `SIDE_BUTTON`, `SIRI`, `VOLUME_UP`, `VOLUME_DOWN`, `APPLE_PAY` (from the proto). A side button held over 600 ms sends a long hold (Siri).
 - **Keys:** the window maps `KeyboardEvent.code` to HID usage codes (letters 4–29, digits 30–39, Enter 40, Esc 41, Backspace 42, Tab 43, Space 44, punctuation, arrows 79–82, Home/End/PageUp/PageDown/Delete). Each keydown becomes one gRPC call: modifier downs, key down, key up, modifier ups. **Ctrl is sent as Command** (`meta`) so Ctrl+A/C/Z behave like on a Mac. Reserved shortcuts: Ctrl+Shift+H (Home), Ctrl+S (screenshot of the canvas), Ctrl+V (paste).
@@ -269,7 +269,7 @@ This was the first viewer (0.2.x), kept as an automatic fallback. **Since 0.6 AX
 - **Two bugs found and fixed on the way:**
   - **JPEG thumbnails (0.2.2):** AXe's JPEGs contain an embedded thumbnail with its own end-of-image marker. The original splitter cut every frame at the thumbnail's marker, producing hundreds of "frames" that were all broken. The window showed nothing while the screenshot button worked. Fixed with a splitter that walks JPEG segment lengths (skipping APP segments) and scans the scan data for the real EOI. Verified against synthetic thumbnail frames and progressive JPEGs.
   - **Hung processes (0.2.1):** a hung AXe ignored SIGTERM, which blocked the fallback until it exited. Fixed with force-kill and an immediate fallback start. Streams are also stopped on agent shutdown so nothing keeps eating the Mac's resources.
-- **`simcast stream-test`** checks the fallback stream from the terminal (frames received, fps, first-frame time, size, the Mac's last error). It predates live mode and **doesn't test the live WebSocket path yet**.
+- **`iosway stream-test`** checks the fallback stream from the terminal (frames received, fps, first-frame time, size, the Mac's last error). It predates live mode and **doesn't test the live WebSocket path yet**.
 
 ---
 
@@ -307,7 +307,7 @@ This was one of the user's two core needs and was designed early but never imple
 | idb_companion missing or incompatible with Xcode | Window falls back to simctl screenshots, view-only (input needs idb_companion) |
 | Low disk on the Mac (under ~25 GB) | macOS can swap badly and freeze; `doctor` warns |
 | Prebuild needs interactive input | Fails under `CI=1`; the error appears in the run output |
-| CocoaPods/Ruby issues (rbenv/asdf) | Add `extraPath` to `~/.simcast/agent.json` and restart the service |
+| CocoaPods/Ruby issues (rbenv/asdf) | Add `extraPath` to `~/.iosway/agent.json` and restart the service |
 | Non-US keyboard layouts, emoji, non-ASCII paste | Characters outside the US table are skipped |
 | Pinch, rotate or other multi-finger gestures | Not supported |
 | Device rotation | No control from the window; coordinate swap only follows the frame's aspect |
@@ -334,7 +334,7 @@ This was one of the user's two core needs and was designed early but never imple
 - The AXe fallback viewer showing a picture after the 0.2.2 JPEG fix; the user judged it flickering and unusable.
 
 **Only with fakes on Linux:**
-- Sync: initial, unchanged, changed, added and deleted files; ignore rules; `.simcastignore`.
+- Sync: initial, unchanged, changed, added and deleted files; ignore rules; `.ioswayignore`.
 - Run pipeline: the order and arguments of prebuild, pod and xcodebuild; build cache reuse across simulators; rebuild after an `app.json` change; the Metro probe; failure output.
 - Fallback stream: about 22 fps through the proxy; thumbnail-JPEG splitting; watchdog fallback; cleanup.
 - Live view against a fake gRPC companion built from the real proto, streaming real libx264 Annex B video (402×874, 60 fps, keyframe every 60 frames, with AUD NALs):
@@ -372,7 +372,7 @@ These are suggestions to evaluate, not commitments.
 
 **Reliability and verification**
 - Extend `stream-test` to the live path: open the WebSocket, count keyframes and deltas, measure first-frame time, and send a test tap.
-- Add a `simcast doctor --live` that runs questions 1–7 from section 13 automatically and prints a report the user can paste.
+- Add a `iosway doctor --live` that runs questions 1–7 from section 13 automatically and prints a report the user can paste.
 - Build a real test suite from the fake-tool approach: fake `xcrun`/`xcodebuild`/`pod`/`npx`/`plutil`/`axe`, plus a fake gRPC companion serving ffmpeg-generated H.264. Run it in CI on Linux, with an optional macOS CI job that boots a real simulator.
 
 **Live view quality**
@@ -383,8 +383,8 @@ These are suggestions to evaluate, not commitments.
 - Proper bezels per device model (drawn, not Apple artwork), notch/Dynamic Island cutouts, and a keyboard layout setting.
 
 **Packaging and UX**
-- A packaged Windows app (Tauri/WebView2 or WinUI 3) with a tray icon, auto-start, and device and build status. Replace the terminal-bound `simcast view`.
-- A one-command Mac installer that checks and installs Xcode CLI tools, CocoaPods, idb_companion and Node, and sets up the LaunchAgent. (Done: `install-host.sh` and `simcast-host setup`; installing Xcode itself is still manual.)
+- A packaged Windows app (Tauri/WebView2 or WinUI 3) with a tray icon, auto-start, and device and build status. Replace the terminal-bound `iosway view`.
+- A one-command Mac installer that checks and installs Xcode CLI tools, CocoaPods, idb_companion and Node, and sets up the LaunchAgent. (Done: `install-host.sh` and `iosway-host setup`; installing Xcode itself is still manual.)
 - Bonjour/mDNS discovery and pairing by short code instead of typing IP and token. (Done.)
 - Watch mode, so syncing happens continuously instead of only on `run ios`.
 - Integration with editors (a VS Code extension with Run on iOS, logs and simulator panel).
@@ -403,7 +403,7 @@ These are suggestions to evaluate, not commitments.
 
 ## 15. Glossary
 
-- **Agent:** the simcast process on the Mac (`simcast-host serve`, run by the LaunchAgent `com.simcast.host`).
+- **Agent:** the iosway process on the Mac (`iosway-host serve`, run by the LaunchAgent `com.iosway.host`).
 - **Prebuild mode / CNG:** Expo's Continuous Native Generation; `ios/` is generated by `expo prebuild` (on the Mac here) rather than committed.
 - **Fingerprint:** a hash of everything affecting the native binary; decides whether to rebuild.
 - **Device Hub:** Xcode 27's replacement for Simulator.app (`com.apple.dt.Devices`).

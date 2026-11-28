@@ -1,13 +1,13 @@
-//! `simcast sim <action> [value]` (`simCmd`).
+//! `iosway sim <action> [value]` (`simCmd`).
 
 use std::path::{Path, PathBuf};
 
+use iosway_core::config::ConfigStore;
+use iosway_core::sync::{find_project_root, project_id};
+use iosway_core::time::screenshot_name;
+use iosway_core::types::SimRequest;
+use iosway_core::{Client, Error, Result};
 use serde_json::Value;
-use simcast_core::config::ConfigStore;
-use simcast_core::sync::{find_project_root, project_id};
-use simcast_core::time::screenshot_name;
-use simcast_core::types::SimRequest;
-use simcast_core::{Client, Error, Result};
 
 use crate::args::{self, value, Opt};
 use crate::out;
@@ -15,10 +15,10 @@ use crate::out;
 const SPEC: &[Opt] = &[value("device").short('d'), value("bundle")];
 
 const USAGE: &str =
-    "Usage: simcast sim <boot|shutdown|erase|show|dark|light|url|location|push|screenshot> [value]";
+    "Usage: iosway sim <boot|shutdown|erase|show|dark|light|url|location|push|screenshot> [value]";
 
 /// Options: `-d/--device <d>`, `--bundle <id>`; positionals `action`, `value`.
-/// - no action: `Error::Usage("Usage: simcast sim <boot|shutdown|erase|show|dark|light|url|location|push|screenshot> [value]")`
+/// - no action: `Error::Usage("Usage: iosway sim <boot|shutdown|erase|show|dark|light|url|location|push|screenshot> [value]")`
 /// - requires the config; `project` is the project id when inside a project (else left out)
 /// - `screenshot`: `client.screenshot(device)`, saved to the absolute path of
 ///   `value` or `time::screenshot_name()` in the current directory; prints "✓ Saved {file}"

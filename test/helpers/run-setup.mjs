@@ -1,10 +1,10 @@
-// Runs `simcast-host setup|doctor` from src/agent/setup.js in a fresh process,
+// Runs `iosway-host setup|doctor` from src/agent/setup.js in a fresh process,
 // so the env the test sets is what the modules read at import.
 //   node run-setup.mjs <setup|doctor> '<args as a JSON array>'
-// SIMCAST_TEST_UID=<n> makes process.getuid() answer n (paths.uid() reads it),
+// IOSWAY_TEST_UID=<n> makes process.getuid() answer n (paths.uid() reads it),
 // so the root refusal can be tested on any OS.
-if (process.env.SIMCAST_TEST_UID) {
-  const id = Number(process.env.SIMCAST_TEST_UID);
+if (process.env.IOSWAY_TEST_UID) {
+  const id = Number(process.env.IOSWAY_TEST_UID);
   process.getuid = () => id;
 }
 

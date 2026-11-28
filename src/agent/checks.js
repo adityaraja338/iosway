@@ -1,4 +1,4 @@
-// What `simcast-host setup` and `doctor` look at. Each check only probes the
+// What `iosway-host setup` and `doctor` look at. Each check only probes the
 // Mac; it never changes anything. A fix is data (the commands to run and
 // whether they need sudo), and setup.js decides whether to run it.
 //
@@ -23,7 +23,7 @@ import { AGENT_LABEL, HOST_BIN, HOST_NAMES, LOG_FILE, isMac, uid } from './paths
 import { agentHealth as health, agentPort, readStatus } from './runtime.js';
 import { listDevices } from './sim.js';
 
-const AGENT_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'simcast-host.js');
+const AGENT_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'iosway-host.js');
 const MIN_MACOS = 14;
 const MIN_NODE = 20;
 const LOW_DISK_GB = 25;
@@ -44,7 +44,7 @@ const brewPresent = async () => (await tryRun('brew', ['--version'])).code === 0
 const IDB_FORMULA = 'facebook/fb/idb-companion';
 // Apple silicon only: facebook/idb publishes no Intel build outside Homebrew.
 const IDB_URL = 'https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz';
-const NO_BREW_INTEL = 'idb_companion has no download for Intel Macs. Install Homebrew, then run simcast-host setup again: https://brew.sh';
+const NO_BREW_INTEL = 'idb_companion has no download for Intel Macs. Install Homebrew, then run iosway-host setup again: https://brew.sh';
 
 // Adds a folder to agent.json extraPath, which agentEnv() puts on every tool's PATH.
 function addExtraPath(dir) {
@@ -57,7 +57,7 @@ function addExtraPath(dir) {
 
 // The idb_companion release tarball, checked against its .sha256 asset, unpacked into HOST_BIN.
 async function downloadIdbCompanion() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simcast-idb-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'iosway-idb-'));
   const tgz = path.join(tmp, 'idb.tar.gz');
   const sum = path.join(tmp, 'idb.sha256');
   try {
@@ -214,7 +214,7 @@ export const CHECKS = [
     level: 'fail',
     async check() {
       const major = Number(process.versions.node.split('.')[0]);
-      if (major < MIN_NODE) return { ok: false, detail: `Node ${process.versions.node} is too old; simcast-host needs Node ${MIN_NODE} or later.` };
+      if (major < MIN_NODE) return { ok: false, detail: `Node ${process.versions.node} is too old; iosway-host needs Node ${MIN_NODE} or later.` };
       return { ok: true, detail: `Node ${process.versions.node}` };
     },
     manual: 'Update Node: brew upgrade node, or install the latest LTS from nodejs.org',
@@ -238,7 +238,7 @@ export const CHECKS = [
       const more = others ? ` (and ${plural(others, 'other')})` : '';
       return { ok: true, detail: `${shown.app}${shown.version ? `, version ${shown.version}` : ''}${more}`, data: { apps, newest } };
     },
-    manual: 'Install Xcode from the App Store (or developer.apple.com/xcode), then run simcast-host setup again.',
+    manual: 'Install Xcode from the App Store (or developer.apple.com/xcode), then run iosway-host setup again.',
   },
   {
     id: 'xcode-select',
@@ -340,14 +340,14 @@ export const CHECKS = [
       // Homebrew since 2026-05 refuses formulae from a tap nobody trusted.
       const trust = brew && (await tryRun('brew', ['trust', '--help'])).code === 0;
       const intel = !brew && (await tryRun('uname', ['-m'])).out === 'x86_64';
-      return { ok: false, detail: 'idb_companion is not installed, so simcast view has no live screen.', data: { brew, trust, intel } };
+      return { ok: false, detail: 'idb_companion is not installed, so iosway view has no live screen.', data: { brew, trust, intel } };
     },
     fix: {
       sudo: false,
       what: 'Install idb_companion',
       commands: (ctx, result) => {
         if (result.data?.intel) return null;
-        if (result.data?.brew === false) return [{ text: `curl -fsSL ${IDB_URL} (checksum checked) into ~/.simcast/bin`, run: downloadIdbCompanion }];
+        if (result.data?.brew === false) return [{ text: `curl -fsSL ${IDB_URL} (checksum checked) into ~/.iosway/bin`, run: downloadIdbCompanion }];
         return [
           ['brew', 'tap', 'facebook/fb'],
           ...(result.data?.trust ? [['brew', 'trust', '--formula', IDB_FORMULA]] : []),
@@ -406,7 +406,7 @@ export const CHECKS = [
       const [h, loaded] = await Promise.all([health(port), launchdLoaded(AGENT_LABEL)]);
       const data = { port, loaded, running: h?.version || null };
       if (h && !HOST_NAMES.includes(h.name)) {
-        return { ok: false, detail: `Port ${port} is used by something else, not simcast-host.`, data };
+        return { ok: false, detail: `Port ${port} is used by something else, not iosway-host.`, data };
       }
       if (h && loaded) return { ok: true, detail: `Running on port ${port} (LaunchAgent)`, data };
       if (h) return { ok: false, status: 'warn', detail: `Running on port ${port}, but not as a service, so it won't start at login.`, data };
@@ -421,7 +421,7 @@ export const CHECKS = [
       // also the cure for a loaded job that exited because another agent held the port.
       commands: () => [[process.execPath, AGENT_BIN, 'install']],
     },
-    manual: (ctx, result) => (result.data?.loaded ? `Look at ${LOG_FILE}, then run: simcast-host install` : null),
+    manual: (ctx, result) => (result.data?.loaded ? `Look at ${LOG_FILE}, then run: iosway-host install` : null),
   },
   {
     id: 'agent-version',
@@ -435,7 +435,7 @@ export const CHECKS = [
       if (running === VERSION) return { ok: true, detail: VERSION };
       return { ok: false, detail: `The running agent is ${running}, but ${VERSION} is installed.`, data: { running } };
     },
-    manual: 'Restart it: simcast-host install',
+    manual: 'Restart it: iosway-host install',
   },
   {
     // What the running agent wrote to its status file (bonjour.js). Whether
@@ -451,12 +451,12 @@ export const CHECKS = [
       // An agent older than 0.7 reports nothing; agent-version warns about that.
       if (!b) return { ok: true, detail: 'Not reported by the running agent' };
       if (b.state === 'registered') return { ok: true, detail: `Advertised as "${b.name}", so PCs on this network find the Mac by itself` };
-      if (b.state === 'off') return { ok: true, detail: 'Off (agent.json "bonjour": false or SIMCAST_BONJOUR=0): PCs pair by address' };
+      if (b.state === 'off') return { ok: true, detail: 'Off (agent.json "bonjour": false or IOSWAY_BONJOUR=0): PCs pair by address' };
       if (b.state === 'starting') return { ok: false, detail: 'Not registered yet: PCs can\'t find this Mac by itself.', data: { state: b.state } };
       return { ok: false, detail: `Registering "${b.name || 'this Mac'}" failed, so PCs can't find this Mac by itself.`, data: { state: b.state } };
     },
-    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: simcast-host install. '
-      + 'Or pair by address from the PC: simcast pair <mac-ip>',
+    manual: 'On the Mac, turn on node in System Settings › Privacy & Security › Local Network, then run: iosway-host install. '
+      + 'Or pair by address from the PC: iosway pair <mac-ip>',
   },
   {
     id: 'wake-for-network',
@@ -515,7 +515,7 @@ export const CHECKS = [
       if (gb < LOW_DISK_GB) return { ok: false, detail: `Only ${gb} GB free; builds and simulator runtimes need ${LOW_DISK_GB} GB or more.`, data: { gb } };
       return { ok: true, detail: `${gb} GB free` };
     },
-    manual: 'Free up space: simcast-host clean (add --xcode-derived-data to also clear Xcode\'s build folder).',
+    manual: 'Free up space: iosway-host clean (add --xcode-derived-data to also clear Xcode\'s build folder).',
   },
   {
     id: 'host-app',
@@ -526,9 +526,9 @@ export const CHECKS = [
     async check() {
       const app = await hostAppRunning();
       if (!app) return { ok: true, detail: 'Not open' };
-      return { ok: false, detail: `${app} is open, so simcast view gets no picture of the simulators it shows.`, data: { app } };
+      return { ok: false, detail: `${app} is open, so iosway view gets no picture of the simulators it shows.`, data: { app } };
     },
-    manual: (ctx, result) => `Quit ${result.data?.app || 'Simulator'} on the Mac while you use simcast view.`,
+    manual: (ctx, result) => `Quit ${result.data?.app || 'Simulator'} on the Mac while you use iosway view.`,
   },
 ];
 

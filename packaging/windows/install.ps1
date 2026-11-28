@@ -1,18 +1,18 @@
-# simcast Windows installer.
+# iosway Windows installer.
 #
-#   irm https://github.com/adityaraja338/simcast/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/adityaraja338/iosway/releases/latest/download/install.ps1 | iex
 #
-# Downloads simcast-windows-x64.zip and its .sha256 from the latest release,
-# checks the hash, unpacks simcast.exe and simcast-view.exe into
-# %LOCALAPPDATA%\Programs\simcast and puts that folder first on your user
+# Downloads iosway-windows-x64.zip and its .sha256 from the latest release,
+# checks the hash, unpacks iosway.exe and iosway-view.exe into
+# %LOCALAPPDATA%\Programs\iosway and puts that folder first on your user
 # PATH. Safe to run again: it upgrades in place. Needs no admin rights and
 # never touches the machine PATH.
 #
 # Environment:
-#   SIMCAST_ZIP_URL      zip to install (default: the latest release's).
+#   IOSWAY_ZIP_URL      zip to install (default: the latest release's).
 #                          https:// or file:///; the .sha256 is read from the
 #                          same url plus ".sha256".
-#   SIMCAST_INSTALL_DIR  where to install (default %LOCALAPPDATA%\Programs\simcast)
+#   IOSWAY_INSTALL_DIR  where to install (default %LOCALAPPDATA%\Programs\iosway)
 #
 # Works in Windows PowerShell 5.1 and PowerShell 7. Run through `iex`, this
 # script shares your session, so it never calls `exit` (that would close the
@@ -25,9 +25,9 @@
   # Invoke-WebRequest's progress bar makes 5.1 downloads many times slower.
   $ProgressPreference = 'SilentlyContinue'
 
-  $DefaultZipUrl = 'https://github.com/adityaraja338/simcast/releases/latest/download/simcast-windows-x64.zip'
-  $ZipName = 'simcast-windows-x64.zip'
-  $Exes = @('simcast.exe', 'simcast-view.exe')
+  $DefaultZipUrl = 'https://github.com/adityaraja338/iosway/releases/latest/download/iosway-windows-x64.zip'
+  $ZipName = 'iosway-windows-x64.zip'
+  $Exes = @('iosway.exe', 'iosway-view.exe')
 
   function Step([string]$Text) { Write-Host ''; Write-Host "==> $Text" -ForegroundColor Cyan }
   function Ok([string]$Text) { Write-Host '  ok ' -ForegroundColor Green -NoNewline; Write-Host $Text }
@@ -36,7 +36,7 @@
   # An error the user can act on. The catch at the bottom prints only its message.
   function Fail([string]$Text) {
     $e = New-Object System.Exception $Text
-    $e.Data['simcast'] = $true
+    $e.Data['iosway'] = $true
     throw $e
   }
 
@@ -79,37 +79,37 @@
   function SetUserPath([string]$Value, [Microsoft.Win32.RegistryValueKind]$Kind) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     try { $key.SetValue('Path', $Value, $Kind) } finally { $key.Close() }
-    if (-not ('SimcastInstall.Native' -as [type])) {
-      Add-Type -Namespace SimcastInstall -Name Native -MemberDefinition @'
+    if (-not ('IoswayInstall.Native' -as [type])) {
+      Add-Type -Namespace IoswayInstall -Name Native -MemberDefinition @'
 [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
 public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
 '@
     }
     $result = [UIntPtr]::Zero
     # HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG, 5 s
-    [void][SimcastInstall.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+    [void][IoswayInstall.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
   }
 
   try {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { Fail 'This installer is for Windows.' }
-    if (-not [Environment]::Is64BitOperatingSystem) { Fail 'simcast needs 64-bit Windows (x64).' }
+    if (-not [Environment]::Is64BitOperatingSystem) { Fail 'iosway needs 64-bit Windows (x64).' }
 
     # Windows PowerShell 5.1 may default to TLS 1.0, which GitHub refuses.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     $zipUrl = $DefaultZipUrl
-    if ($env:SIMCAST_ZIP_URL) { $zipUrl = $env:SIMCAST_ZIP_URL }
-    if ($env:SIMCAST_INSTALL_DIR) {
-      $installDir = $env:SIMCAST_INSTALL_DIR
+    if ($env:IOSWAY_ZIP_URL) { $zipUrl = $env:IOSWAY_ZIP_URL }
+    if ($env:IOSWAY_INSTALL_DIR) {
+      $installDir = $env:IOSWAY_INSTALL_DIR
     } else {
-      if (-not $env:LOCALAPPDATA) { Fail 'LOCALAPPDATA is not set, so there is no default install folder. Set SIMCAST_INSTALL_DIR.' }
-      $installDir = Join-Path $env:LOCALAPPDATA 'Programs\simcast'
+      if (-not $env:LOCALAPPDATA) { Fail 'LOCALAPPDATA is not set, so there is no default install folder. Set IOSWAY_INSTALL_DIR.' }
+      $installDir = Join-Path $env:LOCALAPPDATA 'Programs\iosway'
     }
     $installDir = [IO.Path]::GetFullPath($installDir)
 
     # ---- download and check ------------------------------------------------
     Step "Downloading $zipUrl"
-    $work = Join-Path ([IO.Path]::GetTempPath()) ('simcast-install-' + [Guid]::NewGuid().ToString('N'))
+    $work = Join-Path ([IO.Path]::GetTempPath()) ('iosway-install-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
       $zip = Join-Path $work $ZipName
@@ -133,20 +133,20 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
       # checkout (target\release) is left alone.
       $prefix = $installDir.TrimEnd('\') + '\'
       # The background tunnel has no window to close: ask it to stop first.
-      $installed = Join-Path $installDir 'simcast.exe'
+      $installed = Join-Path $installDir 'iosway.exe'
       if (Test-Path -LiteralPath $installed -PathType Leaf) {
         try { & $installed tunnel stop *> $null } catch { }
       }
-      $running = @(Get-Process -Name 'simcast', 'simcast-view' -ErrorAction SilentlyContinue | Where-Object {
+      $running = @(Get-Process -Name 'iosway', 'iosway-view' -ErrorAction SilentlyContinue | Where-Object {
           $p = $null
           try { $p = $_.Path } catch { }
           $p -and $p.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
         })
       if ($running.Count -gt 0) {
-        Step 'Closing simcast'
+        Step 'Closing iosway'
         foreach ($proc in $running) {
           if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
-            Note "Closing the simcast window (pid $($proc.Id)) so it can be upgraded."
+            Note "Closing the iosway window (pid $($proc.Id)) so it can be upgraded."
             [void]$proc.CloseMainWindow()
           }
         }
@@ -158,7 +158,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         $still = @($running | Where-Object { -not $_.HasExited })
         if ($still.Count -gt 0) {
           $list = ($still | ForEach-Object { "$($_.ProcessName).exe (pid $($_.Id))" }) -join ', '
-          Fail "simcast is still running from $installDir`: $list. Close it (Ctrl+C in its terminal, close the simulator window, or run: simcast tunnel stop), then run the installer again."
+          Fail "iosway is still running from $installDir`: $list. Close it (Ctrl+C in its terminal, close the simulator window, or run: iosway tunnel stop), then run the installer again."
         }
         Ok 'Closed'
       }
@@ -169,11 +169,11 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
       try {
         Expand-Archive -LiteralPath $zip -DestinationPath $installDir -Force
       } catch {
-        Fail "Could not unpack into $installDir`: $($_.Exception.Message)`n     If simcast or its window is running, close it and run the installer again."
+        Fail "Could not unpack into $installDir`: $($_.Exception.Message)`n     If iosway or its window is running, close it and run the installer again."
       }
       foreach ($exe in $Exes) {
         $path = Join-Path $installDir $exe
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail "The zip has no $exe in it. Is $zipUrl a simcast Windows zip?" }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail "The zip has no $exe in it. Is $zipUrl a iosway Windows zip?" }
       }
       # Files from the internet carry a "downloaded" mark that makes Windows
       # warn on every start. The hash above says these are the release's files.
@@ -197,7 +197,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         }
       } finally { $key.Close() }
     }
-    # It goes first, so simcast.exe wins over any other simcast on PATH. An
+    # It goes first, so iosway.exe wins over any other iosway on PATH. An
     # entry further down is moved to the front.
     $entries = @($userPath -split ';' | Where-Object { $_.Trim() -ne '' })
     if ($entries.Count -gt 0 -and (Norm $entries[0]) -eq (Norm $installDir)) {
@@ -215,22 +215,22 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
     # ---- done --------------------------------------------------------------
     Step 'Done'
     try {
-      $version = & (Join-Path $installDir 'simcast.exe') --version
+      $version = & (Join-Path $installDir 'iosway.exe') --version
     } catch {
       if ($_.Exception.Message -match 'Application Control') {
-        Fail "Windows blocked simcast.exe: Smart App Control (or another application control policy) only runs signed apps, and this simcast build isn't signed yet. The files are installed in $installDir, but Windows won't start them while Smart App Control is on."
+        Fail "Windows blocked iosway.exe: Smart App Control (or another application control policy) only runs signed apps, and this iosway build isn't signed yet. The files are installed in $installDir, but Windows won't start them while Smart App Control is on."
       }
-      Fail "simcast.exe didn't start: $($_.Exception.Message)"
+      Fail "iosway.exe didn't start: $($_.Exception.Message)"
     }
-    if ($LASTEXITCODE -ne 0) { Fail "simcast.exe --version failed (exit $LASTEXITCODE)." }
-    Ok "simcast $version"
+    if ($LASTEXITCODE -ne 0) { Fail "iosway.exe --version failed (exit $LASTEXITCODE)." }
+    Ok "iosway $version"
 
     Write-Host ''
-    Write-Host 'Open a new terminal, then run: simcast doctor' -ForegroundColor Green
+    Write-Host 'Open a new terminal, then run: iosway doctor' -ForegroundColor Green
   } catch {
     $err = $_.Exception
     Write-Host ''
-    if ($err.Data.Contains('simcast')) {
+    if ($err.Data.Contains('iosway')) {
       Write-Host "x $($err.Message)" -ForegroundColor Red
     } else {
       Write-Host "x The install failed: $($err.Message)" -ForegroundColor Red

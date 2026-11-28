@@ -1,11 +1,11 @@
 // Bonjour advertising (docs/protocol.md, "Bonjour"): after listen, the agent
 // runs
-//   dns-sd -R "<macName>" _simcast._tcp local <port> id=<agentId> name=<macName> proto=2 port=<port> ver=<VERSION>
+//   dns-sd -R "<macName>" _iosway._tcp local <port> id=<agentId> name=<macName> proto=2 port=<port> ver=<VERSION>
 // through spawnTool, logs "Name Registered" / "Name Conflict" and writes
 // bonjour: { state, name } to the status file, restarts it with a backoff
 // (1 s up to 30 s) if it exits, and kills it on SIGTERM, SIGINT and SIGHUP
 // (server.js calls stop(); an exit hook here covers the rest).
-// Off with agent.json `bonjour: false` or SIMCAST_BONJOUR=0.
+// Off with agent.json `bonjour: false` or IOSWAY_BONJOUR=0.
 //
 // state: "starting" (the first dns-sd runs, nothing registered yet),
 // "registered", "failed" (it exited, couldn't start, or the name was taken; it
@@ -17,7 +17,7 @@ import { computerName } from './macinfo.js';
 import { writeStatus } from './runtime.js';
 import { readAgentConfigSafe } from './state.js';
 
-export const SERVICE_TYPE = '_simcast._tcp';
+export const SERVICE_TYPE = '_iosway._tcp';
 export const BACKOFF_MIN_MS = 1000;
 export const BACKOFF_MAX_MS = 30_000;
 
@@ -32,9 +32,9 @@ function setStatus(state, name) {
   writeStatus({ bonjour: current });
 }
 
-// Whether advertising is turned off (agent.json bonjour: false, SIMCAST_BONJOUR=0).
+// Whether advertising is turned off (agent.json bonjour: false, IOSWAY_BONJOUR=0).
 export function disabled() {
-  const env = String(process.env.SIMCAST_BONJOUR ?? '').trim().toLowerCase();
+  const env = String(process.env.IOSWAY_BONJOUR ?? '').trim().toLowerCase();
   if (['0', 'false', 'off', 'no'].includes(env)) return true;
   return readAgentConfigSafe().bonjour === false;
 }
@@ -66,7 +66,7 @@ export function start({ port, agentId, macName } = {}) {
   // The status file is written a tick later: `serve` replaces the whole file
   // in its own 'listening' handler, which runs after the one calling start().
   if (disabled()) {
-    log('off (agent.json "bonjour": false or SIMCAST_BONJOUR=0)');
+    log('off (agent.json "bonjour": false or IOSWAY_BONJOUR=0)');
     current = { state: 'off', name: null };
     queueMicrotask(() => { if (!run) setStatus('off', null); });
     return;
@@ -115,9 +115,9 @@ function spawnOnce(r) {
   }
 }
 
-// "Got a reply for service Test Mac._simcast._tcp.local.: Name now registered and active"
+// "Got a reply for service Test Mac._iosway._tcp.local.: Name now registered and active"
 // (the name can differ from the one asked for: mDNSResponder renames on a conflict).
-const REPLY = /Got a reply for service (.+?)\._simcast\._tcp\.?(?:local\.?)?:\s*(.*)$/i;
+const REPLY = /Got a reply for service (.+?)\._iosway\._tcp\.?(?:local\.?)?:\s*(.*)$/i;
 
 function onLine(r, child, line) {
   if (r.stopped || r.child !== child) return;

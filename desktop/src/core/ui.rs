@@ -19,7 +19,7 @@ pub enum UiEvent {
     // The simulator's pasteboard, read for a window, to go on this computer's clipboard.
     // `copied`: read because the user just copied in the window.
     Pasteboard { win: u32, text: String, copied: bool },
-    // A later launch (`simcast view`) handed its request to this process
+    // A later launch (`iosway view`) handed its request to this process
     // (the Win32 window gets it as WM_COPYDATA instead).
     #[cfg_attr(windows, allow(dead_code))]
     Request(super::Request),

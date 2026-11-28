@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# simcast host installer: makes this Mac a simcast host.
+# iosway host installer: makes this Mac a iosway host.
 #
-#   curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash
+#   curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash
 #
 # Installs Node.js if it's missing (with Homebrew when you have it, else the
 # official installer from nodejs.org: one admin password prompt), then
-# `npm i -g simcast-host`, runs `simcast-host setup` (which also starts the
+# `npm i -g iosway-host`, runs `iosway-host setup` (which also starts the
 # agent at every login) and shows a pairing code for your computer. Safe to run again.
 #
 # Options:
 #   --dry-run           print the steps, change nothing
 # Environment:
-#   SIMCAST_NODE_MAJOR  Node.js major to install when missing (default 24, an LTS)
-#   SIMCAST_NO_SETUP    set to 1 to skip `simcast-host setup`
-#   SIMCAST_NO_BREW     set to 1 to ignore Homebrew (Node then comes from nodejs.org)
-#   SIMCAST_PACKAGE     what npm installs (default simcast-host; CI passes a packed .tgz)
+#   IOSWAY_NODE_MAJOR  Node.js major to install when missing (default 24, an LTS)
+#   IOSWAY_NO_SETUP    set to 1 to skip `iosway-host setup`
+#   IOSWAY_NO_BREW     set to 1 to ignore Homebrew (Node then comes from nodejs.org)
+#   IOSWAY_PACKAGE     what npm installs (default iosway-host; CI passes a packed .tgz)
 set -euo pipefail
 
-NODE_MAJOR="${SIMCAST_NODE_MAJOR:-24}"
-PACKAGE="${SIMCAST_PACKAGE:-simcast-host}"
+NODE_MAJOR="${IOSWAY_NODE_MAJOR:-24}"
+PACKAGE="${IOSWAY_PACKAGE:-iosway-host}"
 MIN_NODE=20
 DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
@@ -41,7 +41,7 @@ run()  { if [ "$DRY_RUN" = 1 ]; then printf '  $ %s\n' "$*"; else "$@"; fi; }
 have_tty() { [ "$DRY_RUN" = 0 ] && (exec </dev/tty) 2>/dev/null; }
 
 load_brew() {
-  [ "${SIMCAST_NO_BREW:-}" = "1" ] && return 1
+  [ "${IOSWAY_NO_BREW:-}" = "1" ] && return 1
   local b
   for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
     if [ -x "$b" ]; then
@@ -86,7 +86,7 @@ install_node_pkg() {
 
 main() {
   if [ "$DRY_RUN" = 0 ]; then
-    [ "$(uname -s)" = "Darwin" ] || die "The simcast host runs on macOS only. On your Windows or Linux machine, install the simcast client instead."
+    [ "$(uname -s)" = "Darwin" ] || die "The iosway host runs on macOS only. On your Windows or Linux machine, install the iosway client instead."
     [ "$(id -u)" -ne 0 ] || die "Don't run this as root or with sudo. Run it as your normal user; it asks for your password when it needs to."
   fi
 
@@ -95,8 +95,8 @@ main() {
   if node_ok; then
     ok "Node.js $(node --version) is installed"
   else
-    echo "Installing Node.js (simcast-host needs Node $MIN_NODE or later)"
-    if [ "${SIMCAST_NO_BREW:-}" != "1" ] && command -v brew >/dev/null 2>&1; then
+    echo "Installing Node.js (iosway-host needs Node $MIN_NODE or later)"
+    if [ "${IOSWAY_NO_BREW:-}" != "1" ] && command -v brew >/dev/null 2>&1; then
       run brew install node </dev/null
     else
       install_node_pkg
@@ -104,32 +104,32 @@ main() {
     [ "$DRY_RUN" = 1 ] || node_ok || die "Node.js was installed but isn't on PATH. Open a new terminal and run this again."
   fi
 
-  step "simcast-host"
+  step "iosway-host"
   # The .pkg's global folder (/usr/local) belongs to root; Homebrew's is yours.
   if [ "$DRY_RUN" = 0 ] && [ ! -w "$(npm prefix -g)/lib" ]; then
     run sudo npm i -g "$PACKAGE"
   else
     run npm i -g "$PACKAGE"
   fi
-  [ "$DRY_RUN" = 1 ] || command -v simcast-host >/dev/null 2>&1 || die "simcast-host isn't on PATH after installing. Check: npm prefix -g"
+  [ "$DRY_RUN" = 1 ] || command -v iosway-host >/dev/null 2>&1 || die "iosway-host isn't on PATH after installing. Check: npm prefix -g"
 
-  if [ "${SIMCAST_NO_SETUP:-}" = "1" ]; then
-    step "Setup (skipped: SIMCAST_NO_SETUP=1)"
+  if [ "${IOSWAY_NO_SETUP:-}" = "1" ]; then
+    step "Setup (skipped: IOSWAY_NO_SETUP=1)"
   else
-    step "Setting up this Mac (simcast-host setup)"
+    step "Setting up this Mac (iosway-host setup)"
     local code=0
     if have_tty; then
-      simcast-host setup </dev/tty || code=$?
+      iosway-host setup </dev/tty || code=$?
     else
-      [ "$DRY_RUN" = 1 ] || warn "No terminal for questions, so setup only checks. Run 'simcast-host setup' yourself later."
-      run simcast-host setup </dev/null || code=$?
+      [ "$DRY_RUN" = 1 ] || warn "No terminal for questions, so setup only checks. Run 'iosway-host setup' yourself later."
+      run iosway-host setup </dev/null || code=$?
     fi
     [ "$DRY_RUN" = 1 ] && code=-1
     case "$code" in
       -1) ;;
       0) ok "This Mac is ready" ;;
-      2) warn "Setup needs you to finish some steps (see above). Run 'simcast-host setup' again afterwards." ;;
-      *) warn "Some setup steps failed (see above). Run 'simcast-host setup' again, or 'simcast-host doctor' for details." ;;
+      2) warn "Setup needs you to finish some steps (see above). Run 'iosway-host setup' again afterwards." ;;
+      *) warn "Some setup steps failed (see above). Run 'iosway-host setup' again, or 'iosway-host doctor' for details." ;;
     esac
   fi
 
@@ -137,12 +137,12 @@ main() {
   # `pair` waits until a PC pairs, so it only runs where someone can type the
   # code and stop it (not under CI, or `curl | bash` without a terminal).
   if have_tty; then
-    echo "Type the code below into 'simcast pair' on your PC. Ctrl+C stops waiting; pair later with 'simcast-host pair'."
-    simcast-host pair </dev/tty || true
+    echo "Type the code below into 'iosway pair' on your PC. Ctrl+C stops waiting; pair later with 'iosway-host pair'."
+    iosway-host pair </dev/tty || true
   elif [ "$DRY_RUN" = 1 ]; then
-    run simcast-host pair
+    run iosway-host pair
   else
-    echo "No terminal here, so no pairing code now. To pair your PC, run 'simcast-host pair' on this Mac, then 'simcast pair' on the PC."
+    echo "No terminal here, so no pairing code now. To pair your PC, run 'iosway-host pair' on this Mac, then 'iosway pair' on the PC."
   fi
 }
 

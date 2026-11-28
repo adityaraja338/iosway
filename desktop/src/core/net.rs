@@ -1,17 +1,17 @@
-// Talks to the simcast agent on the Mac: the /session heartbeat, the /live
+// Talks to the iosway agent on the Mac: the /session heartbeat, the /live
 // H.264 + input WebSocket, the fallback MJPEG stream and a few HTTP calls.
-// The connection work is simcast-core's (client, ws, session, mjpeg); this file
+// The connection work is iosway-core's (client, ws, session, mjpeg); this file
 // adapts it to the window: results go to the window as UiEvents, errors as the
 // plain text the window shows.
 
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use simcast_core::client::{http_builder, WINDOW_JSON_TIMEOUT};
-use simcast_core::mjpeg::PartParser;
-use simcast_core::session::{Offline, Reconnect, Session, SessionState};
-use simcast_core::ws::{connect_ws, pump, ConnectError, End, Message};
-use simcast_core::{Client, Error};
+use iosway_core::client::{http_builder, WINDOW_JSON_TIMEOUT};
+use iosway_core::mjpeg::PartParser;
+use iosway_core::session::{Offline, Reconnect, Session, SessionState};
+use iosway_core::ws::{connect_ws, pump, ConnectError, End, Message};
+use iosway_core::{Client, Error};
 use futures_util::StreamExt;
 use serde_json::Value;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
@@ -21,13 +21,13 @@ use super::ui::{UiEvent, UiSink};
 use super::video::VideoCmd;
 
 #[allow(unused_imports)]
-pub use simcast_core::types::Device;
+pub use iosway_core::types::Device;
 #[allow(unused_imports)]
-pub use simcast_core::ws::{encode, HEARTBEAT, HEARTBEAT_TIMEOUT};
+pub use iosway_core::ws::{encode, HEARTBEAT, HEARTBEAT_TIMEOUT};
 
 // Must match PROTOCOL in src/common.js. See docs/protocol.md.
 #[allow(dead_code)]
-pub const PROTOCOL: u64 = simcast_core::PROTOCOL as u64;
+pub const PROTOCOL: u64 = iosway_core::PROTOCOL as u64;
 
 #[derive(Clone, Debug)]
 pub enum MacState {
@@ -143,7 +143,7 @@ pub async fn session_task(cfg: Config, ui: UiSink) {
                     woken = true;
                     if let Some(info) = cfg.wake.clone() {
                         tokio::spawn(async move {
-                            let _ = simcast_core::wake::send(&info).await;
+                            let _ = iosway_core::wake::send(&info).await;
                         });
                     }
                 }

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-export const VERSION = '0.9.4';
+export const VERSION = '0.10.0';
 // The agent's protocol range: it serves clients of protocol MIN_CLIENT_PROTOCOL
 // to PROTOCOL, and reports the one it agrees on with each client (see
 // negotiateProtocol). PROTOCOL must match the Rust core's (crates/core/src/version.rs,
@@ -10,7 +10,7 @@ export const VERSION = '0.9.4';
 export const PROTOCOL = 2;
 export const MIN_CLIENT_PROTOCOL = 2;
 // Clients send their protocol with every request and upgrade.
-export const PROTOCOL_HEADER = 'x-simcast-protocol';
+export const PROTOCOL_HEADER = 'x-iosway-protocol';
 
 // The protocol the agent reports to a client (`protocol` in /health and the
 // hellos): min(header, max), where a missing or malformed header means 1 (a
@@ -27,7 +27,7 @@ export const DEFAULT_METRO_PORT = 8081;
 
 // Never synced, at any depth.
 export const IGNORE_ANYWHERE = new Set([
-  'node_modules', '.git', '.expo', '.simcast', '.turbo', '.next',
+  'node_modules', '.git', '.expo', '.iosway', '.turbo', '.next',
   'coverage', 'Pods', '.DS_Store', 'Thumbs.db', '.gradle', '.idea',
 ]);
 // Never synced when they sit at the project root. ("ios" is added in prebuild mode.)
@@ -87,11 +87,11 @@ export const color = {
 // cable, a dropped Wi-Fi link or a sleeping machine is noticed in seconds rather
 // than when TCP gives up minutes later. Any incoming data also counts as a sign of life.
 // The timeout is long (20 s) because a Mac short on memory can freeze for seconds
-// while it swaps. SIMCAST_HEARTBEAT_TIMEOUT_MS overrides it, for tests only (the
+// while it swaps. IOSWAY_HEARTBEAT_TIMEOUT_MS overrides it, for tests only (the
 // Rust client reads the same variable).
 export const HEARTBEAT_MS = 1000;
-export const HEARTBEAT_TIMEOUT_MS = Number(process.env.SIMCAST_HEARTBEAT_TIMEOUT_MS) > 0
-  ? Number(process.env.SIMCAST_HEARTBEAT_TIMEOUT_MS) : 20000;
+export const HEARTBEAT_TIMEOUT_MS = Number(process.env.IOSWAY_HEARTBEAT_TIMEOUT_MS) > 0
+  ? Number(process.env.IOSWAY_HEARTBEAT_TIMEOUT_MS) : 20000;
 export function heartbeat(ws, { onDead } = {}) {
   let lastSeen = Date.now();
   let lastTick = lastSeen;

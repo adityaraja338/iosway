@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const configDir = process.env.SIMCAST_CLIENT_HOME
-  || (process.env.APPDATA ? path.join(process.env.APPDATA, 'simcast') : path.join(os.homedir(), '.config', 'simcast'));
+export const configDir = process.env.IOSWAY_CLIENT_HOME
+  || (process.env.APPDATA ? path.join(process.env.APPDATA, 'iosway') : path.join(os.homedir(), '.config', 'iosway'));
 const configFile = path.join(configDir, 'config.json');
 
 export function loadConfig() {
@@ -22,7 +22,7 @@ export function saveConfig(cfg) {
 }
 
 // Identifies this PC to the Mac, which only works with the PC it's paired with.
-// base64url can start with "-", which `simcast-host unpair <id>` would read as
+// base64url can start with "-", which `iosway-host unpair <id>` would read as
 // an option, so draw again until it doesn't (as newToken does on the Mac).
 export function newClientId() {
   let id;
@@ -33,7 +33,7 @@ export function newClientId() {
 
 export function requireConfig() {
   const cfg = loadConfig();
-  if (!cfg?.host || !cfg?.token) throw new Error('Not paired with a Mac yet. Run: simcast pair');
+  if (!cfg?.host || !cfg?.token) throw new Error('Not paired with a Mac yet. Run: iosway pair');
   if (!cfg.clientId) {
     cfg.clientId = newClientId();
     saveConfig(cfg);

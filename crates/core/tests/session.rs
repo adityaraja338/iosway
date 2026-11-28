@@ -6,8 +6,8 @@ mod support;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use simcast_core::session::{Offline, Reconnect, Session, SessionState};
-use simcast_core::Error;
+use iosway_core::session::{Offline, Reconnect, Session, SessionState};
+use iosway_core::Error;
 use support::{closed_port, hello, MockAgent, SessionPlan, Then};
 
 /// Waits for a state other than `skip`, failing after `within`.
@@ -149,7 +149,7 @@ async fn old_agent_without_protocol_is_refused() {
     let agent = MockAgent::session(|_| SessionPlan::Hello(hello(None), Then::Serve)).await;
     let e = Session::hold(&agent.config()).await.err().unwrap();
     assert!(
-        matches!(&e, Error::Refused(m) if m.starts_with("The Mac runs simcast 0.3.0 (protocol 0). Update it on the Mac")),
+        matches!(&e, Error::Refused(m) if m.starts_with("The Mac runs iosway 0.3.0 (protocol 0). Update it on the Mac")),
         "{e:?}"
     );
 }

@@ -12,7 +12,7 @@ import { rawRequest, startTestAgent } from './helpers/agent.js';
 test('the constants: the agent speaks 2 only', () => {
   assert.equal(PROTOCOL, 2);
   assert.equal(MIN_CLIENT_PROTOCOL, 2);
-  assert.equal(PROTOCOL_HEADER, 'x-simcast-protocol');
+  assert.equal(PROTOCOL_HEADER, 'x-iosway-protocol');
 });
 
 test('negotiation: min(header, max); missing, malformed or below the range reports max', () => {
@@ -55,7 +55,7 @@ describe('against a real agent', () => {
     assert.equal(none.protocol, 2); // a client too old to send the header: told to update
     assert.equal(none.protocolMin, 2);
     assert.equal(none.protocolMax, 2);
-    assert.equal(none.name, 'simcast-host');
+    assert.equal(none.name, 'iosway-host');
     for (const [header, want] of [['1', 2], ['2', 2], ['9', 2], ['0', 2], ['x', 2]]) {
       assert.equal((await health({ [PROTOCOL_HEADER]: header })).protocol, want, `header ${header}`);
     }

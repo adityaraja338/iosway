@@ -5,7 +5,7 @@ Read this first if you are picking up the work in a new session. It says where t
 ## Where things are
 
 - **Roadmap:** `TODO.md`, milestones M0–M9 in priority order. Work on one milestone at a time.
-- **Current milestone:** 0.9: the project is renamed from devbridge to simcast (the old name belongs to an unrelated project); the entries below use the old names. Before that, 0.8 (simple setup, macOS/Linux clients; plan `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`): streams merged, Phase 2 in progress. Earlier: M3 is done (2026-10-22; PR #2 to merge). Before that: M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
+- **Current milestone:** 0.10: the project is renamed from simcast to iosway (simcast is taken by simcast.dev); the entries below use the old names. Before that, 0.9 renamed it from devbridge to simcast (the old name belongs to an unrelated project). Before that, 0.8 (simple setup, macOS/Linux clients; plan `docs/superpowers/plans/2026-11-27-simple-setup-and-cross-platform.md`): streams merged, Phase 2 in progress. Earlier: M3 is done (2026-10-22; PR #2 to merge). Before that: M3, connect without IPs, tokens or firewall rules (plan: `docs/plans/m3-connect.md`, decisions at the bottom: all defaults). M0–M2 are done and released: v0.6.2 is the latest release, and the M1 and M2 checklists passed on a real Mac on 2026-10-21. The last M0 item (the `macos-simulator` CI job) runs once PR #1 is merged into `main` by the maintainer; agents can't merge it.
 - **Branches:**
   - `m3-connect`: cut from `m2-rust-core` at 6c7506d (v0.6.2). **Work happens here.**
   - `m2-rust-core`: M0+M1+M2, the head of PR adityaraja338/devbridge#1 to `main`. Don't commit to it any more.
@@ -40,8 +40,19 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 7. 0.8: (done) the same-Mac test. (Superseded by 0.9.)
 8. (done) 0.9: rename the GitHub repo to `adityaraja338/simcast`, then tag 0.9.0 (it needs only `NPM_TOKEN`; npm publishes `simcast-host`). The Mac running the 0.8 host moves by hand: uninstall `devbridge-host`, install `simcast-host`, pair again.
 9. Release 0.9.1.
+10. 0.10: rename the GitHub repo to `adityaraja338/iosway`, then tag 0.10.0 (npm publishes `iosway-host`). The Mac running the 0.9 host moves by hand: uninstall `simcast-host`, install `iosway-host`, pair again.
 
 ## Log
+
+### 2026-11-28: 0.10 — renamed to iosway
+
+"simcast" is taken by an unrelated iOS Simulator streaming product (simcast.dev), so everything is renamed again, and the version is 0.10.0. Nobody else uses the tool, so there is no migration and no aliases: the old names simply stop existing.
+
+- **Commands:** `simcast` (`simcast.exe`) → `iosway` (`iosway.exe`); `simcast-view` → `iosway-view`; `simcast-host` (npm package and bin, `bin/simcast-host.js`) → `iosway-host` (`bin/iosway-host.js`). Crates `simcast-core`/`simcast-cli`/`simcast-view` → `iosway-core`/`iosway-cli`/`iosway-view` (`iosway_core` in Rust).
+- **Places:** `~/.simcast` → `~/.iosway`; `~/.config/simcast`, the XDG data folder and the Windows `%APPDATA%`/`%LOCALAPPDATA%` folders → `iosway`; the Windows install dir `…\Programs\simcast` → `…\Programs\iosway`; LaunchAgent `com.simcast.host` → `com.iosway.host`; log `~/Library/Logs/simcast-host.log` → `~/Library/Logs/iosway-host.log`.
+- **Wire:** Bonjour `_simcast._tcp` → `_iosway._tcp`; headers `x-simcast-*` → `x-iosway-*`; env vars `SIMCAST_*` → `IOSWAY_*`; `.simcastignore` → `.ioswayignore`.
+- **Release:** GitHub `adityaraja338/simcast` → `adityaraja338/iosway` (URLs only; the repo is renamed after this); assets `iosway-<target>.tar.gz`, `iosway-windows-x64.zip`, `iosway-host-<v>.tgz`. The install scripts keep their file names.
+- **Rest:** window titles, user agents, temp dir prefixes, test fixtures (`IoswayCng`, `IoswaySynced`, `iosway-cng`), docs, CI workflows, packaging and templates; `simcast-product-brief.md` → `iosway-product-brief.md`. History (this log's older entries, `docs/plans/`, `docs/superpowers/`, ticked TODO items) keeps the old names.
 
 ### 2026-11-28: 0.9.4 — tidy-ups from the Windows check
 

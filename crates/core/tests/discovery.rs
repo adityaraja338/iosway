@@ -1,5 +1,5 @@
 //! Discovery against an in-test mDNS responder (and `test/fakes/dns-sd.js` once
-//! it exists), reached through `SIMCAST_MDNS_TARGET`, so nothing here touches
+//! it exists), reached through `IOSWAY_MDNS_TARGET`, so nothing here touches
 //! the real network. Each candidate's `/health` is a tiny HTTP server.
 
 use std::net::SocketAddr;
@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use simcast_core::discovery::{self, FoundMac, TARGET_ENV};
+use iosway_core::discovery::{self, FoundMac, TARGET_ENV};
 use simple_dns::rdata::{RData, A, PTR, SRV, TXT};
 use simple_dns::{Label, Name, Packet, ResourceRecord, CLASS, QTYPE, TYPE};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 
-/// `SIMCAST_MDNS_TARGET` is process-wide: one test at a time.
+/// `IOSWAY_MDNS_TARGET` is process-wide: one test at a time.
 static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const QUICK: Duration = Duration::from_millis(600);
@@ -21,7 +21,7 @@ const QUICK: Duration = Duration::from_millis(600);
 /// One registration the responder answers for.
 #[derive(Clone)]
 struct Reg {
-    /// The instance label ("Studio" in `Studio._simcast._tcp.local`).
+    /// The instance label ("Studio" in `Studio._iosway._tcp.local`).
     label: String,
     id: String,
     /// The TXT `name`; None leaves the key out.
@@ -54,7 +54,7 @@ struct Responder {
 
 fn instance(label: &str) -> Name<'static> {
     let mut labels = vec![Label::new_unchecked(label.as_bytes().to_vec())];
-    for l in ["_simcast", "_tcp", "local"] {
+    for l in ["_iosway", "_tcp", "local"] {
         labels.push(Label::new_unchecked(l.as_bytes()));
     }
     Name::new_with_labels(&labels).into_owned()
@@ -160,7 +160,7 @@ async fn health_server(id: &str) -> u16 {
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = tcp.local_addr().unwrap().port();
     let body = serde_json::json!({
-        "ok": true, "name": "simcast-host", "version": "0.7.1", "protocol": 2,
+        "ok": true, "name": "iosway-host", "version": "0.7.1", "protocol": 2,
         "protocolMin": 1, "protocolMax": 2, "agentId": id, "platform": "darwin"
     })
     .to_string();
@@ -368,7 +368,7 @@ impl Drop for Child {
 }
 
 /// `test/fakes/dns-sd.js` (W2) answers legacy queries for its registration on
-/// 127.0.0.1:$SIMCAST_FAKE_MDNS_PORT. Skips until that fake exists, or when
+/// 127.0.0.1:$IOSWAY_FAKE_MDNS_PORT. Skips until that fake exists, or when
 /// node isn't installed.
 #[tokio::test]
 async fn the_fake_dns_sd_is_found() {
@@ -385,13 +385,13 @@ async fn the_fake_dns_sd_is_found() {
     };
     let spawned = std::process::Command::new("node")
         .arg(&fake)
-        .args(["-R", "Test Mac", "_simcast._tcp", "local"])
+        .args(["-R", "Test Mac", "_iosway._tcp", "local"])
         .arg(port.to_string())
         .args(["id=fake-agent-id", "name=Test Mac", "proto=2"])
         .arg(format!("port={port}"))
         .arg("ver=0.7.0")
-        .env("SIMCAST_FAKE_MDNS_PORT", udp.to_string())
-        .env_remove("SIMCAST_FAKE_LOG")
+        .env("IOSWAY_FAKE_MDNS_PORT", udp.to_string())
+        .env_remove("IOSWAY_FAKE_LOG")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -425,7 +425,7 @@ async fn the_fake_dns_sd_is_found() {
     assert_eq!(again.as_ref(), Some(f));
 }
 
-/// The real network, by hand only (`cargo test -p simcast-core --test
+/// The real network, by hand only (`cargo test -p iosway-core --test
 /// discovery -- --ignored --nocapture`): multicast from every interface; prints
 /// what answered. Never fails on an empty network.
 #[tokio::test]
@@ -440,8 +440,8 @@ async fn real_network() {
         found.len(),
         start.elapsed()
     );
-    for i in simcast_core::netif::ipv4_interfaces() {
-        let virt = simcast_core::netif::is_virtual(&i.name);
+    for i in iosway_core::netif::ipv4_interfaces() {
+        let virt = iosway_core::netif::is_virtual(&i.name);
         eprintln!(
             "interface {:?} {} {} virtual={virt}",
             i.name, i.addr, i.netmask

@@ -1,6 +1,6 @@
 //! A tiny mDNS responder for the core's tests, reached through
-//! `SIMCAST_MDNS_TARGET=127.0.0.1:<port>`: it answers every query with one
-//! simcast agent (PTR, plus SRV, TXT and A in the additional records), like
+//! `IOSWAY_MDNS_TARGET=127.0.0.1:<port>`: it answers every query with one
+//! iosway agent (PTR, plus SRV, TXT and A in the additional records), like
 //! `dns-sd -R` would.
 
 use std::net::Ipv4Addr;
@@ -18,7 +18,7 @@ pub struct Announce {
 }
 
 /// Starts the responder on `127.0.0.1:<ephemeral>` (a thread, for the life of
-/// the test process) and returns its address as `SIMCAST_MDNS_TARGET` wants it.
+/// the test process) and returns its address as `IOSWAY_MDNS_TARGET` wants it.
 pub fn responder(announce: Announce) -> String {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = sock.local_addr().unwrap().to_string();
@@ -40,7 +40,7 @@ pub fn responder(announce: Announce) -> String {
 }
 
 fn answer(query: &Packet<'_>, a: &Announce) -> Option<Vec<u8>> {
-    let service = "_simcast._tcp.local";
+    let service = "_iosway._tcp.local";
     let instance = format!("{}.{service}", a.name);
     let host = format!("{}.local", a.name.replace(' ', "-"));
     let txt_strings = [

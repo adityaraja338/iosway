@@ -107,7 +107,7 @@ function startProducer(hub) {
   log(`stream ${udid}: using simctl screenshots`);
 
   // simctl screenshots in a loop.
-  const file = path.join(os.tmpdir(), `simcast-live-${udid}.jpg`);
+  const file = path.join(os.tmpdir(), `iosway-live-${udid}.jpg`);
   const loop = async () => {
     hub.child = { kill() {} }; // placeholder so subscribe() doesn't start a second loop
     while (hub.clients.size && !hub.stopped) {

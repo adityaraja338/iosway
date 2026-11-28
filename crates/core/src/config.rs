@@ -1,5 +1,5 @@
 //! The pairing file shared with the Node CLI (`src/client/config.js`):
-//! `%APPDATA%\simcast\config.json`, or `$SIMCAST_CLIENT_HOME/config.json`.
+//! `%APPDATA%\iosway\config.json`, or `$IOSWAY_CLIENT_HOME/config.json`.
 //! Both clients read and write it, so unknown keys must survive a save.
 
 use std::path::{Path, PathBuf};
@@ -18,20 +18,20 @@ pub struct ConfigStore {
 }
 
 impl ConfigStore {
-    /// The folder Node uses: `SIMCAST_CLIENT_HOME`, else `%APPDATA%\simcast`,
-    /// else `~/.config/simcast` (home from `HOME`, then `USERPROFILE`).
+    /// The folder Node uses: `IOSWAY_CLIENT_HOME`, else `%APPDATA%\iosway`,
+    /// else `~/.config/iosway` (home from `HOME`, then `USERPROFILE`).
     pub fn from_env() -> ConfigStore {
         let non_empty = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
-        let dir = if let Some(home) = non_empty("SIMCAST_CLIENT_HOME") {
+        let dir = if let Some(home) = non_empty("IOSWAY_CLIENT_HOME") {
             PathBuf::from(home)
         } else if let Some(appdata) = non_empty("APPDATA") {
-            PathBuf::from(appdata).join("simcast")
+            PathBuf::from(appdata).join("iosway")
         } else {
             let home = non_empty("HOME")
                 .or_else(|| non_empty("USERPROFILE"))
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("."));
-            home.join(".config").join("simcast")
+            home.join(".config").join("iosway")
         };
         ConfigStore {
             dir: normalize(&dir),
@@ -57,7 +57,7 @@ impl ConfigStore {
         self.dir.join("cache")
     }
 
-    /// `<dir>/windows.json`, which the window writes and `simcast view` reads.
+    /// `<dir>/windows.json`, which the window writes and `iosway view` reads.
     pub fn windows_file(&self) -> PathBuf {
         self.dir.join("windows.json")
     }
@@ -154,7 +154,7 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub wake: Option<WakeInfo>,
-    /// Sent as `x-simcast-client-name`; never saved. See [`client_name`].
+    /// Sent as `x-iosway-client-name`; never saved. See [`client_name`].
     #[serde(skip)]
     pub client_name: String,
     /// Keys this client doesn't know, kept so a save doesn't drop them.
@@ -211,7 +211,7 @@ where
 }
 
 impl Config {
-    /// A fresh config, as `simcast pair` builds it before saving.
+    /// A fresh config, as `iosway pair` builds it before saving.
     pub fn new(
         host: impl Into<String>,
         port: u16,
@@ -244,12 +244,12 @@ impl Config {
     }
 
     /// Sent with every request and upgrade: the token and which PC this is, as
-    /// `agentHeaders` in http.js, plus `x-simcast-protocol: {PROTOCOL}`.
+    /// `agentHeaders` in http.js, plus `x-iosway-protocol: {PROTOCOL}`.
     pub fn headers(&self) -> [(&'static str, String); 4] {
         [
             ("authorization", format!("Bearer {}", self.token)),
-            ("x-simcast-client", self.client_id.clone()),
-            ("x-simcast-client-name", self.client_name.clone()),
+            ("x-iosway-client", self.client_id.clone()),
+            ("x-iosway-client-name", self.client_name.clone()),
             (PROTOCOL_HEADER, PROTOCOL.to_string()),
         ]
     }
@@ -258,7 +258,7 @@ impl Config {
 /// A new client id in Node's format: 16 random bytes, base64url without padding
 /// (22 characters), like `crypto.randomBytes(16).toString('base64url')`.
 pub fn new_client_id() -> String {
-    // base64url can start with "-", which `simcast-host unpair <id>` would
+    // base64url can start with "-", which `iosway-host unpair <id>` would
     // read as an option, so draw again until it doesn't (as Node's newClientId).
     loop {
         let mut bytes = [0u8; 16];
@@ -431,12 +431,12 @@ mod tests {
 
     #[test]
     fn paths() {
-        let store = ConfigStore::at("/x/simcast");
-        assert_eq!(store.file(), Path::new("/x/simcast").join("config.json"));
-        assert_eq!(store.cache_dir(), Path::new("/x/simcast").join("cache"));
+        let store = ConfigStore::at("/x/iosway");
+        assert_eq!(store.file(), Path::new("/x/iosway").join("config.json"));
+        assert_eq!(store.cache_dir(), Path::new("/x/iosway").join("cache"));
         assert_eq!(
             store.windows_file(),
-            Path::new("/x/simcast").join("windows.json")
+            Path::new("/x/iosway").join("windows.json")
         );
     }
 
@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(n("../a/../../b"), Path::new("../../b"));
         assert_eq!(n("a/.."), Path::new("."));
         if cfg!(windows) {
-            // SIMCAST_CLIENT_HOME=C:/x/y: "Saved to C:\x\y\config.json", as in Node.
+            // IOSWAY_CLIENT_HOME=C:/x/y: "Saved to C:\x\y\config.json", as in Node.
             let store = ConfigStore::at(n("C:/x/y/"));
             assert_eq!(store.file().to_str(), Some(r"C:\x\y\config.json"));
             assert_eq!(n(r"C:\x/..\y"), Path::new(r"C:\y"));
@@ -457,13 +457,13 @@ mod tests {
 
     // The only test that touches the process environment (tests run in parallel).
     #[test]
-    fn from_env_uses_simcast_client_home() {
+    fn from_env_uses_iosway_client_home() {
         let dir = tempfile::tempdir().unwrap();
         // Forward slashes, as a shell or a script may set it on Windows.
         let home = dir.path().to_str().unwrap().replace('\\', "/");
-        std::env::set_var("SIMCAST_CLIENT_HOME", &home);
+        std::env::set_var("IOSWAY_CLIENT_HOME", &home);
         let store = ConfigStore::from_env();
-        std::env::remove_var("SIMCAST_CLIENT_HOME");
+        std::env::remove_var("IOSWAY_CLIENT_HOME");
         assert_eq!(store, ConfigStore::at(dir.path()));
         assert_eq!(store.file(), dir.path().join("config.json"));
     }
@@ -497,9 +497,9 @@ mod tests {
             cfg.headers(),
             [
                 ("authorization", "Bearer tok".to_string()),
-                ("x-simcast-client", "cid".to_string()),
-                ("x-simcast-client-name", "DESKTOP-1".to_string()),
-                ("x-simcast-protocol", "2".to_string()),
+                ("x-iosway-client", "cid".to_string()),
+                ("x-iosway-client-name", "DESKTOP-1".to_string()),
+                ("x-iosway-protocol", "2".to_string()),
             ]
         );
         let name = client_name();

@@ -1,6 +1,6 @@
-//! `simcast pair` (docs/plans/m3-connect.md section 5):
+//! `iosway pair` (docs/plans/m3-connect.md section 5):
 //! - `pair`: finds the Macs on this network (Bonjour), then asks for the code
-//!   that `simcast-host pair` shows on the Mac
+//!   that `iosway-host pair` shows on the Mac
 //! - `pair <mac-ip>`: the same without discovery
 //! - `pair --force` with no address while paired: takes the Mac over with this
 //!   PC's own token, no code needed
@@ -11,29 +11,29 @@
 use std::io::IsTerminal;
 use std::time::Duration;
 
-use simcast_core::config::ConfigStore;
-use simcast_core::discovery::{self, FoundMac};
-use simcast_core::doctor::js_number;
-use simcast_core::pairing::{self, CodePairRequest, PairOutcome};
-use simcast_core::types::Info;
-use simcast_core::version::protocol_problem;
-use simcast_core::{Client, Config, Error, Result, DEFAULT_PORT};
+use iosway_core::config::ConfigStore;
+use iosway_core::discovery::{self, FoundMac};
+use iosway_core::doctor::js_number;
+use iosway_core::pairing::{self, CodePairRequest, PairOutcome};
+use iosway_core::types::Info;
+use iosway_core::version::protocol_problem;
+use iosway_core::{Client, Config, Error, Result, DEFAULT_PORT};
 
 use crate::args::{self, flag, value, Opt};
 use crate::out;
 
 const SPEC: &[Opt] = &[value("port"), value("code"), flag("force")];
 
-const USAGE: &str = "Usage: simcast pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]";
+const USAGE: &str = "Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]";
 
-const NO_TERMINAL: &str = "There's no terminal to type the code in. Give it with --code: simcast pair [<mac-ip>] --code <digits>";
+const NO_TERMINAL: &str = "There's no terminal to type the code in. Give it with --code: iosway pair [<mac-ip>] --code <digits>";
 
-const SEVERAL: &str = "There are several Macs and no terminal to pick one in. Give its address: simcast pair <mac-ip> --code <digits>";
+const SEVERAL: &str = "There are several Macs and no terminal to pick one in. Give its address: iosway pair <mac-ip> --code <digits>";
 
-const LOCKED: &str = "Too many wrong codes, so the Mac closed pairing. Run simcast-host pair on the Mac for a new code.";
+const LOCKED: &str = "Too many wrong codes, so the Mac closed pairing. Run iosway-host pair on the Mac for a new code.";
 
 const CLOSED: &str =
-    "Pairing isn't open on the Mac (a code lasts 2 minutes). Run simcast-host pair on the Mac.";
+    "Pairing isn't open on the Mac (a code lasts 2 minutes). Run iosway-host pair on the Mac.";
 
 /// What the command line asks for: `pair [<ip>]` with a code; `host` None
 /// means discovery.
@@ -57,7 +57,7 @@ fn plan(args: &[String]) -> Result<Plan> {
         None => None,
         Some(c) => Some(clean_code(c).ok_or_else(|| {
             Error::Usage(format!(
-                "\"{c}\" isn't a pairing code. Use the 6 digits simcast-host pair shows on the Mac."
+                "\"{c}\" isn't a pairing code. Use the 6 digits iosway-host pair shows on the Mac."
             ))
         })?),
     };
@@ -131,15 +131,15 @@ async fn check_mac(host: &str, port: u16) -> Result<()> {
 fn no_host_found_lines(macos: bool) -> Vec<String> {
     let mut lines: Vec<String> = [
         "✗ No Mac found on this network.",
-        "  On the Mac, install simcast-host with one line:",
-        "    curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash",
-        "  Already installed? Check it runs (simcast-host status) and that both machines are on the same network.",
-        "  Or pair by address: simcast pair <mac-ip>",
+        "  On the Mac, install iosway-host with one line:",
+        "    curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash",
+        "  Already installed? Check it runs (iosway-host status) and that both machines are on the same network.",
+        "  Or pair by address: iosway pair <mac-ip>",
     ]
     .map(String::from)
     .to_vec();
     if macos {
-        lines.push("  On this Mac, allow your terminal in System Settings › Privacy & Security › Local Network, then run simcast pair again.".into());
+        lines.push("  On this Mac, allow your terminal in System Settings › Privacy & Security › Local Network, then run iosway pair again.".into());
     }
     lines
 }
@@ -213,7 +213,7 @@ fn ask_code() -> Option<String> {
         }
         println!(
             "{}",
-            out::dim("  Type the 6 digits simcast-host pair shows on the Mac.")
+            out::dim("  Type the 6 digits iosway-host pair shows on the Mac.")
         );
     }
 }
@@ -236,7 +236,7 @@ async fn with_code(
     let interactive = given.is_none();
     let mut next = given;
     if interactive {
-        println!("On the Mac, run simcast-host pair and type the code it shows.");
+        println!("On the Mac, run iosway-host pair and type the code it shows.");
     }
     loop {
         let code = match next.take() {
@@ -275,8 +275,8 @@ async fn with_code(
                     .unwrap_or("another PC")
                     .to_string();
                 // Two installs on one PC (WSL and Windows) share its name.
-                let by = if by == simcast_core::config::client_name() {
-                    format!("another simcast install on {by}")
+                let by = if by == iosway_core::config::client_name() {
+                    format!("another iosway install on {by}")
                 } else {
                     by
                 };
@@ -393,10 +393,10 @@ mod tests {
             no_host_found_lines(false),
             vec![
                 "✗ No Mac found on this network.",
-                "  On the Mac, install simcast-host with one line:",
-                "    curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash",
-                "  Already installed? Check it runs (simcast-host status) and that both machines are on the same network.",
-                "  Or pair by address: simcast pair <mac-ip>",
+                "  On the Mac, install iosway-host with one line:",
+                "    curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash",
+                "  Already installed? Check it runs (iosway-host status) and that both machines are on the same network.",
+                "  Or pair by address: iosway pair <mac-ip>",
             ]
         );
         let mac = no_host_found_lines(true);
@@ -448,7 +448,7 @@ mod tests {
         );
         assert_eq!(
             plan_of(&["--code", "12345"]).unwrap_err().to_string(),
-            "\"12345\" isn't a pairing code. Use the 6 digits simcast-host pair shows on the Mac."
+            "\"12345\" isn't a pairing code. Use the 6 digits iosway-host pair shows on the Mac."
         );
     }
 

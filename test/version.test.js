@@ -56,20 +56,20 @@ test('npm pack ships the bins, proto and agent code, and nothing from desktop/, 
   assert.equal(res.status, 0, res.stderr);
   const [info] = JSON.parse(res.stdout.slice(res.stdout.indexOf('[')));
   const files = info.files.map((f) => f.path.replaceAll('\\', '/'));
-  for (const want of ['bin/simcast-host.js', 'proto/idb.proto', 'src/agent/recipes/expo.js', 'package.json']) {
+  for (const want of ['bin/iosway-host.js', 'proto/idb.proto', 'src/agent/recipes/expo.js', 'package.json']) {
     assert.ok(files.includes(want), `${want} missing from the package`);
   }
   const unwanted = files.filter((f) => /^(desktop|test|docs|crates|target|\.cargo|packaging\/windows)\/|^Cargo\./.test(f));
   assert.deepEqual(unwanted, []);
-  assert.deepEqual(files.filter((f) => f === 'bin/simcast.js' || f.startsWith('src/client/') || f === 'src/cli.js'), [], 'the Node client is not in the host package');
-  assert.equal(info.filename, `simcast-host-${VERSION}.tgz`);
+  assert.deepEqual(files.filter((f) => f === 'bin/iosway.js' || f.startsWith('src/client/') || f === 'src/cli.js'), [], 'the Node client is not in the host package');
+  assert.equal(info.filename, `iosway-host-${VERSION}.tgz`);
 });
 
-test('bin/simcast-host.js --version prints the version', () => {
-  const out = execFileSync(process.execPath, [path.join(root, 'bin', 'simcast-host.js'), '--version'], { encoding: 'utf8' });
+test('bin/iosway-host.js --version prints the version', () => {
+  const out = execFileSync(process.execPath, [path.join(root, 'bin', 'iosway-host.js'), '--version'], { encoding: 'utf8' });
   assert.equal(out.trim(), VERSION);
 });
 
-test('package bins: simcast-host', () => {
-  assert.deepEqual(pkg.bin, { 'simcast-host': 'bin/simcast-host.js' });
+test('package bins: iosway-host', () => {
+  assert.deepEqual(pkg.bin, { 'iosway-host': 'bin/iosway-host.js' });
 });

@@ -22,8 +22,8 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use simcast_core::session::{Session, SessionState};
-use simcast_core::{Config, ConfigStore, Error, Result};
+use iosway_core::session::{Session, SessionState};
+use iosway_core::{Config, ConfigStore, Error, Result};
 
 use crate::out;
 
@@ -45,7 +45,7 @@ pub(crate) fn port_arg(value: Option<&str>, name: &str, default: u16) -> Result<
 /// instead of `store.require()`: it re-finds a moved Mac, wakes a sleeping one
 /// and rotates this PC's token when due. Its notes are printed dim.
 pub(crate) async fn ready(store: &ConfigStore) -> Result<Config> {
-    simcast_core::pairing::ensure_ready(store, |note| {
+    iosway_core::pairing::ensure_ready(store, |note| {
         println!("{}", out::dim(note.message()));
     })
     .await

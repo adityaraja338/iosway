@@ -1,6 +1,6 @@
 // The PCs this Mac knows (docs/protocol.md, "Authentication and the paired PC").
 //
-// ~/.simcast/clients.json (0600):
+// ~/.iosway/clients.json (0600):
 //   { version: 1, active: "<clientId>" | null,
 //     pcs: [ { id, name, via: "code", tokenHash, prevTokenHash, prevValidUntil,
 //              tokenIssuedAt, pairedAt, lastSeenAt } ] }
@@ -32,14 +32,14 @@ export const TOUCH_MS = 60 * 1000; // lastSeenAt and name changes are written at
 const FILE = path.join(agentHome, 'clients.json');
 const log = (msg) => console.log(`[${new Date().toISOString()}] clients: ${msg}`);
 
-export const UNPAIRED_REASON = 'This PC was unpaired on the Mac. Pair again: simcast pair';
-const NOT_PAIRED = 'This PC isn\'t paired with this Mac. Pair again: simcast pair';
-const OTHER_PCS_TOKEN = 'This token belongs to another PC. Pair again: simcast pair';
-const OLD_PC = 'This PC runs an older simcast. Update simcast on this PC and run "simcast pair" again.';
+export const UNPAIRED_REASON = 'This PC was unpaired on the Mac. Pair again: iosway pair';
+const NOT_PAIRED = 'This PC isn\'t paired with this Mac. Pair again: iosway pair';
+const OTHER_PCS_TOKEN = 'This token belongs to another PC. Pair again: iosway pair';
+const OLD_PC = 'This PC runs an older iosway. Update iosway on this PC and run "iosway pair" again.';
 
 // An error with an HTTP status, and extra JSON fields for the body (`code`, ...).
 // The server sends { error: message, ...body }; upgrades send the message in
-// x-simcast-error.
+// x-iosway-error.
 export class HttpError extends Error {
   constructor(status, message, body = {}) {
     super(message);
@@ -148,7 +148,7 @@ const find = (id) => db.pcs.find((pc) => pc.id === id) || null;
 const activeRecord = () => find(db.active);
 
 // Set by the server at start: only the agent writes the status file (a
-// simcast-host command that edits clients.json must not).
+// iosway-host command that edits clients.json must not).
 let serving = false;
 export function startServing() {
   serving = true;
@@ -271,10 +271,10 @@ export function stopAll() {
 
 // ---- identity and authentication ----------------------------------------------
 
-// { id, name } from the x-simcast-client headers, or null when the id is missing or malformed.
+// { id, name } from the x-iosway-client headers, or null when the id is missing or malformed.
 export function clientOf(req) {
-  const id = String(req.headers['x-simcast-client'] || '');
-  const name = String(req.headers['x-simcast-client-name'] || '').replace(/[^\x20-\x7e]/g, '').slice(0, 80) || 'another PC';
+  const id = String(req.headers['x-iosway-client'] || '');
+  const name = String(req.headers['x-iosway-client-name'] || '').replace(/[^\x20-\x7e]/g, '').slice(0, 80) || 'another PC';
   return /^[A-Za-z0-9_-]{8,64}$/.test(id) ? { id, name } : null;
 }
 
@@ -329,7 +329,7 @@ function touch(record, name) {
 // ---- records -------------------------------------------------------------------
 
 function tooMany() {
-  return new HttpError(403, `This Mac already has ${MAX_PCS} paired PCs. Unpair one on the Mac first: simcast-host pcs, then simcast-host unpair <name>.`, { code: 'too-many-pcs' });
+  return new HttpError(403, `This Mac already has ${MAX_PCS} paired PCs. Unpair one on the Mac first: iosway-host pcs, then iosway-host unpair <name>.`, { code: 'too-many-pcs' });
 }
 
 // Whether `id` could get a record (it has one, or there is room).
@@ -373,14 +373,14 @@ export function inUseBy(id) {
   return active && active.id !== id && isConnected(active.id) ? active.name : null;
 }
 
-// "another simcast install on Aadi-PC" when the holder has the requester's own
+// "another iosway install on Aadi-PC" when the holder has the requester's own
 // name (two installs on one PC, e.g. WSL and Windows, share the hostname).
 export function holderName(by, requester) {
-  return by === requester ? `another simcast install on ${by}` : by;
+  return by === requester ? `another iosway install on ${by}` : by;
 }
 
 function inUse(name, requester) {
-  return new HttpError(403, `This Mac is in use by ${holderName(name, requester)} right now. Run "simcast pair --force" on this PC to take it over.`, { code: 'in-use', by: name });
+  return new HttpError(403, `This Mac is in use by ${holderName(name, requester)} right now. Run "iosway pair --force" on this PC to take it over.`, { code: 'in-use', by: name });
 }
 
 // Step 8: lets `client` ({ id, name, via }) in, or throws an HttpError.

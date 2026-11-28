@@ -1,20 +1,20 @@
-//! `simcast run [ios|android]` (`runCmd`).
+//! `iosway run [ios|android]` (`runCmd`).
 
 use std::path::Path;
 use std::time::Duration;
 
-use simcast_core::config::ConfigStore;
-use simcast_core::doctor::direct_from_env;
-use simcast_core::metro;
-use simcast_core::tunnel::{PortName, PortSpec};
-use simcast_core::tunnel_files;
-use simcast_core::types::Health;
+use iosway_core::config::ConfigStore;
+use iosway_core::doctor::direct_from_env;
+use iosway_core::metro;
+use iosway_core::tunnel::{PortName, PortSpec};
+use iosway_core::tunnel_files;
+use iosway_core::types::Health;
 
 use super::tunnel::PortWait;
-use simcast_core::run::{Recent, RunDone, RunEvent, RunRequest, RECENT_SHOWN};
-use simcast_core::session::Session;
-use simcast_core::sync::{detect_cng, find_project_root, project_id};
-use simcast_core::{Client, Config, Error, Result, DEFAULT_METRO_PORT};
+use iosway_core::run::{Recent, RunDone, RunEvent, RunRequest, RECENT_SHOWN};
+use iosway_core::session::Session;
+use iosway_core::sync::{detect_cng, find_project_root, project_id};
+use iosway_core::{Client, Config, Error, Result, DEFAULT_METRO_PORT};
 
 use crate::args::{self, flag, value, Opt};
 use crate::{out, platform};
@@ -32,7 +32,7 @@ const SPEC: &[Opt] = &[
 ];
 
 const LOST_HINT: &str =
-    "If a build was running, it keeps going on the Mac; run \"simcast run ios\" again to pick it up.";
+    "If a build was running, it keeps going on the Mac; run \"iosway run ios\" again to pick it up.";
 
 /// Options as Node: `-d/--device <d>`, `--rebuild`, `--clean`, `--metro-port <p>`,
 /// `--metro-host <ip>`, `-v/--verbose`, `--skip-sync`, `--show-mac`, and M3's
@@ -51,20 +51,20 @@ const LOST_HINT: &str =
 /// 2. if `!metro::metro_running(port)`: yellow
 ///    "! Metro isn't running on port {p}. Start it in another terminal: npx expo start --dev-client"
 ///    (`npx expo start` when the project doesn't list expo-dev-client)
-/// 3. the mode: direct with `--direct`, `--metro-host` or `SIMCAST_NETWORK=direct`;
+/// 3. the mode: direct with `--direct`, `--metro-host` or `IOSWAY_NETWORK=direct`;
 ///    else the tunnel:
 ///    `tunnel_files::add_port(metro)`, the helper started if needed, and up to
 ///    5 s for the port to listen on the Mac. Then dim "  Metro tunnel:
 ///    localhost:{macPort} on the Mac → port {p} on this PC" (and, when the
-///    helper was just started, "  (runs in the background; simcast tunnel
+///    helper was just started, "  (runs in the background; iosway tunnel
 ///    stop ends it)") and `devServerUrl` `http://localhost:{macPort}`. A busy port
 ///    on the Mac is an error; a tunnel that doesn't come up is yellow "! The
 ///    tunnel didn't come up ({detail}); using the direct connection this time."
 /// 4. direct: `--metro-host`, else `metro::direct_host` (when Metro runs; its
 ///    problem printed yellow), else `metro::local_address_to`
 /// 5. `Session::hold`; on a later loss: red "\n✗ {msg}" then dim
-///    "  If a build was running, it keeps going on the Mac; run \"simcast run ios\" again to pick it up.", exit 1
-/// 6. sync (as `simcast sync`), unless `--skip-sync` (then `project_id`/`detect_cng` only)
+///    "  If a build was running, it keeps going on the Mac; run \"iosway run ios\" again to pick it up.", exit 1
+/// 6. sync (as `iosway sync`), unless `--skip-sync` (then `project_id`/`detect_cng` only)
 /// 7. `client.run(RunRequest{…})`, events printed as documented on `RunEvent`, inside
 ///    `select!` with `session.lost()`
 /// 8. close the session. Ok: green "✓ Running on the simulator ({secs:.1}s). Edit on this PC and Fast Refresh will update it."
@@ -165,7 +165,7 @@ struct IosOptions {
     verbose: bool,
     skip_sync: bool,
     show_mac: bool,
-    /// `--direct` (also `--metro-host` and `SIMCAST_NETWORK=direct`).
+    /// `--direct` (also `--metro-host` and `IOSWAY_NETWORK=direct`).
     direct: bool,
 }
 
@@ -213,10 +213,10 @@ async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
     Ok(if done.ok { 0 } else { 1 })
 }
 
-/// Whether the command line or `SIMCAST_NETWORK` (`env`, from
+/// Whether the command line or `IOSWAY_NETWORK` (`env`, from
 /// `direct_from_env`) asks for the direct connection: `--direct`,
 /// `--metro-host` (which names the PC address, so it can only be direct) or
-/// `SIMCAST_NETWORK=direct`. `SIMCAST_NETWORK=tunnel` doesn't override
+/// `IOSWAY_NETWORK=direct`. `IOSWAY_NETWORK=tunnel` doesn't override
 /// the flags. Otherwise the tunnel, when the agent has it.
 fn wants_direct(opts: &IosOptions, env: Option<bool>) -> bool {
     opts.direct || opts.metro_host.is_some() || env == Some(true)
@@ -264,7 +264,7 @@ async fn tunnel_url(
             if h.started {
                 println!(
                     "{}",
-                    out::dim("  (runs in the background; simcast tunnel stop ends it)")
+                    out::dim("  (runs in the background; iosway tunnel stop ends it)")
                 );
             }
             Ok(Some(metro::tunnel_url(mac_port)))
@@ -405,7 +405,7 @@ fn event_line(ev: &RunEvent, verbose: bool) -> Option<(Style, String)> {
         RunEvent::Info(m) => Some((Style::Dim, format!("  {m}"))),
         RunEvent::Warn(m) => Some((Style::Yellow, format!("  ! {m}"))),
         RunEvent::Log { line, .. } if verbose => Some((Style::Dim, format!("    {line}"))),
-        RunEvent::Log { line, .. } if simcast_core::run::is_important(line) => {
+        RunEvent::Log { line, .. } if iosway_core::run::is_important(line) => {
             Some((Style::Plain, format!("    {line}")))
         }
         _ => None,

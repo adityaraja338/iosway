@@ -1142,6 +1142,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "iosway-cli"
+version = "0.10.0"
+dependencies = [
+ "crossterm",
+ "futures-util",
+ "iosway-core",
+ "lexopt",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "iosway-core"
+version = "0.10.0"
+dependencies = [
+ "flate2",
+ "futures-util",
+ "gethostname",
+ "getrandom 0.2.17",
+ "if-addrs",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha1",
+ "simple-dns",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
+name = "iosway-view"
+version = "0.10.0"
+dependencies = [
+ "embed-manifest",
+ "embed-resource",
+ "futures-util",
+ "glyphon",
+ "iosway-core",
+ "libloading",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "wgpu",
+ "windows 0.58.0",
+ "winit",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2333,60 +2387,6 @@ checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
  "libc",
-]
-
-[[package]]
-name = "simcast-cli"
-version = "0.9.4"
-dependencies = [
- "crossterm",
- "futures-util",
- "lexopt",
- "libc",
- "serde_json",
- "simcast-core",
- "tempfile",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "simcast-core"
-version = "0.9.4"
-dependencies = [
- "flate2",
- "futures-util",
- "gethostname",
- "getrandom 0.2.17",
- "if-addrs",
- "reqwest",
- "serde",
- "serde_json",
- "sha1",
- "simple-dns",
- "tar",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
-]
-
-[[package]]
-name = "simcast-view"
-version = "0.9.4"
-dependencies = [
- "embed-manifest",
- "embed-resource",
- "futures-util",
- "glyphon",
- "libloading",
- "reqwest",
- "serde_json",
- "simcast-core",
- "tokio",
- "wgpu",
- "windows 0.58.0",
- "winit",
- "zune-jpeg",
 ]
 
 [[package]]

@@ -82,7 +82,7 @@ export async function startRecording(udid) {
   const old = recordings.get(udid);
   if (old && !old.finished) throw new Error('This simulator is already recording');
   if (old) discardRecording(udid);
-  const file = path.join(os.tmpdir(), `simcast-rec-${udid}-${Date.now()}.mp4`);
+  const file = path.join(os.tmpdir(), `iosway-rec-${udid}-${Date.now()}.mp4`);
   let stop;
   try {
     stop = await viaCompanion(udid, file);

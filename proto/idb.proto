@@ -1,5 +1,5 @@
 // Vendored from https://github.com/facebook/idb/blob/main/proto/idb.proto (MIT License, Copyright (c) Meta Platforms, Inc. and affiliates).
-// simcast uses the describe, video_stream, hid, open_url and screenshot RPCs.
+// iosway uses the describe, video_stream, hid, open_url and screenshot RPCs.
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  *

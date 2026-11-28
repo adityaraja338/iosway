@@ -1,6 +1,6 @@
 // The process: one connection to the Mac shared by every window, the device
 // list, routing of background events to the right window, and the rules for
-// one device per window (the popup, and requests from `simcast view`).
+// one device per window (the popup, and requests from `iosway view`).
 
 use std::cell::{Cell, RefCell};
 use std::sync::mpsc::{channel, Receiver};
@@ -95,7 +95,7 @@ struct App {
     events: Receiver<UiEvent>,
     next_win: u32,
     started: bool,
-    // `simcast view --device …` requests waiting for the device list.
+    // `iosway view --device …` requests waiting for the device list.
     pending: Vec<Request>,
     asks: Vec<Ask>,
     // Windows whose device menu is waiting to be shown.
@@ -331,7 +331,7 @@ unsafe fn run_asks() {
 }
 
 unsafe fn ask_where(parent: HWND, current: &str, new: &str) -> Choice {
-    let title = wide("simcast");
+    let title = wide("iosway");
     let main = wide(&format!("Open {new}?"));
     let content = wide(&format!("This window shows {current}. Each window shows one simulator."));
     let same = wide(&format!("Open in this window\nShuts down {current} on the Mac"));
@@ -514,7 +514,7 @@ impl App {
         self.write_state();
     }
 
-    // A later `simcast view`.
+    // A later `iosway view`.
     unsafe fn on_request(&mut self, req: Request) -> Option<()> {
         let Some(r) = self.recent() else {
             self.open_window(req.device, req.quality, None);
@@ -675,7 +675,7 @@ impl App {
         }
     }
 
-    // Tells `simcast view` which windows are open, on which devices, and which
+    // Tells `iosway view` which windows are open, on which devices, and which
     // was used last, so it can ask before replacing one.
     fn write_state(&self) {
         let ms = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);

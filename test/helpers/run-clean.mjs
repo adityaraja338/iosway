@@ -1,4 +1,4 @@
-// Runs `simcast-host clean` in its own process, so agentHome and the other
+// Runs `iosway-host clean` in its own process, so agentHome and the other
 // import-time paths pick up the env the test set. Arguments go to cleanCmd().
 // With CLEAN_GUARD=<JSON array of [target, roots|null]> it instead prints, one
 // line per pair, what assertSafePath does: {"ok":path} or {"error":message}
@@ -12,7 +12,7 @@ import path from 'node:path';
 const { assertSafePath, cleanCmd } = await import('../../src/agent/clean.js');
 
 const becomeBusy = () => fs.writeFileSync(
-  path.join(process.env.SIMCAST_HOME, 'agent-status.json'),
+  path.join(process.env.IOSWAY_HOME, 'agent-status.json'),
   JSON.stringify({ pid: process.pid, port: 7878, busy: 'build' }),
 );
 const hooks = {

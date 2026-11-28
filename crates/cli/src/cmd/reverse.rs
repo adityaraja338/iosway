@@ -1,11 +1,11 @@
-//! `simcast reverse <port>[:<pc-port>]`, `--list`, `--remove <port>` and
+//! `iosway reverse <port>[:<pc-port>]`, `--list`, `--remove <port>` and
 //! `--remove-all`: a port on this PC reachable as `localhost:<port>` on the
 //! Mac (a backend for the app), through the tunnel helper. The ports are kept in `tunnel.json` until removed, or until this PC
 //! pairs with another Mac (Q10).
 
-use simcast_core::tunnel::{PortName, PortSpec};
-use simcast_core::tunnel_files;
-use simcast_core::{Client, Config, ConfigStore, Error, Result};
+use iosway_core::tunnel::{PortName, PortSpec};
+use iosway_core::tunnel_files;
+use iosway_core::{Client, Config, ConfigStore, Error, Result};
 
 use super::tunnel::{self as helper, PortWait};
 use crate::args::{self, flag, value, Opt};
@@ -14,9 +14,9 @@ use crate::out;
 const SPEC: &[Opt] = &[flag("list"), value("remove"), flag("remove-all")];
 
 const USAGE: &str =
-    "Usage: simcast reverse <port>[:<pc-port>] | --list | --remove <port> | --remove-all";
+    "Usage: iosway reverse <port>[:<pc-port>] | --list | --remove <port> | --remove-all";
 
-const NO_ID: &str = "The Mac didn't say who it is. Pair again: simcast pair";
+const NO_ID: &str = "The Mac didn't say who it is. Pair again: iosway pair";
 
 /// What the command line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,10 +60,10 @@ fn action(args: &[String]) -> Result<Action> {
     };
     // Q11: the Mac port equals the PC port for now (the syntax stays open);
     // the agent's test-only port offset is the exception.
-    let offset = std::env::var_os("SIMCAST_TUNNEL_PORT_OFFSET").is_some_and(|v| !v.is_empty());
+    let offset = std::env::var_os("IOSWAY_TUNNEL_PORT_OFFSET").is_some_and(|v| !v.is_empty());
     if port != pc_port && !offset {
         return Err(Error::Usage(format!(
-            "The port on the Mac must be the same as the one on this PC for now: simcast reverse {pc_port}"
+            "The port on the Mac must be the same as the one on this PC for now: iosway reverse {pc_port}"
         )));
     }
     Ok(Action::Add { port, pc_port })
@@ -86,7 +86,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
             let before = tunnel_files::load(&store);
             if !before.ports.iter().any(|p| p.port == port) {
                 return Err(Error::Other(format!(
-                    "Port {port} isn't in the tunnel (simcast reverse --list shows the ports)."
+                    "Port {port} isn't in the tunnel (iosway reverse --list shows the ports)."
                 )));
             }
             tunnel_files::remove_port(&store, port)?;
@@ -149,7 +149,7 @@ async fn add(
             if h.started {
                 println!(
                     "{}",
-                    out::dim("  (runs in the background; simcast tunnel stop ends it)")
+                    out::dim("  (runs in the background; iosway tunnel stop ends it)")
                 );
             }
             Ok(0)
@@ -159,7 +159,7 @@ async fn add(
             Err(Error::Other(p.error.unwrap_or_default()))
         }
         PortWait::TimedOut(why) => Err(Error::Other(format!(
-            "The tunnel didn't come up ({why}). Port {port} is saved; simcast tunnel shows when it's up."
+            "The tunnel didn't come up ({why}). Port {port} is saved; iosway tunnel shows when it's up."
         ))),
     }
 }
@@ -172,14 +172,14 @@ async fn list(store: &ConfigStore, cfg: &Config) -> Result<i32> {
         Vec::new()
     };
     if ports.is_empty() {
-        println!("No tunnel ports. Add one: simcast reverse <port>");
+        println!("No tunnel ports. Add one: iosway reverse <port>");
         return Ok(0);
     }
     let status = Client::new(cfg.clone()).tunnel_ports().await?;
     for spec in &ports {
         let line = match status.ports.iter().find(|p| p.port == spec.port) {
             Some(p) if status.connected => helper::port_line(p),
-            _ => helper::wanted_line(spec, "not connected (simcast tunnel)"),
+            _ => helper::wanted_line(spec, "not connected (iosway tunnel)"),
         };
         println!("{line}{}", helper::name_suffix(Some(spec.name)));
     }
@@ -227,10 +227,10 @@ mod tests {
         );
         assert!(matches!(act(&["0"]), Err(Error::Usage(_))));
         assert!(matches!(act(&["--remove", "70000"]), Err(Error::Usage(_))));
-        if std::env::var_os("SIMCAST_TUNNEL_PORT_OFFSET").is_none() {
+        if std::env::var_os("IOSWAY_TUNNEL_PORT_OFFSET").is_none() {
             assert_eq!(
                 act(&["3000:3001"]).unwrap_err().to_string(),
-                "The port on the Mac must be the same as the one on this PC for now: simcast reverse 3001"
+                "The port on the Mac must be the same as the one on this PC for now: iosway reverse 3001"
             );
         }
     }

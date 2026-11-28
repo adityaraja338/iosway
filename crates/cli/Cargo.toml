@@ -1,18 +1,18 @@
 [package]
-name = "simcast-cli"
+name = "iosway-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "simcast: use a Mac's iOS Simulator from Windows, macOS or Linux"
+description = "iosway: use a Mac's iOS Simulator from Windows, macOS or Linux"
 
 [[bin]]
-name = "simcast"
+name = "iosway"
 path = "src/main.rs"
 
 [dependencies]
 crossterm = "0.29"
-simcast-core = { workspace = true }
+iosway-core = { workspace = true }
 futures-util = { workspace = true }
 lexopt = { workspace = true }
 serde_json = { workspace = true }

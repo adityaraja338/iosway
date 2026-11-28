@@ -1,4 +1,4 @@
-// agent-status.json: what the running agent tells `simcast-host status`,
+// agent-status.json: what the running agent tells `iosway-host status`,
 // `serve` and the checks (pid, port, version, busy, ...). Only the agent writes it.
 import fs from 'node:fs';
 import http from 'node:http';
@@ -100,9 +100,9 @@ const validPort = (value) => {
 };
 
 // The port the agent listens on: the running agent's (live pid), then a valid
-// SIMCAST_PORT, then agent.json's, then the default. Invalid values are skipped.
+// IOSWAY_PORT, then agent.json's, then the default. Invalid values are skipped.
 export function agentPort(status = readStatus()) {
-  const candidates = [status && pidAlive(status.pid) ? status.port : null, process.env.SIMCAST_PORT, readAgentConfigSafe().port];
+  const candidates = [status && pidAlive(status.pid) ? status.port : null, process.env.IOSWAY_PORT, readAgentConfigSafe().port];
   for (const value of candidates) {
     const port = validPort(value);
     if (port) return port;
@@ -112,7 +112,7 @@ export function agentPort(status = readStatus()) {
 
 // GET /health on this Mac. Resolves { ...body, status } for any HTTP answer (no
 // body fields when it isn't JSON), or null when nothing answers in time.
-// isAgentHealth() tells a simcast agent from another program on the port.
+// isAgentHealth() tells a iosway agent from another program on the port.
 export function agentHealth(port = agentPort(), timeoutMs = 1500) {
   return new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: timeoutMs }, (res) => {
@@ -138,7 +138,7 @@ export const isAgentHealth = (h) => h?.status === 200 && HOST_NAMES.includes(h.n
 // The version installed on disk now: package.json next to the running bin
 // (process.argv[1], as launchd gave it), else next to this module. Read each call; null when unreadable.
 export function installedVersion() {
-  const fromBin = process.argv[1] && /bin[\\/]simcast-host\.js$/.test(process.argv[1]) ? path.resolve(path.dirname(process.argv[1]), '..') : null;
+  const fromBin = process.argv[1] && /bin[\\/]iosway-host\.js$/.test(process.argv[1]) ? path.resolve(path.dirname(process.argv[1]), '..') : null;
   const root = fromBin || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   try {
     return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version || null;
@@ -147,7 +147,7 @@ export function installedVersion() {
   }
 }
 
-// After `npm i -g simcast-host@latest` the running agent is
+// After `npm i -g iosway-host@latest` the running agent is
 // old. Every intervalMs, once the installed version differs and the agent is
 // idle, it logs and exits 0; the LaunchAgent (KeepAlive) starts the new one.
 export function watchForUpgrade({ isBusy, exit, intervalMs = 60000 }) {

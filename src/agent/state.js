@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PORT } from '../common.js';
 
-export const agentHome = process.env.SIMCAST_HOME || path.join(os.homedir(), '.simcast');
+export const agentHome = process.env.IOSWAY_HOME || path.join(os.homedir(), '.iosway');
 export const agentConfigFile = path.join(agentHome, 'agent.json');
 
 // base64url can start with "-", which a command line reads as an option, so

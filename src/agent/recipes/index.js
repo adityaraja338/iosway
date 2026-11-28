@@ -58,7 +58,7 @@ export function pickRecipe(src, id) {
   const recipe = recipes.find((r) => r.detect(src));
   if (!recipe) {
     throw new Error(
-      `simcast doesn't recognize this project. Supported frameworks: ${recipes.map((r) => r.name).join(', ')}. `
+      `iosway doesn't recognize this project. Supported frameworks: ${recipes.map((r) => r.name).join(', ')}. `
       + 'To add one, see "Adding support for a framework" in CONTRIBUTING.md.',
     );
   }

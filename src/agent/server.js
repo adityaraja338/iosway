@@ -303,7 +303,7 @@ async function simAction(body) {
     case 'push': {
       const bundleId = body.bundleId || lastBundle;
       if (!bundleId) throw new HttpError(400, 'No bundle id. Run the app once first, or pass --bundle.');
-      await sim.push(dev.udid, bundleId, value || { aps: { alert: 'Hello from simcast' } });
+      await sim.push(dev.udid, bundleId, value || { aps: { alert: 'Hello from iosway' } });
       break;
     }
     default: throw new HttpError(400, `Unknown action "${action}"`);
@@ -341,7 +341,7 @@ async function streamScreen(req, res, query) {
   const dev = await sim.resolveDevice(query.get('device'));
   if (dev.state !== 'Booted') await sim.boot(dev.udid);
   const fps = Math.min(30, Math.max(1, Number(query.get('fps')) || 30));
-  const boundary = 'simcastframe';
+  const boundary = 'ioswayframe';
   res.writeHead(200, {
     'content-type': `multipart/x-mixed-replace; boundary=${boundary}`,
     'cache-control': 'no-cache, no-store',
@@ -391,7 +391,7 @@ export function startAgent({ port } = {}) {
   const cfg = loadAgentConfig();
   clients.startServing();
   macName(); // asked once at start, so /health soon has it
-  const listenPort = Number(port || process.env.SIMCAST_PORT || cfg.port);
+  const listenPort = Number(port || process.env.IOSWAY_PORT || cfg.port);
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://agent');
@@ -401,7 +401,7 @@ export function startAgent({ port } = {}) {
       // 1. /health: no checks.
       if (route === 'GET /health') {
         return sendJson(res, 200, {
-          ok: true, name: 'simcast-host', version: VERSION, protocol: protocolOf(req),
+          ok: true, name: 'iosway-host', version: VERSION, protocol: protocolOf(req),
           protocolMin: MIN_CLIENT_PROTOCOL, protocolMax: PROTOCOL, agentId: cfg.agentId, macName: macNameNow(),
           pairing: pairing.status().open, platform: process.platform, features: ['doctor'],
         });
@@ -413,7 +413,7 @@ export function startAgent({ port } = {}) {
       // 3. Pairing with a code: no bearer token, a valid client id.
       if (route === 'POST /pair/code') {
         const client = clients.clientOf(req);
-        if (!client) throw new HttpError(400, 'This PC runs an older simcast. Update simcast on this PC and run "simcast pair" again.');
+        if (!client) throw new HttpError(400, 'This PC runs an older iosway. Update iosway on this PC and run "iosway pair" again.');
         const body = await readJson(req, 64 * 1024);
         const paired = pairing.tryCode(client, body.code, body.force === true);
         return sendJson(res, 200, {
@@ -517,12 +517,12 @@ export function startAgent({ port } = {}) {
   // WebSockets: /session is the PC's control connection (heartbeats, so either side
   // notices a lost connection within seconds); /live carries H.264 frames out and input in;
   // /tunnel is the PC's tunnel control connection. /tunnel/data is a raw TCP
-  // stream (Upgrade: simcast-tcp) and never goes through the WebSocket server.
+  // stream (Upgrade: iosway-tcp) and never goes through the WebSocket server.
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://agent');
     const refuse = (status, msg) => {
-      socket.write(`HTTP/1.1 ${status}\r\nx-simcast-error: ${encodeURIComponent(msg)}\r\nConnection: close\r\n\r\n`);
+      socket.write(`HTTP/1.1 ${status}\r\nx-iosway-error: ${encodeURIComponent(msg)}\r\nConnection: close\r\n\r\n`);
       socket.destroy();
     };
     if (!['/live', '/session', '/tunnel', '/tunnel/data'].includes(url.pathname)) return refuse('404 Not Found', `No route ${url.pathname}`);
@@ -556,8 +556,8 @@ export function startAgent({ port } = {}) {
     // Only one agent at a time: a second one (the LaunchAgent plus a manual
     // `serve`, say) leaves quietly; anything else on the port is an error.
     if (isAgentHealth(await agentHealth(listenPort, 2000))) {
-      console.log(`Another simcast-host is already running on port ${listenPort}.`);
-      console.log('  Use the running one, or stop it first: simcast-host uninstall. If another program uses the port, give the host another with --port.');
+      console.log(`Another iosway-host is already running on port ${listenPort}.`);
+      console.log('  Use the running one, or stop it first: iosway-host uninstall. If another program uses the port, give the host another with --port.');
       process.exit(0);
     }
     console.error(color.red(`Port ${listenPort} is used by another program. Stop it, or start the agent with --port.`));
@@ -565,10 +565,10 @@ export function startAgent({ port } = {}) {
   });
   server.listen(listenPort, '0.0.0.0', () => {
     const boundPort = server.address().port; // differs from listenPort when 0 was asked for
-    console.log(color.bold(`simcast agent ${VERSION} listening on port ${boundPort}`));
+    console.log(color.bold(`iosway agent ${VERSION} listening on port ${boundPort}`));
     console.log(`Data folder: ${agentHome}`);
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
-    console.log(`\nPair a PC: run ${color.cyan('simcast-host pair')} on this Mac, then ${color.cyan('simcast pair')} on the PC.`);
+    console.log(`\nPair a PC: run ${color.cyan('iosway-host pair')} on this Mac, then ${color.cyan('iosway pair')} on the PC.`);
     macName().then((name) => bonjour.start({ port: boundPort, agentId: cfg.agentId, macName: name }));
   });
   const stopWatching = watchStalls({ during: () => (runStep ? `run step "${runStep}"` : '') });

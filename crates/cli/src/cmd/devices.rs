@@ -1,8 +1,8 @@
-//! `simcast devices [--all]` (`devicesCmd`).
+//! `iosway devices [--all]` (`devicesCmd`).
 
-use simcast_core::config::ConfigStore;
-use simcast_core::types::Device;
-use simcast_core::{Client, Result};
+use iosway_core::config::ConfigStore;
+use iosway_core::types::Device;
+use iosway_core::{Client, Result};
 
 use crate::out;
 

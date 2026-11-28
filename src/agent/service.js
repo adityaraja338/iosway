@@ -1,4 +1,4 @@
-// How the agent keeps running: a LaunchAgent (com.simcast.host) in your
+// How the agent keeps running: a LaunchAgent (com.iosway.host) in your
 // logged-in session, not a system daemon. The simulator and code signing both
 // need that session.
 import fs from 'node:fs';
@@ -9,11 +9,11 @@ import { color } from '../common.js';
 import { run, spawnTool } from './exec.js';
 import { AGENT_LABEL, LAUNCH_AGENTS_DIR, LOG_FILE, uid } from './paths.js';
 
-const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'simcast-host.js');
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'iosway-host.js');
 
 // Settings a user may have exported when running `install`; the service should
 // see the same ones, since launchd starts it with an almost empty environment.
-const CARRIED_ENV = ['SIMCAST_EXTRA_PATH', 'SIMCAST_HOME', 'SIMCAST_LOG_FILE', 'SIMCAST_TUNNEL_PORT_OFFSET'];
+const CARRIED_ENV = ['IOSWAY_EXTRA_PATH', 'IOSWAY_HOME', 'IOSWAY_LOG_FILE', 'IOSWAY_TUNNEL_PORT_OFFSET'];
 
 // The CARRIED_ENV values an existing plist has, so running setup again (after
 // an upgrade, say) keeps them unless the shell sets them anew.
@@ -99,7 +99,7 @@ export async function installCmd(args = []) {
   console.log(color.green('Agent installed and started. It starts again when you log in.'));
   console.log(`  LaunchAgent: ${file}`);
   console.log(`  Log:         ${LOG_FILE}`);
-  console.log(`\nNext, connect your computer: ${color.cyan('simcast-host pair')}`);
+  console.log(`\nNext, connect your computer: ${color.cyan('iosway-host pair')}`);
   return 0;
 }
 
@@ -110,7 +110,7 @@ export async function uninstallCmd(args = []) {
   const hadFile = fs.existsSync(file);
   fs.rmSync(file, { force: true });
   if (!wasLoaded && !hadFile) {
-    console.log(`No simcast LaunchAgent was installed (${file}).`);
+    console.log(`No iosway LaunchAgent was installed (${file}).`);
   } else {
     console.log(color.green('Agent stopped and removed.'));
     if (hadFile) console.log(`  Removed ${file}`);

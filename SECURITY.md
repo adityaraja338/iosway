@@ -1,18 +1,18 @@
 # Security policy
 
-## How simcast works, security-wise
+## How iosway works, security-wise
 
-The agent on the Mac accepts a project's source code from a paired PC, installs its dependencies, builds it and runs it. Anyone who has a valid token for the agent can make the Mac run code of their choice. Treat a PC's token (in `config.json`, in `%APPDATA%\simcast` on Windows and `~/.config/simcast` on macOS and Linux) like the password to your Mac user account.
+The agent on the Mac accepts a project's source code from a paired PC, installs its dependencies, builds it and runs it. Anyone who has a valid token for the agent can make the Mac run code of their choice. Treat a PC's token (in `config.json`, in `%APPDATA%\iosway` on Windows and `~/.config/iosway` on macOS and Linux) like the password to your Mac user account.
 
-**Pairing.** A PC pairs with a 6-digit code that `simcast-host pair` shows on the Mac. A code works once, for 2 minutes, and the third wrong code closes pairing. So someone guessing has 3 tries in 10⁶ per pairing window. Anyone on the network can use up those 3 tries; that only closes the window, and you open a new one. The code is compared in constant time, and the agent keeps only its hash.
+**Pairing.** A PC pairs with a 6-digit code that `iosway-host pair` shows on the Mac. A code works once, for 2 minutes, and the third wrong code closes pairing. So someone guessing has 3 tries in 10⁶ per pairing window. Anyone on the network can use up those 3 tries; that only closes the window, and you open a new one. The code is compared in constant time, and the agent keeps only its hash.
 
-**Tokens.** Each PC gets its own token (24 random bytes). The Mac stores only a SHA-256 hash of each one, in `~/.simcast/clients.json`, readable only by you. `simcast-host unpair` removes a PC and closes its connections. The agent accepts only each PC's own token. The Mac-local admin API, which `simcast-host pair`, `pcs` and `unpair` use, only answers on the Mac's loopback and needs a separate admin token from agent.json.
+**Tokens.** Each PC gets its own token (24 random bytes). The Mac stores only a SHA-256 hash of each one, in `~/.iosway/clients.json`, readable only by you. `iosway-host unpair` removes a PC and closes its connections. The agent accepts only each PC's own token. The Mac-local admin API, which `iosway-host pair`, `pcs` and `unpair` use, only answers on the Mac's loopback and needs a separate admin token from agent.json.
 
-**Traffic.** Traffic between the PC and the Mac is plain HTTP and WebSocket, and stays so until encryption comes (M9). Anyone on the same network can read the pairing code as it's typed, the tokens, your source code, the tunnel's traffic and the simulator video. Use simcast on a network you trust. To reach the Mac from elsewhere, use Tailscale or WireGuard; don't forward the agent's port on your router.
+**Traffic.** Traffic between the PC and the Mac is plain HTTP and WebSocket, and stays so until encryption comes (M9). Anyone on the same network can read the pairing code as it's typed, the tokens, your source code, the tunnel's traffic and the simulator video. Use iosway on a network you trust. To reach the Mac from elsewhere, use Tailscale or WireGuard; don't forward the agent's port on your router.
 
-**Finding a Mac that moved.** When the Mac doesn't answer at its saved address, the PC looks for it with Bonjour and follows any answer that carries the Mac's id (which is public: the Mac advertises it). Nothing proves that answer comes from the real Mac until encryption comes (M9), so a device on your network could pose as the Mac while it's away and receive this PC's token. The PC says so when it happens ("The Mac moved to …; saved."); if you didn't expect it, run `simcast-host unpair` for this PC on the Mac and pair again.
+**Finding a Mac that moved.** When the Mac doesn't answer at its saved address, the PC looks for it with Bonjour and follows any answer that carries the Mac's id (which is public: the Mac advertises it). Nothing proves that answer comes from the real Mac until encryption comes (M9), so a device on your network could pose as the Mac while it's away and receive this PC's token. The PC says so when it happens ("The Mac moved to …; saved."); if you didn't expect it, run `iosway-host unpair` for this PC on the Mac and pair again.
 
-**The tunnel.** For Metro and `simcast reverse`, the agent listens on the Mac's loopback only (`127.0.0.1` and `::1`), never on the network. But any program or other user logged in to the Mac can connect to those ports while the tunnel is up, and so reach Metro or your backend on the PC. On the PC, the tunnel helper only connects to `localhost` ports that this PC asked for (its allowlist in `tunnel.json`), so a Mac can't make the PC connect anywhere else.
+**The tunnel.** For Metro and `iosway reverse`, the agent listens on the Mac's loopback only (`127.0.0.1` and `::1`), never on the network. But any program or other user logged in to the Mac can connect to those ports while the tunnel is up, and so reach Metro or your backend on the PC. On the PC, the tunnel helper only connects to `localhost` ports that this PC asked for (its allowlist in `tunnel.json`), so a Mac can't make the PC connect anywhere else.
 
 These are known limits. If you have a concrete way to improve them, please open a normal issue or pull request.
 
@@ -45,7 +45,7 @@ Please don't open a public issue for a security problem. Report it privately thr
 
 Useful things to include:
 
-- The simcast version on the PC and on the Mac (`simcast --version`).
+- The iosway version on the PC and on the Mac (`iosway --version`).
 - Windows, macOS and Xcode versions, if they matter.
 - What an attacker needs (same network, the token, a local account, and so on).
 - Steps to reproduce, or a proof of concept.
@@ -54,4 +54,4 @@ Useful things to include:
 
 ## What to expect
 
-simcast is a small project, so responses are best effort. The aim is to reply within a week, agree with you on the problem and the fix, and then publish the fix and an advisory together. You'll be credited in the advisory unless you'd rather not be.
+iosway is a small project, so responses are best effort. The aim is to reply within a week, agree with you on the problem and the fix, and then publish the fix and an advisory together. You'll be credited in the advisory unless you'd rather not be.

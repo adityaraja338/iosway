@@ -1,17 +1,17 @@
 [package]
-name = "simcast-view"
+name = "iosway-view"
 version.workspace = true
 edition.workspace = true
-description = "Native window for a Mac's iOS Simulator (simcast), on Windows, macOS and Linux"
+description = "Native window for a Mac's iOS Simulator (iosway), on Windows, macOS and Linux"
 license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "simcast-view"
+name = "iosway-view"
 path = "src/main.rs"
 
 [dependencies]
-simcast-core = { path = "../crates/core" }
+iosway-core = { path = "../crates/core" }
 futures-util = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }

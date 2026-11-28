@@ -24,7 +24,7 @@ pub const MIN_CLIENT_PROTOCOL: u32 = 2;
 /// The request header that carries [`PROTOCOL`] (`Config::headers` adds it). The
 /// agent answers with `protocol: min(header, its PROTOCOL)`, or its PROTOCOL when
 /// the header is missing or below its range (so an old client is told to update).
-pub const PROTOCOL_HEADER: &str = "x-simcast-protocol";
+pub const PROTOCOL_HEADER: &str = "x-iosway-protocol";
 
 /// The agent's port when the config or `--port` doesn't say.
 pub const DEFAULT_PORT: u16 = 7878;
@@ -54,19 +54,19 @@ fn version_of(msg: &Health) -> &str {
     msg.version.as_deref().unwrap_or("undefined")
 }
 
-/// "The Mac runs simcast {version} (protocol {n}). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash"
+/// "The Mac runs iosway {version} (protocol {n}). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash"
 pub fn mac_too_old(msg: &Health) -> String {
     format!(
-        "The Mac runs simcast {} (protocol {}). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash",
+        "The Mac runs iosway {} (protocol {}). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash",
         version_of(msg),
         agent_protocol(msg)
     )
 }
 
-/// "This PC runs simcast {VERSION} but the Mac expects protocol {n}. Update simcast on this PC."
+/// "This PC runs iosway {VERSION} but the Mac expects protocol {n}. Update iosway on this PC."
 pub fn pc_too_old(msg: &Health) -> String {
     format!(
-        "This PC runs simcast {VERSION} but the Mac expects protocol {}. Update simcast on this PC.",
+        "This PC runs iosway {VERSION} but the Mac expects protocol {}. Update iosway on this PC.",
         agent_protocol(msg)
     )
 }
@@ -115,7 +115,7 @@ mod tests {
         );
         assert_eq!(
             mac_too_old(&health(json!({ "ok": true }))),
-            "The Mac runs simcast undefined (protocol 0). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash"
+            "The Mac runs iosway undefined (protocol 0). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash"
         );
     }
 
@@ -124,10 +124,10 @@ mod tests {
     #[test]
     fn protocol_problem_table() {
         let mac = |v: &str, p: i64| {
-            format!("The Mac runs simcast {v} (protocol {p}). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/simcast/releases/latest/download/install-host.sh | bash")
+            format!("The Mac runs iosway {v} (protocol {p}). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash")
         };
         let pc = |p: i64| {
-            format!("This PC runs simcast {VERSION} but the Mac expects protocol {p}. Update simcast on this PC.")
+            format!("This PC runs iosway {VERSION} but the Mac expects protocol {p}. Update iosway on this PC.")
         };
         let cases: Vec<(Value, Option<String>)> = vec![
             (
@@ -170,6 +170,6 @@ mod tests {
             (MIN_AGENT_PROTOCOL, PROTOCOL, MIN_CLIENT_PROTOCOL),
             (2, 2, 2)
         );
-        assert_eq!(PROTOCOL_HEADER, "x-simcast-protocol");
+        assert_eq!(PROTOCOL_HEADER, "x-iosway-protocol");
     }
 }

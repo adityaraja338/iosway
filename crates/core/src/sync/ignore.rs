@@ -11,7 +11,7 @@ pub const IGNORE_ANYWHERE: &[&str] = &[
     "node_modules",
     ".git",
     ".expo",
-    ".simcast",
+    ".iosway",
     ".turbo",
     ".next",
     "coverage",
@@ -26,7 +26,7 @@ pub const IGNORE_ANYWHERE: &[&str] = &[
 /// prebuild mode.
 pub const IGNORE_AT_ROOT: &[&str] = &["android", "dist", "web-build"];
 
-/// A `.simcastignore` glob (`globToRegExp` in common.js), matched over UTF-16
+/// A `.ioswayignore` glob (`globToRegExp` in common.js), matched over UTF-16
 /// units and anchored at both ends: `**` any run, `*` any run without `/`, `?`
 /// one unit that isn't `/`, everything else literal (case-sensitive).
 ///
@@ -134,7 +134,7 @@ fn close_stars(toks: &[Tok], reach: &mut [bool]) {
     }
 }
 
-/// One `.simcastignore` rule.
+/// One `.ioswayignore` rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub glob: Glob,
@@ -152,9 +152,9 @@ pub struct Ignore {
 
 impl Ignore {
     /// The rules for `root`: the built-in lists (plus `ios` at the root when
-    /// `cng`) and `<root>/.simcastignore` if it exists (read as lossy UTF-8).
+    /// `cng`) and `<root>/.ioswayignore` if it exists (read as lossy UTF-8).
     pub fn load(root: &Path, cng: bool) -> Result<Ignore> {
-        let file = root.join(".simcastignore");
+        let file = root.join(".ioswayignore");
         // Node: existsSync, then readFileSync, which throws on e.g. a folder.
         let text = if file.exists() {
             Some(String::from_utf8_lossy(&std::fs::read(&file)?).into_owned())
@@ -167,13 +167,13 @@ impl Ignore {
     /// The same from the file's text (None: no file). Lines: split on `\n`, then
     /// [`js_trim`] (which also removes `\r` and a BOM); skip empty and `#` lines;
     /// strip one leading and one trailing `/` for the glob.
-    pub fn new(cng: bool, simcastignore: Option<&str>) -> Ignore {
+    pub fn new(cng: bool, ioswayignore: Option<&str>) -> Ignore {
         let mut at_root: BTreeSet<String> = IGNORE_AT_ROOT.iter().map(|s| s.to_string()).collect();
         if cng {
             at_root.insert("ios".to_string());
         }
         let mut rules = Vec::new();
-        for raw in simcastignore.unwrap_or("").split('\n') {
+        for raw in ioswayignore.unwrap_or("").split('\n') {
             let line = js_trim(raw);
             if line.is_empty() || line.starts_with('#') {
                 continue;

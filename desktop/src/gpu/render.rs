@@ -573,11 +573,11 @@ impl Gpu {
     }
 }
 
-// SIMCAST_VIEW_SNAPSHOT=file.bmp, debug builds only (release never reads it
+// IOSWAY_VIEW_SNAPSHOT=file.bmp, debug builds only (release never reads it
 // or asks for a copyable surface).
 fn snapshot_path() -> Option<std::ffi::OsString> {
     #[cfg(debug_assertions)]
-    return std::env::var_os("SIMCAST_VIEW_SNAPSHOT");
+    return std::env::var_os("IOSWAY_VIEW_SNAPSHOT");
     #[cfg(not(debug_assertions))]
     None
 }
@@ -587,7 +587,7 @@ fn snapshot_usage() -> wgpu::TextureUsages {
 }
 
 impl Gpu {
-    // SIMCAST_VIEW_SNAPSHOT=file.bmp: every frame drawn is also written there,
+    // IOSWAY_VIEW_SNAPSHOT=file.bmp: every frame drawn is also written there,
     // for checking the window's look without screen access.
     fn write_snapshot(&self, path: &std::ffi::OsStr, buf: &wgpu::Buffer, row: u32, w: u32, h: u32, format: wgpu::TextureFormat) {
         buf.map_async(wgpu::MapMode::Read, .., |_| {});
@@ -647,7 +647,7 @@ mod snapshot_tests {
     // The frame dump is a debug-build tool only.
     #[test]
     fn snapshot_hook_is_debug_only() {
-        std::env::set_var("SIMCAST_VIEW_SNAPSHOT", "/dev/null");
+        std::env::set_var("IOSWAY_VIEW_SNAPSHOT", "/dev/null");
         assert_eq!(super::snapshot_path().is_some(), cfg!(debug_assertions));
         assert_eq!(super::snapshot_usage().is_empty(), !cfg!(debug_assertions));
     }

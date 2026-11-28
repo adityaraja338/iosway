@@ -1,12 +1,12 @@
-//! `simcast logs [--all] [-d <device>]` (`logsCmd`).
+//! `iosway logs [--all] [-d <device>]` (`logsCmd`).
 
 use std::io::Write;
 
-use simcast_core::config::ConfigStore;
-use simcast_core::session::Session;
-use simcast_core::sync::{find_project_root, project_id};
-use simcast_core::types::LogsQuery;
-use simcast_core::{Client, Result};
+use iosway_core::config::ConfigStore;
+use iosway_core::session::Session;
+use iosway_core::sync::{find_project_root, project_id};
+use iosway_core::types::LogsQuery;
+use iosway_core::{Client, Result};
 
 use crate::args::{self, flag, value, Opt};
 

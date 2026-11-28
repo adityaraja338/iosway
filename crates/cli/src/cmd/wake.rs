@@ -1,14 +1,14 @@
-//! `simcast wake`: `wake::send` with the saved `wake` details, then
+//! `iosway wake`: `wake::send` with the saved `wake` details, then
 //! `wake::wait_awake` (30 s). It reads the config with `require`, not
 //! `ensure_ready` (which would wake the Mac itself, with its own note).
 
-use simcast_core::{wake, ConfigStore, Error, Result};
+use iosway_core::{wake, ConfigStore, Error, Result};
 
 use crate::args;
 use crate::out;
 
 const NO_ADDRESS: &str =
-    "No Wake-on-LAN address for the Mac yet. Run any simcast command once while the Mac is awake.";
+    "No Wake-on-LAN address for the Mac yet. Run any iosway command once while the Mac is awake.";
 
 const NO_ANSWER: &str = "No answer after 30 s. Wake-on-LAN needs the Mac on Ethernet with \"Wake for network access\" on.";
 

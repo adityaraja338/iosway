@@ -1,8 +1,8 @@
-//! simcast: the client CLI on Windows, macOS and Linux.
+//! iosway: the client CLI on Windows, macOS and Linux.
 //!
 //! Exit codes:
 //! - 0: success, `--help` / no command outside a project or a terminal (both
-//!   print the help), the session (`simcast` alone), `-v` / `--version`, and
+//!   print the help), the session (`iosway` alone), `-v` / `--version`, and
 //!   `doctor` whatever it finds
 //! - 1: any error (printed as red "✗ {msg}" on stderr, plus the tail), an
 //!   unknown command, a failed run, a lost session, no frames in stream-test
@@ -17,7 +17,7 @@ mod platform;
 use std::future::Future;
 use std::io::Write;
 
-use simcast_core::{Result, VERSION};
+use iosway_core::{Result, VERSION};
 
 fn main() {
     platform::enable_vt();
@@ -45,13 +45,13 @@ fn block_on<F: Future<Output = Result<i32>>>(f: F) -> Result<i32> {
         .block_on(f)
 }
 
-/// `simcast` alone opens the key-driven session when a person is at a
+/// `iosway` alone opens the key-driven session when a person is at a
 /// terminal inside a project; otherwise it prints the help, as before.
 fn wants_session() -> bool {
     use std::io::IsTerminal;
     std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal()
-        && std::env::current_dir().is_ok_and(|d| simcast_core::sync::find_project_root(&d).is_ok())
+        && std::env::current_dir().is_ok_and(|d| iosway_core::sync::find_project_root(&d).is_ok())
 }
 
 /// `main(argv)` of cli.js: the first word picks the command.
@@ -85,7 +85,7 @@ fn dispatch(argv: Vec<String>) -> Result<i32> {
             Ok(0)
         }
         other => Err(args::usage(format!(
-            "Unknown command '{other}'. Run simcast --help for the list."
+            "Unknown command '{other}'. Run iosway --help for the list."
         ))),
     }
 }

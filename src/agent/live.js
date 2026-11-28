@@ -9,10 +9,10 @@ import { discardAllRecordings, discardRecording } from './record.js';
 import * as sim from './sim.js';
 
 // Real-time simulator streaming through Meta's idb_companion
-// (simcast-host setup installs it from the facebook/fb tap):
+// (iosway-host setup installs it from the facebook/fb tap):
 //   video: hardware H.264 from the simulator's own framebuffer, sent only when the screen changes
 //   input: touches streamed live over the companion's HID service, which uses Indigo on
-//          Xcode 26 and dtuhidd on Xcode 27, so simcast needs no per-version code.
+//          Xcode 26 and dtuhidd on Xcode 27, so iosway needs no per-version code.
 
 const log = (msg) => console.log(`[${new Date().toISOString()}] live: ${msg}`);
 const PROTO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'proto', 'idb.proto');
@@ -97,7 +97,7 @@ export async function companionFor(udid) {
   companions.set(udid, entry);
   entry.ready = (async () => {
     if (!(await findCompanion())) {
-      throw new Error('idb_companion is not installed on the Mac. Install it with: simcast-host setup --only idb-companion');
+      throw new Error('idb_companion is not installed on the Mac. Install it with: iosway-host setup --only idb-companion');
     }
     const dev = (await sim.listDevices()).find((d) => d.udid === udid);
     if (!dev) throw new Error(`Simulator ${udid} not found`);
@@ -215,7 +215,7 @@ export function stopAllCompanions() {
 const START4 = Buffer.from([0, 0, 0, 1]);
 // 0 flushes at the end of every gRPC message, which saves the delay but is only
 // safe if the companion never splits a frame across messages (unverified).
-const FLUSH_MS = Number(process.env.SIMCAST_AU_FLUSH_MS ?? 4);
+const FLUSH_MS = Number(process.env.IOSWAY_AU_FLUSH_MS ?? 4);
 
 // Groups H.264 NAL units into whole frames ("access units") for the decoder.
 export class AnnexBAssembler {

@@ -1,4 +1,4 @@
-//! Finding simcast agents on the LAN with Bonjour, without binding UDP 5353
+//! Finding iosway agents on the LAN with Bonjour, without binding UDP 5353
 //! (so no firewall prompt, and it works on Public networks): one-shot "legacy
 //! unicast" mDNS queries (RFC 6762 §5.1 and §6.7).
 //!
@@ -17,10 +17,10 @@
 //!   checked with `GET /health` ([`HEALTH_TIMEOUT`], `Client::probe_health`),
 //!   which gives the real protocol and version.
 //!
-//! The agent registers `dns-sd -R "<macName>" _simcast._tcp local <port>
+//! The agent registers `dns-sd -R "<macName>" _iosway._tcp local <port>
 //! id=<agentId> name=<macName> proto=2 port=<port> ver=<version>`.
 //!
-//! **Test seam:** [`TARGET_ENV`] (`SIMCAST_MDNS_TARGET`): `<ip:port>` sends the
+//! **Test seam:** [`TARGET_ENV`] (`IOSWAY_MDNS_TARGET`): `<ip:port>` sends the
 //! queries unicast there instead (to an in-test responder or
 //! `test/fakes/dns-sd.js`); `off` disables discovery (browse finds nothing). The
 //! e2e harness always sets it, so tests never find a real Mac. In unicast mode
@@ -42,15 +42,15 @@ use crate::netif::{self, Iface};
 use crate::types::Health;
 
 /// The service type the agent registers.
-pub const SERVICE: &str = "_simcast._tcp.local";
+pub const SERVICE: &str = "_iosway._tcp.local";
 /// mDNS's multicast group and port.
 pub const MDNS_ADDR: &str = "224.0.0.251:5353";
 /// How long [`browse`] listens by default.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 /// The `/health` check of each candidate.
 pub const HEALTH_TIMEOUT: Duration = Duration::from_millis(1500);
-/// `SIMCAST_MDNS_TARGET`: `<ip:port>` or `off` (see the module docs).
-pub const TARGET_ENV: &str = "SIMCAST_MDNS_TARGET";
+/// `IOSWAY_MDNS_TARGET`: `<ip:port>` or `off` (see the module docs).
+pub const TARGET_ENV: &str = "IOSWAY_MDNS_TARGET";
 
 /// How many times the PTR query is sent over the timeout.
 const QUERIES: u32 = 3;
@@ -65,7 +65,7 @@ pub struct FoundMac {
     pub host: IpAddr,
     /// The SRV port (the agent's port).
     pub port: u16,
-    /// `/health` `protocol`, negotiated with this PC's `x-simcast-protocol`.
+    /// `/health` `protocol`, negotiated with this PC's `x-iosway-protocol`.
     pub protocol: i64,
     /// `/health` `version`.
     pub version: String,
@@ -76,9 +76,9 @@ pub struct FoundMac {
 pub enum Target {
     /// The default: [`MDNS_ADDR`] from every interface.
     Multicast,
-    /// `SIMCAST_MDNS_TARGET=<ip:port>`: unicast there, from one socket.
+    /// `IOSWAY_MDNS_TARGET=<ip:port>`: unicast there, from one socket.
     Unicast(SocketAddr),
-    /// `SIMCAST_MDNS_TARGET=off`: no queries; nothing is found.
+    /// `IOSWAY_MDNS_TARGET=off`: no queries; nothing is found.
     Off,
 }
 
@@ -104,7 +104,7 @@ impl Target {
     }
 }
 
-/// Every simcast agent that answers within `timeout`, each checked with
+/// Every iosway agent that answers within `timeout`, each checked with
 /// `/health`; deduplicated by agent id and sorted by name. A Mac whose
 /// `/health` doesn't answer is left out. An empty list is not an error; errors
 /// are only for sockets this PC can't open at all.
@@ -437,13 +437,13 @@ mod mdns {
     use simple_dns::rdata::RData;
     use simple_dns::{Label, Name, Packet, Question, ResourceRecord, CLASS, TYPE};
 
-    /// `_simcast._tcp.local` as labels, after the instance label.
-    const SERVICE_LABELS: [&str; 3] = ["_simcast", "_tcp", "local"];
+    /// `_iosway._tcp.local` as labels, after the instance label.
+    const SERVICE_LABELS: [&str; 3] = ["_iosway", "_tcp", "local"];
 
     /// What one response says about one service instance.
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
     pub(super) struct Answer {
-        /// The PTR target, e.g. `Studio._simcast._tcp.local`.
+        /// The PTR target, e.g. `Studio._iosway._tcp.local`.
         pub instance: String,
         /// Its first label, the instance name as registered ("Studio"); it may
         /// hold dots and spaces.
@@ -496,7 +496,7 @@ mod mdns {
         Question::new(name, ty.into(), CLASS::IN.into(), false)
     }
 
-    /// A one-shot PTR query for `_simcast._tcp.local` (QU bit clear, legacy
+    /// A one-shot PTR query for `_iosway._tcp.local` (QU bit clear, legacy
     /// unicast: sent from an ephemeral port), with this id.
     pub(super) fn ptr_query(id: u16) -> Vec<u8> {
         let mut p = Packet::new_query(id);
@@ -506,7 +506,7 @@ mod mdns {
     }
 
     /// The follow-up query for an instance whose SRV or TXT was missing: SRV
-    /// and TXT for `<label>._simcast._tcp.local`. Empty if `label` can't be a
+    /// and TXT for `<label>._iosway._tcp.local`. Empty if `label` can't be a
     /// DNS label (empty or longer than 63 bytes). Instance labels are free
     /// UTF-8 ("Adi's Mac mini"), so they aren't checked as host names.
     pub(super) fn srv_txt_query(id: u16, label: &str) -> Vec<u8> {
@@ -545,7 +545,7 @@ mod mdns {
         &mut out[i]
     }
 
-    /// Every simcast instance in a response: those a PTR for the service
+    /// Every iosway instance in a response: those a PTR for the service
     /// names, and those with an SRV or TXT record of their own (the answer to a
     /// follow-up). Junk or unrelated packets give an empty list.
     pub(super) fn parse_response(packet: &[u8]) -> Vec<Answer> {
@@ -626,21 +626,21 @@ mod tests {
             0x12, 0x34, 0x84, 0x00, // id, flags: response, authoritative
             0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04, // qd 1, an 1, ns 0, ar 4
         ];
-        // 12: _simcast._tcp.local PTR IN ("local" at 26)
-        p.extend_from_slice(b"\x08_simcast\x04_tcp\x05local\x00\x00\x0c\x00\x01");
-        // 37: PTR -> Studio._simcast._tcp.local ("Studio" at 49)
+        // 12: _iosway._tcp.local PTR IN ("local" at 25)
+        p.extend_from_slice(b"\x07_iosway\x04_tcp\x05local\x00\x00\x0c\x00\x01");
+        // 36: PTR -> Studio._iosway._tcp.local ("Studio" at 48)
         p.extend_from_slice(b"\xc0\x0c\x00\x0c\x00\x01\x00\x00\x00\x0a\x00\x09");
         p.extend_from_slice(b"\x06Studio\xc0\x0c");
-        // 58: SRV 0 0 8080 Studio.local (the host label "Studio" at 76)
-        p.extend_from_slice(b"\xc0\x31\x00\x21\x80\x01\x00\x00\x00\x0a\x00\x0f");
-        p.extend_from_slice(b"\x00\x00\x00\x00\x1f\x90\x06Studio\xc0\x1a");
-        // 85: TXT id, name, proto, port, ver
-        p.extend_from_slice(b"\xc0\x31\x00\x10\x80\x01\x00\x00\x11\x94\x00\x32");
+        // 57: SRV 0 0 8080 Studio.local (the host label "Studio" at 75)
+        p.extend_from_slice(b"\xc0\x30\x00\x21\x80\x01\x00\x00\x00\x0a\x00\x0f");
+        p.extend_from_slice(b"\x00\x00\x00\x00\x1f\x90\x06Studio\xc0\x19");
+        // 84: TXT id, name, proto, port, ver
+        p.extend_from_slice(b"\xc0\x30\x00\x10\x80\x01\x00\x00\x11\x94\x00\x32");
         p.extend_from_slice(b"\x09id=abc123\x0bname=Studio\x07proto=2\x09port=8080\x09ver=0.7.0");
-        // 147, 163: A records for Studio.local on two interfaces
-        p.extend_from_slice(b"\xc0\x4c\x00\x01\x80\x01\x00\x00\x00\x0a\x00\x04\xc0\xa8\x1d\x94");
-        p.extend_from_slice(b"\xc0\x4c\x00\x01\x80\x01\x00\x00\x00\x0a\x00\x04\x0a\x00\x00\x07");
-        assert_eq!(p.len(), 179);
+        // 146, 162: A records for Studio.local on two interfaces
+        p.extend_from_slice(b"\xc0\x4b\x00\x01\x80\x01\x00\x00\x00\x0a\x00\x04\xc0\xa8\x1d\x94");
+        p.extend_from_slice(b"\xc0\x4b\x00\x01\x80\x01\x00\x00\x00\x0a\x00\x04\x0a\x00\x00\x07");
+        assert_eq!(p.len(), 178);
         p
     }
 
@@ -649,7 +649,7 @@ mod tests {
         let answers = parse_response(&golden_answer());
         assert_eq!(answers.len(), 1);
         let a = &answers[0];
-        assert_eq!(a.instance, "Studio._simcast._tcp.local");
+        assert_eq!(a.instance, "Studio._iosway._tcp.local");
         assert_eq!(a.label, "Studio");
         assert_eq!(a.target.as_deref(), Some("Studio.local"));
         assert_eq!(a.port, Some(8080));
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(a.port, Some(22));
         assert!(a.txt.is_empty(), "{:?}", a.txt);
         assert_eq!(a.addrs, [Ipv4Addr::new(192, 168, 29, 148)]);
-        // It is not a simcast answer.
+        // It is not a iosway answer.
         assert!(parse_response(&packet).is_empty());
         // The same label in a follow-up query survives the round trip.
         let q = srv_txt_query(1, &a.label);
@@ -727,8 +727,8 @@ mod tests {
         assert!(parse_response(&ptr_query(7)).is_empty());
         // Another service's PTR, SRV and TXT.
         let mut other = golden_answer();
-        let i = other.windows(8).position(|w| w == b"_simcast").unwrap();
-        other[i..i + 8].copy_from_slice(b"_airplay");
+        let i = other.windows(7).position(|w| w == b"_iosway").unwrap();
+        other[i..i + 7].copy_from_slice(b"_webdav");
         assert!(parse_response(&other).is_empty());
     }
 
@@ -755,7 +755,7 @@ mod tests {
             .iter()
             .map(|l| l.to_string())
             .collect();
-        assert_eq!(labels, ["Adi's Mac.mini", "_simcast", "_tcp", "local"]);
+        assert_eq!(labels, ["Adi's Mac.mini", "_iosway", "_tcp", "local"]);
         assert!(srv_txt_query(9, &"x".repeat(64)).is_empty());
     }
 

@@ -8,7 +8,7 @@ use std::fmt::Display;
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
-use simcast_core::Error;
+use iosway_core::Error;
 
 /// Prints `question` (no newline), reads one line from stdin and returns it
 /// trimmed; None when stdin isn't a terminal (or at EOF). For `pair`'s "Which
@@ -48,14 +48,14 @@ fn paint(code: &str, s: impl Display) -> String {
 /// `s` with ASCII marks in place of ✓ ✗ → … when stdout isn't a console on
 /// Windows: Windows PowerShell 5.1 decodes a native command's piped output with
 /// the OEM code page, so "✓" shows as "Γ£ô". `paint` (every colour) does this;
-/// plain lines that may hold a mark call it themselves. `SIMCAST_UNICODE_MARKS`
+/// plain lines that may hold a mark call it themselves. `IOSWAY_UNICODE_MARKS`
 /// keeps the Unicode marks, for tests only (the e2e transcripts).
 pub fn marks(s: impl Display) -> String {
     static CONSOLE: OnceLock<bool> = OnceLock::new();
     let console = *CONSOLE.get_or_init(|| {
         cfg!(test)
             || std::io::stdout().is_terminal()
-            || std::env::var_os("SIMCAST_UNICODE_MARKS").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("IOSWAY_UNICODE_MARKS").is_some_and(|v| !v.is_empty())
     });
     marks_for(&s.to_string(), console, cfg!(windows))
 }
@@ -148,8 +148,8 @@ pub fn js_opt(v: &Option<String>) -> &str {
     v.as_deref().unwrap_or("null")
 }
 
-/// A command's failure, as bin/simcast.js prints it on stderr: red "✗ {message}",
-/// then the agent's tail lines (plain), then with `SIMCAST_DEBUG` set, the
+/// A command's failure, as bin/iosway.js prints it on stderr: red "✗ {message}",
+/// then the agent's tail lines (plain), then with `IOSWAY_DEBUG` set, the
 /// error's Debug form and its source chain. (Node always colours this line;
 /// here it follows `use_color` like everything else.)
 pub fn print_error(err: &Error) {
@@ -158,7 +158,7 @@ pub fn print_error(err: &Error) {
     if !tail.is_empty() {
         eprintln!("{}", tail.join("\n"));
     }
-    if std::env::var_os("SIMCAST_DEBUG").is_some_and(|v| !v.is_empty()) {
+    if std::env::var_os("IOSWAY_DEBUG").is_some_and(|v| !v.is_empty()) {
         eprintln!("{err:?}");
         let mut source = std::error::Error::source(err);
         while let Some(s) = source {

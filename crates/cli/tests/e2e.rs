@@ -1,11 +1,11 @@
-//! End to end: `simcast` (this crate's binary) against a real 0.8 host
-//! (`node bin/simcast-host.js serve --port 0`) that runs the fake Mac tools
+//! End to end: `iosway` (this crate's binary) against a real 0.8 host
+//! (`node bin/iosway-host.js serve --port 0`) that runs the fake Mac tools
 //! in `test/fakes/`. Every PC pairs with a code: [`World::pair`] opens a
-//! pairing window through the host's admin API and runs `simcast pair
+//! pairing window through the host's admin API and runs `iosway pair
 //! 127.0.0.1 --port <p> --code <code>`.
 //!
 //! - **Transcripts** (`transcript_*`): a script of commands in a fresh world,
-//!   recorded (`$ simcast …`, `[exit N]`, `out| ` / `err| ` lines) and
+//!   recorded (`$ iosway …`, `[exit N]`, `out| ` / `err| ` lines) and
 //!   normalised (temp paths, the host's port, project ids, timings), then
 //!   checked for key lines and exit codes ([`assert_has`]). Host wording that
 //!   may change is matched by stable prefixes only.
@@ -19,21 +19,21 @@
 //!   through discovery, wrong codes, the tunnel, `reverse`, unpairing on the
 //!   Mac and two PCs.
 //!
-//! simcast always runs with `SIMCAST_MDNS_TARGET=off`,
-//! `SIMCAST_WAKE_TARGET=off` (e2e never browses or wakes the real network)
-//! and `SIMCAST_NETWORK=direct`; a test can override them
-//! (`World::run_env`). Each host gets `SIMCAST_TUNNEL_PORT_OFFSET`, so a
+//! iosway always runs with `IOSWAY_MDNS_TARGET=off`,
+//! `IOSWAY_WAKE_TARGET=off` (e2e never browses or wakes the real network)
+//! and `IOSWAY_NETWORK=direct`; a test can override them
+//! (`World::run_env`). Each host gets `IOSWAY_TUNNEL_PORT_OFFSET`, so a
 //! tunnel port P listens on another free port on this machine (the "Mac")
 //! rather than P itself. Dropping a [`World`] stops every tunnel helper its PCs
 //! started.
 //!
-//! `SIMCAST_E2E_DUMP=<folder>` writes every transcript there, to read them.
+//! `IOSWAY_E2E_DUMP=<folder>` writes every transcript there, to read them.
 //!
-//! Not covered here: `simcast view`'s 1/2 prompt (it needs a terminal;
+//! Not covered here: `iosway view`'s 1/2 prompt (it needs a terminal;
 //! `cmd/view.rs` has unit tests) and `run android` (it starts Expo on this PC).
 //!
 //! Needs `node` and the repo's `node_modules` (`npm ci`). Without them the tests
-//! skip with a message, unless `SIMCAST_E2E=1`, when they fail.
+//! skip with a message, unless `IOSWAY_E2E=1`, when they fail.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -45,8 +45,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use iosway_core::sync::project_id;
 use serde_json::Value;
-use simcast_core::sync::project_id;
 
 /// How long one CLI command may take before the test gives up on it.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(90);
@@ -65,7 +65,7 @@ fn repo() -> PathBuf {
 }
 
 /// The repo root when node and `node_modules` are there; otherwise None after
-/// saying why (or a panic under `SIMCAST_E2E=1`).
+/// saying why (or a panic under `IOSWAY_E2E=1`).
 fn ready() -> Option<PathBuf> {
     static WHY: OnceLock<Option<&'static str>> = OnceLock::new();
     let repo = repo();
@@ -87,7 +87,7 @@ fn ready() -> Option<PathBuf> {
     });
     match why {
         None => Some(repo),
-        Some(why) if std::env::var("SIMCAST_E2E").as_deref() == Ok("1") => {
+        Some(why) if std::env::var("IOSWAY_E2E").as_deref() == Ok("1") => {
             panic!("e2e tests need node and node_modules: {why}")
         }
         Some(why) => {
@@ -97,19 +97,19 @@ fn ready() -> Option<PathBuf> {
     }
 }
 
-/// Clears the developer's own SIMCAST_* settings, turns colours off and keeps
+/// Clears the developer's own IOSWAY_* settings, turns colours off and keeps
 /// the Unicode marks the transcripts expect (piped stdout on Windows would get
 /// ASCII ones).
 fn clean_env(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() {
         if let Some(k) = k.to_str() {
-            if k.starts_with("SIMCAST_") && k != "SIMCAST_E2E" {
+            if k.starts_with("IOSWAY_") && k != "IOSWAY_E2E" {
                 cmd.env_remove(k);
             }
         }
     }
     cmd.env("NO_COLOR", "1");
-    cmd.env("SIMCAST_UNICODE_MARKS", "1");
+    cmd.env("IOSWAY_UNICODE_MARKS", "1");
 }
 
 /// Kills `pid` and everything it started.
@@ -395,7 +395,7 @@ fn closed_port() -> u16 {
 // The agent
 // ---------------------------------------------------------------------------
 
-/// `node bin/simcast-host.js serve --port 0` with the fake Mac tools and its
+/// `node bin/iosway-host.js serve --port 0` with the fake Mac tools and its
 /// own temp folder, holding the agent's home, the fake tools' state and log, and
 /// (for the tests) client homes and project copies. Drop kills the process tree
 /// and removes the folder.
@@ -408,7 +408,7 @@ struct TestAgent {
     repo: PathBuf,
     tmp: PathBuf,
     port: u16,
-    /// `SIMCAST_TUNNEL_PORT_OFFSET`: a tunnel port P listens on P + offset on
+    /// `IOSWAY_TUNNEL_PORT_OFFSET`: a tunnel port P listens on P + offset on
     /// the "Mac" (this machine), so it doesn't collide with P itself.
     offset: i32,
 }
@@ -482,44 +482,44 @@ impl Job {
     fn terminate(&self) {}
 }
 
-/// `node bin/simcast-host.js <args>` with the agent's home and fake tools in
+/// `node bin/iosway-host.js <args>` with the agent's home and fake tools in
 /// `tmp`: the agent itself, and its CLI (`pair --json`, `unpair`, …).
 fn agent_command(repo: &Path, tmp: &Path, args: &[&str]) -> Command {
     let home = tmp.join("home");
     let mut cmd = Command::new("node");
-    cmd.arg(repo.join("bin/simcast-host.js"))
+    cmd.arg(repo.join("bin/iosway-host.js"))
         .args(args)
         .current_dir(tmp);
     clean_env(&mut cmd);
     cmd.env("HOME", &home)
         .env("USERPROFILE", &home)
-        .env("SIMCAST_HOME", tmp.join("agent"))
-        .env("SIMCAST_LOG_FILE", tmp.join("agent.log"))
-        .env("SIMCAST_FAKE_TOOLS", repo.join("test/fakes"))
-        .env("SIMCAST_FAKE_STATE", tmp.join("fake-state.json"))
-        .env("SIMCAST_FAKE_LOG", tmp.join("fake-calls.jsonl"))
+        .env("IOSWAY_HOME", tmp.join("agent"))
+        .env("IOSWAY_LOG_FILE", tmp.join("agent.log"))
+        .env("IOSWAY_FAKE_TOOLS", repo.join("test/fakes"))
+        .env("IOSWAY_FAKE_STATE", tmp.join("fake-state.json"))
+        .env("IOSWAY_FAKE_LOG", tmp.join("fake-calls.jsonl"))
         .env_remove("XPC_SERVICE_NAME");
     cmd
 }
 
 impl TestAgent {
     /// Starts an agent. `env` adds to (or overrides) its environment; without
-    /// `SIMCAST_TUNNEL_PORT_OFFSET` there, it gets an offset that puts Metro's
+    /// `IOSWAY_TUNNEL_PORT_OFFSET` there, it gets an offset that puts Metro's
     /// 8081 on a free port.
     fn start(repo: &Path, env: &[(&str, &str)]) -> TestAgent {
         let tmp = tempfile::Builder::new()
-            .prefix("simcast-e2e-")
+            .prefix("iosway-e2e-")
             .tempdir()
             .unwrap()
             .keep();
         let home = tmp.join("home");
         fs::create_dir_all(&home).unwrap();
         let mut cmd = agent_command(repo, &tmp, &["serve", "--port", "0"]);
-        let offset = match env.iter().find(|(k, _)| *k == "SIMCAST_TUNNEL_PORT_OFFSET") {
+        let offset = match env.iter().find(|(k, _)| *k == "IOSWAY_TUNNEL_PORT_OFFSET") {
             Some((_, v)) => v.parse().unwrap(),
             None => i32::from(closed_port()) - 8081,
         };
-        cmd.env("SIMCAST_TUNNEL_PORT_OFFSET", offset.to_string());
+        cmd.env("IOSWAY_TUNNEL_PORT_OFFSET", offset.to_string());
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -561,15 +561,15 @@ impl TestAgent {
         agent
     }
 
-    /// Runs the agent's CLI (`simcast-host <args>`) against this agent.
+    /// Runs the agent's CLI (`iosway-host <args>`) against this agent.
     fn cli(&self, args: &[&str]) -> Out {
         let mut cmd = agent_command(&self.repo, &self.tmp, args);
-        cmd.env("SIMCAST_PORT", self.port.to_string());
-        Proc::spawn(cmd, format!("simcast-host {}", args.join(" "))).wait(COMMAND_TIMEOUT)
+        cmd.env("IOSWAY_PORT", self.port.to_string());
+        Proc::spawn(cmd, format!("iosway-host {}", args.join(" "))).wait(COMMAND_TIMEOUT)
     }
 
     /// Opens a pairing window through the admin API (`POST /admin/pairing`
-    /// with agent.json's admin token, as `simcast-host pair` does) and gives
+    /// with agent.json's admin token, as `iosway-host pair` does) and gives
     /// its code.
     fn pairing_code(&self) -> String {
         let cfg = read_json(&self.tmp.join("agent").join("agent.json"));
@@ -660,7 +660,7 @@ impl World {
         &self.agent.tmp
     }
 
-    /// A client home (`SIMCAST_CLIENT_HOME`) for one PC.
+    /// A client home (`IOSWAY_CLIENT_HOME`) for one PC.
     fn pc(&self, name: &str) -> PathBuf {
         self.tmp().join("pcs").join(name)
     }
@@ -688,19 +688,19 @@ impl World {
         dest
     }
 
-    /// A simcast command for the PC whose config folder is `pc`, with
-    /// `SIMCAST_MDNS_TARGET=off` (e2e never browses the real network),
-    /// `SIMCAST_WAKE_TARGET=off` (nor sends Wake-on-LAN to it) and
-    /// `SIMCAST_NETWORK=direct` (no tunnel unless a test asks); `env` adds
+    /// A iosway command for the PC whose config folder is `pc`, with
+    /// `IOSWAY_MDNS_TARGET=off` (e2e never browses the real network),
+    /// `IOSWAY_WAKE_TARGET=off` (nor sends Wake-on-LAN to it) and
+    /// `IOSWAY_NETWORK=direct` (no tunnel unless a test asks); `env` adds
     /// to or overrides those.
     fn command(&self, pc: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_simcast"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_iosway"));
         cmd.args(args).current_dir(cwd);
         clean_env(&mut cmd);
-        cmd.env("SIMCAST_CLIENT_HOME", pc)
-            .env("SIMCAST_MDNS_TARGET", "off")
-            .env("SIMCAST_WAKE_TARGET", "off")
-            .env("SIMCAST_NETWORK", "direct");
+        cmd.env("IOSWAY_CLIENT_HOME", pc)
+            .env("IOSWAY_MDNS_TARGET", "off")
+            .env("IOSWAY_WAKE_TARGET", "off")
+            .env("IOSWAY_NETWORK", "direct");
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -725,12 +725,12 @@ impl World {
     fn spawn_env(&self, pc: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Proc {
         Proc::spawn(
             self.command(pc, cwd, args, env),
-            format!("simcast {}", args.join(" ")),
+            format!("iosway {}", args.join(" ")),
         )
     }
 
     /// Pairs `pc` with a code: opens a window on the agent (the admin API, as
-    /// `simcast-host pair` does), then `simcast pair 127.0.0.1 --port <p>
+    /// `iosway-host pair` does), then `iosway pair 127.0.0.1 --port <p>
     /// --code <code> <extra>`. Panics if that fails.
     fn pair(&self, pc: &Path, extra: &[&str]) -> Out {
         let code = self.agent.pairing_code();
@@ -758,7 +758,7 @@ impl World {
         pid_alive(pid).then_some(pid)
     }
 
-    /// Stops every tunnel helper the PCs of this world started: `simcast
+    /// Stops every tunnel helper the PCs of this world started: `iosway
     /// tunnel stop` for each PC folder that has tunnel files, then a kill of
     /// any pid still alive in `tunnel-state.json` or `tunnel.lock`. Never
     /// panics (it runs in Drop).
@@ -946,10 +946,10 @@ fn eventually(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// `$ simcast <args>`, the exit code, then stdout and stderr, prefixed.
+/// `$ iosway <args>`, the exit code, then stdout and stderr, prefixed.
 fn record(t: &mut String, args: &[&str], out: &Out) {
     t.push_str(&format!(
-        "$ simcast {}\n[exit {}]\n",
+        "$ iosway {}\n[exit {}]\n",
         args.join(" "),
         out.code
     ));
@@ -1255,7 +1255,7 @@ fn pc_record(w: &World, id: &str) -> Value {
 
 /// Runs `script` in a fresh world and returns its transcript, normalised
 /// (temp paths, the agent's port, project ids, timings). None when the tests
-/// skip. `SIMCAST_E2E_DUMP=<folder>` keeps it there, to read it.
+/// skip. `IOSWAY_E2E_DUMP=<folder>` keeps it there, to read it.
 fn transcript(
     name: &str,
     env: &[(&str, &str)],
@@ -1264,7 +1264,7 @@ fn transcript(
     let repo = ready()?;
     let w = World::with_env(&repo, env);
     let t = w.normalise(&script(&w));
-    if let Some(dir) = std::env::var_os("SIMCAST_E2E_DUMP") {
+    if let Some(dir) = std::env::var_os("IOSWAY_E2E_DUMP") {
         let dir = PathBuf::from(dir);
         fs::create_dir_all(&dir).unwrap();
         let file = name.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
@@ -1274,7 +1274,7 @@ fn transcript(
 }
 
 /// Asserts the transcript has each snippet (whole `record`ed lines, such as
-/// "$ simcast sim\n[exit 1]\nerr| ✗ …").
+/// "$ iosway sim\n[exit 1]\nerr| ✗ …").
 fn assert_has(name: &str, t: &str, snippets: &[&str]) {
     for s in snippets {
         assert!(t.contains(s), "{name}: no\n{s}\n--- in the transcript\n{t}");
@@ -1321,42 +1321,42 @@ fn transcript_basics() {
     }) else {
         return;
     };
-    let not_paired = "[exit 1]\nerr| ✗ Not paired with a Mac yet. Run: simcast pair\n";
-    let no_terminal = "[exit 1]\nerr| ✗ There's no terminal to type the code in. Give it with --code: simcast pair [<mac-ip>] --code <digits>\n";
-    let usage = |cmd: &str| format!("$ simcast {cmd}\n[exit 1]\nerr| ✗ Unknown option '--bogus'");
+    let not_paired = "[exit 1]\nerr| ✗ Not paired with a Mac yet. Run: iosway pair\n";
+    let no_terminal = "[exit 1]\nerr| ✗ There's no terminal to type the code in. Give it with --code: iosway pair [<mac-ip>] --code <digits>\n";
+    let usage = |cmd: &str| format!("$ iosway {cmd}\n[exit 1]\nerr| ✗ Unknown option '--bogus'");
     assert_has(
         "basics",
         &t,
         &[
-            "$ simcast --version\n[exit 0]\nout| 0.9.4\n",
-            "$ simcast -v\n[exit 0]\nout| 0.9.4\n",
-            "$ simcast --help\n[exit 0]\nout| simcast 0.9.4 — ",
-            "out|   simcast pair                      Find the Mac on this network and pair with the code that\n",
-            "out|   simcast doctor                    Check the Mac, Metro and the network\n",
-            "$ simcast frobnicate\n[exit 1]\nerr| ✗ Unknown command 'frobnicate'. Run simcast --help for the list.\n",
-            &format!("$ simcast pair\n{no_terminal}"),
-            &format!("$ simcast pair 127.0.0.1\n{no_terminal}"),
+            "$ iosway --version\n[exit 0]\nout| 0.10.0\n",
+            "$ iosway -v\n[exit 0]\nout| 0.10.0\n",
+            "$ iosway --help\n[exit 0]\nout| iosway 0.10.0 — ",
+            "out|   iosway pair                      Find the Mac on this network and pair with the code that\n",
+            "out|   iosway doctor                    Check the Mac, Metro and the network\n",
+            "$ iosway frobnicate\n[exit 1]\nerr| ✗ Unknown command 'frobnicate'. Run iosway --help for the list.\n",
+            &format!("$ iosway pair\n{no_terminal}"),
+            &format!("$ iosway pair 127.0.0.1\n{no_terminal}"),
             &usage("pair h t --bogus"),
-            &format!("$ simcast devices\n{not_paired}"),
-            &format!("$ simcast sync\n{not_paired}"),
-            "$ simcast sim\n[exit 1]\nerr| ✗ Usage: simcast sim <boot|",
-            &format!("$ simcast sim dark\n{not_paired}"),
-            &format!("$ simcast logs\n{not_paired}"),
-            &format!("$ simcast stream-test\n{not_paired}"),
-            "$ simcast run ios\n[exit 1]\nerr| ✗ No package.json found here or in any parent folder.",
+            &format!("$ iosway devices\n{not_paired}"),
+            &format!("$ iosway sync\n{not_paired}"),
+            "$ iosway sim\n[exit 1]\nerr| ✗ Usage: iosway sim <boot|",
+            &format!("$ iosway sim dark\n{not_paired}"),
+            &format!("$ iosway logs\n{not_paired}"),
+            &format!("$ iosway stream-test\n{not_paired}"),
+            "$ iosway run ios\n[exit 1]\nerr| ✗ No package.json found here or in any parent folder.",
             &usage("run --bogus"),
-            "$ simcast run tvos\n[exit 1]\nerr| ✗ No package.json found here",
-            &format!("$ simcast view\n{not_paired}"),
-            "$ simcast view --browser\n[exit 1]\nerr| ✗ The browser window was removed in simcast 0.6.",
-            "$ simcast view --no-open\n[exit 1]\nerr| ✗ The browser window was removed in simcast 0.6.",
+            "$ iosway run tvos\n[exit 1]\nerr| ✗ No package.json found here",
+            &format!("$ iosway view\n{not_paired}"),
+            "$ iosway view --browser\n[exit 1]\nerr| ✗ The browser window was removed in iosway 0.6.",
+            "$ iosway view --no-open\n[exit 1]\nerr| ✗ The browser window was removed in iosway 0.6.",
             &usage("view --bogus"),
             // Inside the project.
-            &format!("$ simcast sync\n{not_paired}$ simcast run ios\n{not_paired}$ simcast run tvos\n[exit 1]\nerr| ✗ Unknown platform \"tvos\". Use ios or android.\n$ simcast logs\n{not_paired}"),
+            &format!("$ iosway sync\n{not_paired}$ iosway run ios\n{not_paired}$ iosway run tvos\n[exit 1]\nerr| ✗ Unknown platform \"tvos\". Use ios or android.\n$ iosway logs\n{not_paired}"),
         ],
     );
 }
 
-/// Off Windows, `simcast view` starts the window (any exe that runs, here
+/// Off Windows, `iosway view` starts the window (any exe that runs, here
 /// `true`) instead of saying the window is Windows-only.
 #[cfg(unix)]
 #[test]
@@ -1370,7 +1370,7 @@ fn view_starts_the_window_off_windows() {
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a true command");
-    let out = w.run_env(&pc, &w.outside(), &["view"], &[("SIMCAST_VIEW_EXE", truth)]);
+    let out = w.run_env(&pc, &w.outside(), &["view"], &[("IOSWAY_VIEW_EXE", truth)]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert!(!out.all().contains("Windows-only"), "{}", out.all());
     assert!(
@@ -1462,17 +1462,17 @@ fn transcript_pair() {
     }) else {
         return;
     };
-    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.4).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
+    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.10.0).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
     assert_has(
         "pair",
         &t,
         &[
-            "$ simcast pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: simcast pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
-            "$ simcast pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
-            &format!("$ simcast pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ simcast pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
-            "$ simcast pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.9.4).\nout|   The Mac was paired with ",
+            "$ iosway pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
+            "$ iosway pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
+            &format!("$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
+            "$ iosway pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.10.0).\nout|   The Mac was paired with ",
             "out|   Saved to <TMP>/pcs/other/config.json\n",
-            "$ simcast devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
+            "$ iosway devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
         ],
     );
     assert!(!t.contains("own token"), "{t}");
@@ -1518,34 +1518,35 @@ fn transcript_devices_and_sim() {
     }) else {
         return;
     };
-    let no_pixel = "[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\". Run \"simcast devices\" to list them.\n";
+    let no_pixel =
+        "[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\". Run \"iosway devices\" to list them.\n";
     assert_has(
         "devices and sim",
         &t,
         &[
-            "$ simcast devices\n[exit 0]\n\
+            "$ iosway devices\n[exit 0]\n\
              out| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n\
              out| iPhone 17 Pro          iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000001\n\
              out| iPhone 16              iOS 18.6    Shutdown  AAAAAAAA-0000-4000-8000-000000000003\n",
-            "$ simcast devices --all\n[exit 0]\n\
+            "$ iosway devices --all\n[exit 0]\n\
              out| Apple Watch Series 11 (46mm)  watchOS 26.0  Shutdown  AAAAAAAA-0000-4000-8000-000000000004\n",
-            "$ simcast sim boot\n[exit 0]\nout| ✓ boot on iPhone 17 Pro\n",
-            "$ simcast sim boot -d iPad\n[exit 0]\nout| ✓ boot on iPad Air 13-inch (M3)\n",
-            "$ simcast sim dark\n[exit 0]\nout| ✓ dark on iPhone 17 Pro\n",
-            "$ simcast sim light --device iPhone 16\n[exit 0]\nout| ✓ light on iPhone 16\n",
-            "$ simcast sim show\n[exit 0]\nout| ✓ show on iPhone 17 Pro\n",
-            "$ simcast sim url exp://127.0.0.1:8081\n[exit 0]\nout| ✓ url on iPhone 17 Pro\n",
-            "$ simcast sim url\n[exit 1]\nerr| ✗ Missing URL\n",
-            "$ simcast sim location 51.5,-0.12\n[exit 0]\nout| ✓ location on iPhone 17 Pro\n",
-            "$ simcast sim location clear\n[exit 0]\nout| ✓ location on iPhone 17 Pro\n",
-            "$ simcast sim location nowhere\n[exit 1]\nerr| ✗ Location must be \"lat,lon\" or \"clear\"\n",
-            "$ simcast sim push\n[exit 1]\nerr| ✗ No bundle id. Run the app once first, or pass --bundle.\n",
-            "$ simcast sim erase -d AAAAAAAA-0000-4000-8000-000000000003\n[exit 0]\nout| ✓ erase on iPhone 16\n",
-            "$ simcast sim shutdown\n[exit 0]\nout| ✓ shutdown on iPhone 17 Pro\n",
-            "$ simcast sim frobnicate\n[exit 1]\nerr| ✗ Unknown action \"frobnicate\"\n",
-            &format!("$ simcast sim boot -d Pixel 9\n{no_pixel}"),
-            "$ simcast sim boot --bogus\n[exit 1]\nerr| ✗ Unknown option '--bogus'",
-            "$ simcast devices\n[exit 0]\nout| No simulators found.\n",
+            "$ iosway sim boot\n[exit 0]\nout| ✓ boot on iPhone 17 Pro\n",
+            "$ iosway sim boot -d iPad\n[exit 0]\nout| ✓ boot on iPad Air 13-inch (M3)\n",
+            "$ iosway sim dark\n[exit 0]\nout| ✓ dark on iPhone 17 Pro\n",
+            "$ iosway sim light --device iPhone 16\n[exit 0]\nout| ✓ light on iPhone 16\n",
+            "$ iosway sim show\n[exit 0]\nout| ✓ show on iPhone 17 Pro\n",
+            "$ iosway sim url exp://127.0.0.1:8081\n[exit 0]\nout| ✓ url on iPhone 17 Pro\n",
+            "$ iosway sim url\n[exit 1]\nerr| ✗ Missing URL\n",
+            "$ iosway sim location 51.5,-0.12\n[exit 0]\nout| ✓ location on iPhone 17 Pro\n",
+            "$ iosway sim location clear\n[exit 0]\nout| ✓ location on iPhone 17 Pro\n",
+            "$ iosway sim location nowhere\n[exit 1]\nerr| ✗ Location must be \"lat,lon\" or \"clear\"\n",
+            "$ iosway sim push\n[exit 1]\nerr| ✗ No bundle id. Run the app once first, or pass --bundle.\n",
+            "$ iosway sim erase -d AAAAAAAA-0000-4000-8000-000000000003\n[exit 0]\nout| ✓ erase on iPhone 16\n",
+            "$ iosway sim shutdown\n[exit 0]\nout| ✓ shutdown on iPhone 17 Pro\n",
+            "$ iosway sim frobnicate\n[exit 1]\nerr| ✗ Unknown action \"frobnicate\"\n",
+            &format!("$ iosway sim boot -d Pixel 9\n{no_pixel}"),
+            "$ iosway sim boot --bogus\n[exit 1]\nerr| ✗ Unknown option '--bogus'",
+            "$ iosway devices\n[exit 0]\nout| No simulators found.\n",
         ],
     );
 }
@@ -1564,8 +1565,8 @@ fn transcript_sync() {
         fs::remove_file(root.join("😀.txt")).unwrap();
         let sub = root.join("deep/a");
         w.step(&mut t, &pc, &sub, &["sync", "--ignored-arg"]);
-        // A .simcastignore drops files from the Mac's copy.
-        write(&root, ".simcastignore", "assets/\n*.json\n");
+        // A .ioswayignore drops files from the Mac's copy.
+        write(&root, ".ioswayignore", "assets/\n*.json\n");
         w.step(&mut t, &pc, &root, &["sync"]);
         // A synced ios/ (not prebuild mode).
         let native = w.project("expo-synced-ios", "native-app");
@@ -1578,11 +1579,11 @@ fn transcript_sync() {
         "sync",
         &t,
         &[
-            "$ simcast sync\n[exit 0]\nout|   Uploading 14 changed files\nout| ✓ Synced 14 files (14 uploaded, 0 removed) in <T>s\n\
-             $ simcast sync\n[exit 0]\nout| ✓ Synced 14 files (0 uploaded, 0 removed) in <T>s\n",
+            "$ iosway sync\n[exit 0]\nout|   Uploading 14 changed files\nout| ✓ Synced 14 files (14 uploaded, 0 removed) in <T>s\n\
+             $ iosway sync\n[exit 0]\nout| ✓ Synced 14 files (0 uploaded, 0 removed) in <T>s\n",
             // From a subfolder: App.js changed, 😀.txt removed.
-            "$ simcast sync --ignored-arg\n[exit 0]\nout|   Uploading 1 changed file\nout| ✓ Synced 13 files (1 uploaded, 1 removed) in <T>s\n",
-            // .simcastignore (uploaded) drops assets/ and the .json files.
+            "$ iosway sync --ignored-arg\n[exit 0]\nout|   Uploading 1 changed file\nout| ✓ Synced 13 files (1 uploaded, 1 removed) in <T>s\n",
+            // .ioswayignore (uploaded) drops assets/ and the .json files.
             "out|   Uploading 1 changed file\nout| ✓ Synced 9 files (1 uploaded, 5 removed) in <T>s\n",
             // The synced ios/ project.
             "out|   Uploading 7 changed files\nout| ✓ Synced 7 files (7 uploaded, 0 removed) in <T>s\n",
@@ -1695,8 +1696,8 @@ fn transcript_run_ios_and_logs() {
             logs.stderr()
         );
         let out = logs.stop();
-        assert!(out.stdout.contains("SimcastCng[4242:"), "{}", out.stdout);
-        t.push_str("$ simcast logs (until killed)\n");
+        assert!(out.stdout.contains("IoswayCng[4242:"), "{}", out.stdout);
+        t.push_str("$ iosway logs (until killed)\n");
         for l in out.stdout.lines() {
             t.push_str(&format!("out| {l}\n"));
         }
@@ -1705,32 +1706,32 @@ fn transcript_run_ios_and_logs() {
         return;
     };
     let running = "out| ✓ Running on the simulator (<T>s). Edit on this PC and Fast Refresh will update it.\n";
-    let opened = format!("out|   Opened exp+simcast-cng://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A{metro}\n{running}");
+    let opened = format!("out|   Opened exp+iosway-cng://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A{metro}\n{running}");
     let built =
-        "out| ▸ Compiling with xcodebuild (scheme SimcastCng)\nout|     ** BUILD SUCCEEDED **\n";
-    let first = t.split("$ simcast run --metro-port").next().unwrap();
+        "out| ▸ Compiling with xcodebuild (scheme IoswayCng)\nout|     ** BUILD SUCCEEDED **\n";
+    let first = t.split("$ iosway run --metro-port").next().unwrap();
     assert_has(
         "run ios",
         &t,
         &[
-            &format!("$ simcast run ios --metro-port {metro}\n[exit 0]\nout| ! Metro isn't running on port {metro}. Start it in another terminal: npx expo start --dev-client\nout|   Uploading 5 changed files\n"),
+            &format!("$ iosway run ios --metro-port {metro}\n[exit 0]\nout| ! Metro isn't running on port {metro}. Start it in another terminal: npx expo start --dev-client\nout|   Uploading 5 changed files\n"),
             &format!("{built}out| ▸ Installing app\nout| ▸ Launching\n"),
             &opened,
             // The second run reuses the build.
-            &format!("$ simcast run --metro-port {metro}\n[exit 0]\n"),
+            &format!("$ iosway run --metro-port {metro}\n[exit 0]\n"),
             "out|   Native code unchanged, reusing the cached build\n",
-            &format!("$ simcast run ios --rebuild -d iPad --skip-sync --metro-port {metro}\n[exit 0]\n"),
+            &format!("$ iosway run ios --rebuild -d iPad --skip-sync --metro-port {metro}\n[exit 0]\n"),
             "out|   iPad Air 13-inch (M3) (iOS 26.0)\n",
-            &format!("$ simcast run ios -d Pixel 9 --metro-port {metro}\n[exit 1]\n"),
-            "out| ✗ No simulator matches \"Pixel 9\". Run \"simcast devices\" to list them.\nout|   Full log on the Mac: <TMP>/agent/projects/<ID>/logs/run-<TIME>.log\n",
-            &format!("out|   Opened exp+simcast-cng://expo-development-client/?url=http%3A%2F%2Flocalhost%3A{metro}\n{running}"),
-            &format!("$ simcast run ios --skip-sync --metro-port {metro}\n[exit 1]\n"),
+            &format!("$ iosway run ios -d Pixel 9 --metro-port {metro}\n[exit 1]\n"),
+            "out| ✗ No simulator matches \"Pixel 9\". Run \"iosway devices\" to list them.\nout|   Full log on the Mac: <TMP>/agent/projects/<ID>/logs/run-<TIME>.log\n",
+            &format!("out|   Opened exp+iosway-cng://expo-development-client/?url=http%3A%2F%2Flocalhost%3A{metro}\n{running}"),
+            &format!("$ iosway run ios --skip-sync --metro-port {metro}\n[exit 1]\n"),
             "err| ✗ Project has not been synced yet\n",
-            "$ simcast sim push\n[exit 0]\nout| ✓ push on iPhone 17 Pro\n",
-            "$ simcast sim push push.json --bundle com.example.x\n[exit 0]\nout| ✓ push on iPhone 17 Pro\n",
+            "$ iosway sim push\n[exit 0]\nout| ✓ push on iPhone 17 Pro\n",
+            "$ iosway sim push push.json --bundle com.example.x\n[exit 0]\nout| ✓ push on iPhone 17 Pro\n",
             // The predicate names the app (the fake logs as that process); simctl's
             // getpwuid_r line and the "Filtering the log data" header are dropped.
-            "$ simcast logs (until killed)\nout| These are the app's native logs. JavaScript console.log output appears in the Metro terminal on this PC.\nout| Timestamp               Ty Process[PID:TID]\nout| 2026-10-20 12:00:01.000 Df SimcastCng[4242:1001]",
+            "$ iosway logs (until killed)\nout| These are the app's native logs. JavaScript console.log output appears in the Metro terminal on this PC.\nout| Timestamp               Ty Process[PID:TID]\nout| 2026-10-20 12:00:01.000 Df IoswayCng[4242:1001]",
         ],
     );
     assert!(first.contains(built) && first.ends_with(&opened), "{first}");
@@ -1742,7 +1743,7 @@ fn transcript_run_ios_failing_build() {
     let metro = dead_metro().to_string();
     let Some(t) = transcript(
         "run ios, xcodebuild fails",
-        &[("SIMCAST_FAKE_FAIL", "xcodebuild")],
+        &[("IOSWAY_FAKE_FAIL", "xcodebuild")],
         |w| {
             let mut t = String::new();
             let pc = w.pc("pc");
@@ -1761,9 +1762,9 @@ fn transcript_run_ios_failing_build() {
     ) else {
         return;
     };
-    let failed = "out| ▸ Compiling with xcodebuild (scheme SimcastCng)\n\
+    let failed = "out| ▸ Compiling with xcodebuild (scheme IoswayCng)\n\
                   out|     error: fake xcodebuild was told to fail\n\
-                  out| ✗ xcodebuild -workspace <TMP>/agent/projects/<ID>/src/ios/SimcastCng.xcworkspace failed with exit code 1\n";
+                  out| ✗ xcodebuild -workspace <TMP>/agent/projects/<ID>/src/ios/IoswayCng.xcworkspace failed with exit code 1\n";
     let log = "out|   Full log on the Mac: <TMP>/agent/projects/<ID>/logs/run-<TIME>.log\n";
     // The tail of the build's output after the error, unless --verbose
     // already showed it all.
@@ -1771,9 +1772,9 @@ fn transcript_run_ios_failing_build() {
         "run ios, xcodebuild fails",
         &t,
         &[
-            &format!("$ simcast run ios --metro-port {metro}\n[exit 1]\n"),
+            &format!("$ iosway run ios --metro-port {metro}\n[exit 1]\n"),
             &format!("{failed}out|     error: fake xcodebuild was told to fail\n{log}"),
-            &format!("$ simcast run ios --verbose --metro-port {metro}\n[exit 1]\n"),
+            &format!("$ iosway run ios --verbose --metro-port {metro}\n[exit 1]\n"),
         ],
     );
     assert!(t.ends_with(&format!("{failed}{log}")), "{t}");
@@ -1809,12 +1810,12 @@ fn transcript_doctor() {
     }) else {
         return;
     };
-    let runs: Vec<&str> = t.split("$ simcast doctor").skip(1).collect();
+    let runs: Vec<&str> = t.split("$ iosway doctor").skip(1).collect();
     assert_eq!(runs.len(), 5, "{t}");
     // Not paired: this PC's line, no Mac block.
     assert_eq!(
         runs[0],
-        "\n[exit 0]\nout| This PC\nout| ✗ Not paired with a Mac yet. Run: simcast pair\n"
+        "\n[exit 0]\nout| This PC\nout| ✗ Not paired with a Mac yet. Run: iosway pair\n"
     );
     for run in &runs[1..] {
         assert_has(
@@ -1822,16 +1823,16 @@ fn transcript_doctor() {
             run,
             &[
                 "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
-                 out| ✓ Agent 0.9.4 on macOS 26.0 (<ARCH>)\n\
+                 out| ✓ Agent 0.10.0 on macOS 26.0 (<ARCH>)\n\
                  out| ✓ Protocol 2 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM",
                 "out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\
-                 out| ✓ Network: direct (SIMCAST_NETWORK=direct)\n\
+                 out| ✓ Network: direct (IOSWAY_NETWORK=direct)\n\
                  out| ! No Wake-on-LAN address saved\n\
                  out| \nout| The Mac (Test Mac)\n",
                 // The Mac's own checks (GET /doctor).
-                "out| ✓ Agent version: 0.9.4\n",
+                "out| ✓ Agent version: 0.10.0\n",
             ],
         );
     }
@@ -1946,21 +1947,22 @@ fn transcript_screenshot_and_stream_test() {
     }) else {
         return;
     };
-    let no_pixel = "[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\". Run \"simcast devices\" to list them.\n";
+    let no_pixel =
+        "[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\". Run \"iosway devices\" to list them.\n";
     assert_has(
         "sim screenshot and stream-test",
         &t,
         &[
-            "$ simcast sim screenshot shot.png\n[exit 0]\nout| ✓ Saved <TMP>/work/shot-app/shot.png\n",
-            "$ simcast sim screenshot ../up.png -d iPad\n[exit 0]\nout| ✓ Saved <TMP>/work/shot-app/up.png\n",
-            &format!("$ simcast sim screenshot -d Pixel 9\n{no_pixel}"),
-            "$ simcast sim screenshot no/such/dir/x.png\n[exit 1]\nerr| ✗ ",
-            "$ simcast sim screenshot\n[exit 0]\nout| ✓ Saved <TMP>/elsewhere/screenshot-<STAMP>Z.png\n",
-            "$ simcast stream-test --seconds 2\n[exit 0]\nout| ✓ Device: iPhone 17 Pro (iOS 26.0, Shutdown)\n\
+            "$ iosway sim screenshot shot.png\n[exit 0]\nout| ✓ Saved <TMP>/work/shot-app/shot.png\n",
+            "$ iosway sim screenshot ../up.png -d iPad\n[exit 0]\nout| ✓ Saved <TMP>/work/shot-app/up.png\n",
+            &format!("$ iosway sim screenshot -d Pixel 9\n{no_pixel}"),
+            "$ iosway sim screenshot no/such/dir/x.png\n[exit 1]\nerr| ✗ ",
+            "$ iosway sim screenshot\n[exit 0]\nout| ✓ Saved <TMP>/elsewhere/screenshot-<STAMP>Z.png\n",
+            "$ iosway stream-test --seconds 2\n[exit 0]\nout| ✓ Device: iPhone 17 Pro (iOS 26.0, Shutdown)\n\
              out| ✓ The Mac answered the stream request in <T> ms\n\
              out|   Watching for <T>s…\n\
              out| ✓ Received # frames (# fps), first after # ms, #x#\n",
-            &format!("$ simcast stream-test -d Pixel 9\n{no_pixel}"),
+            &format!("$ iosway stream-test -d Pixel 9\n{no_pixel}"),
         ],
     );
 }
@@ -1997,7 +1999,7 @@ fn transcript_logs() {
             record(&mut t, args, &out);
         }
 
-        // When the Mac's log stream ends, simcast exits 0.
+        // When the Mac's log stream ends, iosway exits 0.
         w.agent
             .set_fake_state(serde_json::json!({ "logStreamExits": true }));
         let logs = w.spawn(&pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
@@ -2015,11 +2017,11 @@ fn transcript_logs() {
         "logs",
         &t,
         &[
-            "$ simcast logs\n[exit 1]\nerr| ✗ No device. Run the app once first, or pass --device.\n",
-            "$ simcast logs -d Pixel 9\n[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\".",
-            "$ simcast logs extra\n[exit 1]\nerr| ✗ Unexpected argument 'extra'.",
-            &format!("$ simcast logs -d iPhone 17 Pro\n[exit 0]\n{}", lines("AAAAAAAA-0000-4000-8000-000000000001")),
-            &format!("$ simcast logs --all --device iPad\n[exit 0]\n{}", lines("AAAAAAAA-0000-4000-8000-000000000002")),
+            "$ iosway logs\n[exit 1]\nerr| ✗ No device. Run the app once first, or pass --device.\n",
+            "$ iosway logs -d Pixel 9\n[exit 1]\nerr| ✗ No simulator matches \"Pixel 9\".",
+            "$ iosway logs extra\n[exit 1]\nerr| ✗ Unexpected argument 'extra'.",
+            &format!("$ iosway logs -d iPhone 17 Pro\n[exit 0]\n{}", lines("AAAAAAAA-0000-4000-8000-000000000001")),
+            &format!("$ iosway logs --all --device iPad\n[exit 0]\n{}", lines("AAAAAAAA-0000-4000-8000-000000000002")),
         ],
     );
 }
@@ -2069,17 +2071,17 @@ fn transcript_lost_connection() {
         &t,
         &[
             "out| 2026-10-20 12:00:03.000 Df FakeApp[4242:1003] [AAAAAAAA-0000-4000-8000-000000000001] fake log line 3\nout| \nout| ✗ Lost the connection to the Mac.\n",
-            &format!("$ simcast devices\n{unreachable}"),
-            &format!("$ simcast stream-test\n{gone}"),
-            &format!("$ simcast logs -d iPhone 17 Pro\n{gone}"),
-            &format!("$ simcast sync\n{unreachable}"),
-            &format!("$ simcast run ios --metro-port {m}\n{unreachable}"),
+            &format!("$ iosway devices\n{unreachable}"),
+            &format!("$ iosway stream-test\n{gone}"),
+            &format!("$ iosway logs -d iPhone 17 Pro\n{gone}"),
+            &format!("$ iosway sync\n{unreachable}"),
+            &format!("$ iosway run ios --metro-port {m}\n{unreachable}"),
             // doctor reports it rather than failing, and has no Mac block.
-            "$ simcast doctor\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\nout| ✗ Can't reach the Mac agent at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n",
+            "$ iosway doctor\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\nout| ✗ Can't reach the Mac agent at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n",
         ],
     );
     assert!(
-        t.starts_with("$ simcast logs -d iPhone 17 Pro\n[exit 1]\n"),
+        t.starts_with("$ iosway logs -d iPhone 17 Pro\n[exit 1]\n"),
         "{t}"
     );
     assert!(!t.contains("The Mac ("), "{t}");
@@ -2115,7 +2117,7 @@ fn transcript_lost_during_a_build() {
     }) else {
         return;
     };
-    let lost = "out| \nout| ✗ Lost the connection to the Mac.\nout|   If a build was running, it keeps going on the Mac; run \"simcast run ios\" again to pick it up.\n";
+    let lost = "out| \nout| ✗ Lost the connection to the Mac.\nout|   If a build was running, it keeps going on the Mac; run \"iosway run ios\" again to pick it up.\n";
     assert!(t.ends_with(lost), "{t}");
 }
 
@@ -2186,18 +2188,18 @@ fn transcript_paired_elsewhere() {
         "paired elsewhere",
         &t,
         &[
-            "$ simcast logs -d iPhone 17 Pro\n[exit 1]\n",
+            "$ iosway logs -d iPhone 17 Pro\n[exit 1]\n",
             "fake log line 3\nout| \nout| ✗ This Mac was paired with ",
-            &format!("$ simcast devices\n{busy}"),
-            &format!("$ simcast logs -d iPhone 17 Pro\n{busy}"),
-            &format!("$ simcast sync\n{busy}"),
-            " right now. Run \"simcast pair --force\" on this PC to take it over.\n",
-            &format!("$ simcast run ios --metro-port {m}\n[exit 1]\n"),
+            &format!("$ iosway devices\n{busy}"),
+            &format!("$ iosway logs -d iPhone 17 Pro\n{busy}"),
+            &format!("$ iosway sync\n{busy}"),
+            " right now. Run \"iosway pair --force\" on this PC to take it over.\n",
+            &format!("$ iosway run ios --metro-port {m}\n[exit 1]\n"),
         ],
     );
     assert!(
         t.trim_end()
-            .ends_with(" right now. Run \"simcast pair --force\" on this PC to take it over."),
+            .ends_with(" right now. Run \"iosway pair --force\" on this PC to take it over."),
         "{t}"
     );
 }
@@ -2235,7 +2237,7 @@ fn free_udp_port() -> u16 {
 /// An agent whose tunnel puts PC port `port` on a free port on the "Mac".
 fn tunnel_world(repo: &Path, port: u16) -> World {
     let offset = (i32::from(closed_port()) - i32::from(port)).to_string();
-    World::with_env(repo, &[("SIMCAST_TUNNEL_PORT_OFFSET", &offset)])
+    World::with_env(repo, &[("IOSWAY_TUNNEL_PORT_OFFSET", &offset)])
 }
 
 /// Sends `data` through `port` on 127.0.0.1 (the "Mac" side of a tunnel) and
@@ -2256,14 +2258,14 @@ fn echo_through(port: u16, data: &[u8]) -> Vec<u8> {
     back
 }
 
-/// Test 1: `simcast pair --code` finds the Mac through discovery (the fake
-/// dns-sd answers on SIMCAST_FAKE_MDNS_PORT, the PC asks there through
-/// SIMCAST_MDNS_TARGET) and pairs with the code from `simcast-host pair`.
+/// Test 1: `iosway pair --code` finds the Mac through discovery (the fake
+/// dns-sd answers on IOSWAY_FAKE_MDNS_PORT, the PC asks there through
+/// IOSWAY_MDNS_TARGET) and pairs with the code from `iosway-host pair`.
 #[test]
 fn m3_code_pairing_through_discovery() {
     let Some(repo) = ready() else { return };
     let mdns = free_udp_port().to_string();
-    let w = World::with_env(&repo, &[("SIMCAST_FAKE_MDNS_PORT", &mdns)]);
+    let w = World::with_env(&repo, &[("IOSWAY_FAKE_MDNS_PORT", &mdns)]);
     let wait = Duration::from_secs(20);
     assert!(
         eventually(wait, || w.agent.log().contains("bonjour: Name Registered")),
@@ -2274,7 +2276,7 @@ fn m3_code_pairing_through_discovery() {
     let here = w.outside();
     let pc = w.pc("pc");
     let code = w.agent.pairing_code();
-    let found = &[("SIMCAST_MDNS_TARGET", target.as_str())];
+    let found = &[("IOSWAY_MDNS_TARGET", target.as_str())];
     let out = w.run_env(&pc, &here, &["pair", "--code", &code], found);
     assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
     let lines: Vec<&str> = out.stdout.lines().collect();
@@ -2285,7 +2287,7 @@ fn m3_code_pairing_through_discovery() {
     );
     assert_eq!(lines[1], "Found Test Mac (127.0.0.1).", "{}", out.stdout);
     assert_eq!(
-        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.9.4).",
+        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.10.0).",
         "{}",
         out.stdout
     );
@@ -2317,7 +2319,7 @@ fn m3_code_pairing_through_discovery() {
     let out = w.run_env(&other, &here, &["pair", "--code", &code], found);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
-        out.stderr.contains("✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run simcast-host pair on the Mac."),
+        out.stderr.contains("✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run iosway-host pair on the Mac."),
         "{}",
         out.all()
     );
@@ -2340,7 +2342,7 @@ fn m3_code_pairing_through_discovery() {
     assert_eq!(pcs["pcs"][0]["ownToken"], true, "{pcs}");
     assert_eq!(pcs["pcs"][0]["active"], true, "{pcs}");
 
-    // Without discovery (SIMCAST_MDNS_TARGET=off), nothing is found.
+    // Without discovery (IOSWAY_MDNS_TARGET=off), nothing is found.
     let out = w.run(&other, &here, &["pair", "--code", "123456"]);
     assert_eq!(out.code, 1, "{}", out.all());
     assert_eq!(out.stdout, "Looking for Macs on this network…\n");
@@ -2372,9 +2374,9 @@ fn m3_three_wrong_codes_lock_pairing() {
     for want in [
         "✗ That code is wrong. 2 tries left.\n",
         "✗ That code is wrong. 1 try left.\n",
-        "✗ Too many wrong codes, so the Mac closed pairing. Run simcast-host pair on the Mac for a new code.\n",
+        "✗ Too many wrong codes, so the Mac closed pairing. Run iosway-host pair on the Mac for a new code.\n",
         // The window is closed, so the right code is refused too.
-        "✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run simcast-host pair on the Mac.\n",
+        "✗ Pairing isn't open on the Mac (a code lasts 2 minutes). Run iosway-host pair on the Mac.\n",
     ] {
         let code = if want.contains("isn't open") { &code } else { &wrong };
         let out = pair(code);
@@ -2397,7 +2399,7 @@ fn m3_three_wrong_codes_lock_pairing() {
 
 /// Test 4: `run ios` through the tunnel. The dev client opens
 /// `http://localhost:<Mac port>`, the agent's own Metro check goes through the
-/// tunnel (no warning), `simcast tunnel` shows the port, `tunnel stop` ends it.
+/// tunnel (no warning), `iosway tunnel` shows the port, `tunnel stop` ends it.
 #[test]
 fn m3_run_ios_through_the_tunnel() {
     let Some(repo) = ready() else { return };
@@ -2408,13 +2410,13 @@ fn m3_run_ios_through_the_tunnel() {
     w.pair(&pc, &[]);
     let root = w.project("expo-cng", "tunnel-app");
     let m = metro.to_string();
-    let tunnel = &[("SIMCAST_NETWORK", "tunnel")];
+    let tunnel = &[("IOSWAY_NETWORK", "tunnel")];
     let out = w.run_env(&pc, &root, &["run", "ios", "--metro-port", &m], tunnel);
     assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
     let all = out.all();
     assert!(
         all.contains(&format!(
-            "  Metro tunnel: localhost:{mac} on the Mac → port {metro} on this PC\n  (runs in the background; simcast tunnel stop ends it)\n"
+            "  Metro tunnel: localhost:{mac} on the Mac → port {metro} on this PC\n  (runs in the background; iosway tunnel stop ends it)\n"
         )),
         "{all}"
     );
@@ -2481,7 +2483,7 @@ fn m3_run_ios_through_the_tunnel() {
     let out = w.run(&pc, &here, &["tunnel"]);
     assert_eq!(
         out.stdout,
-        "Tunnel: not running (simcast run ios or simcast reverse starts it)\n"
+        "Tunnel: not running (iosway run ios or iosway reverse starts it)\n"
     );
     let out = w.run(&pc, &here, &["tunnel", "stop"]);
     assert_eq!(out.stdout, "The tunnel isn't running.\n");
@@ -2503,7 +2505,7 @@ fn m3_reverse_an_echo_server() {
     assert_eq!(out.code, 0, "{}\n{}", out.all(), w.agent.log());
     assert_eq!(
         out.stdout,
-        format!("✓ localhost:{mac} on the Mac now reaches localhost:{echo} on this PC.\n  (runs in the background; simcast tunnel stop ends it)\n")
+        format!("✓ localhost:{mac} on the Mac now reaches localhost:{echo} on this PC.\n  (runs in the background; iosway tunnel stop ends it)\n")
     );
     assert_eq!(echo_through(mac, b"ping\n"), b"ping\n");
     let big = noise(2 * 1024 * 1024);
@@ -2525,7 +2527,7 @@ fn m3_reverse_an_echo_server() {
     let out = w.run(&pc, &here, &["reverse", "--list"]);
     assert_eq!(
         out.stdout,
-        "No tunnel ports. Add one: simcast reverse <port>\n"
+        "No tunnel ports. Add one: iosway reverse <port>\n"
     );
     let out = w.run(&pc, &here, &["reverse", "--remove", &e]);
     assert_eq!(out.code, 1, "{}", out.all());
@@ -2538,7 +2540,7 @@ fn m3_reverse_an_echo_server() {
 }
 
 /// Test 6: unpairing this PC on the Mac ends its `logs` with the unpaired
-/// message and stops its tunnel helper; `simcast unpair` then still says the
+/// message and stops its tunnel helper; `iosway unpair` then still says the
 /// Mac forgot it (a 401 from DELETE /pair means just that).
 #[test]
 fn m3_unpaired_on_the_mac() {
@@ -2573,7 +2575,7 @@ fn m3_unpaired_on_the_mac() {
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
         out.all()
-            .contains("✗ This PC was unpaired on the Mac. Pair again: simcast pair"),
+            .contains("✗ This PC was unpaired on the Mac. Pair again: iosway pair"),
         "{}",
         out.all()
     );
@@ -2583,7 +2585,7 @@ fn m3_unpaired_on_the_mac() {
     );
     let out = w.run(&pc, &here, &["tunnel"]);
     assert!(
-        out.stdout.starts_with("Tunnel: not running (simcast run ios or simcast reverse starts it)\n  It stopped: This PC was unpaired on the Mac."),
+        out.stdout.starts_with("Tunnel: not running (iosway run ios or iosway reverse starts it)\n  It stopped: This PC was unpaired on the Mac."),
         "{}",
         out.stdout
     );
@@ -2591,14 +2593,14 @@ fn m3_unpaired_on_the_mac() {
     assert_eq!(out.code, 1, "{}", out.all());
     assert_eq!(
         out.stderr,
-        "✗ This PC isn't paired with this Mac. Pair again: simcast pair\n"
+        "✗ This PC isn't paired with this Mac. Pair again: iosway pair\n"
     );
     // The Mac already forgot this PC: that's what `unpair` wanted.
     let out = w.run(&pc, &here, &["unpair"]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert_eq!(
         out.stdout,
-        "Unpaired from Test Mac. Run simcast pair to pair again.\n"
+        "Unpaired from Test Mac. Run iosway pair to pair again.\n"
     );
     let cfg = read_json(&pc.join("config.json"));
     assert_eq!(cfg["clientId"], id.as_str());
@@ -2609,7 +2611,7 @@ fn m3_unpaired_on_the_mac() {
     let out = w.run(&pc, &here, &["devices"]);
     assert_eq!(
         out.stderr,
-        "✗ Not paired with a Mac yet. Run: simcast pair\n"
+        "✗ Not paired with a Mac yet. Run: iosway pair\n"
     );
 }
 
@@ -2652,7 +2654,7 @@ fn m3_two_pcs() {
         assert!(
             out.stderr.starts_with("✗ This Mac is in use by ")
                 && out.stderr.ends_with(
-                    " right now. Run \"simcast pair --force\" on this PC to take it over.\n"
+                    " right now. Run \"iosway pair --force\" on this PC to take it over.\n"
                 ),
             "{args:?}: {}",
             out.stderr
@@ -2680,7 +2682,7 @@ fn m3_two_pcs() {
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
-        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.9.4).",
+        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.10.0).",
         "{}",
         out.stdout
     );

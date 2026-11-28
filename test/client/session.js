@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import { heartbeat } from '../../src/common.js';
 import { agentHeaders, protocolProblem } from './http.js';
 
-const UNPAIRED = 'This PC was unpaired on the Mac. Pair again: simcast pair';
+const UNPAIRED = 'This PC was unpaired on the Mac. Pair again: iosway pair';
 
 // A control connection to the Mac, kept open while a long-running command runs.
 // Both sides send heartbeats, so a lost connection is noticed within about 20 s.
@@ -31,7 +31,7 @@ export function openSession(cfg, { reconnect = false, onState = () => {} } = {})
       set('online');
     });
     sock.on('unexpected-response', (_req, res) => {
-      const msg = decodeURIComponent(res.headers['x-simcast-error'] || '') || `The Mac answered HTTP ${res.statusCode}.`;
+      const msg = decodeURIComponent(res.headers['x-iosway-error'] || '') || `The Mac answered HTTP ${res.statusCode}.`;
       if (res.statusCode === 401 || res.statusCode === 403) refused = msg;
       sock.terminate();
     });

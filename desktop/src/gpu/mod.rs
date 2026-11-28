@@ -110,7 +110,7 @@ fn socket_path() -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     config::windows_file().hash(&mut h);
-    std::env::temp_dir().join(format!("simcast-view-{:016x}.sock", h.finish()))
+    std::env::temp_dir().join(format!("iosway-view-{:016x}.sock", h.finish()))
 }
 
 fn forward_to_running(path: &PathBuf, req: &Request) -> bool {
@@ -123,7 +123,7 @@ fn listen(path: PathBuf, ui: UiSink) -> Option<()> {
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).ok()?;
     std::thread::Builder::new()
-        .name("simcast-requests".into())
+        .name("iosway-requests".into())
         .spawn(move || {
             for mut s in listener.incoming().flatten() {
                 let mut buf = Vec::new();
@@ -146,26 +146,26 @@ pub fn main(req: Request) {
     let cfg = match config::load() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("simcast-view: {e}");
+            eprintln!("iosway-view: {e}");
             std::process::exit(1);
         }
     };
     let event_loop = match EventLoop::new() {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("simcast couldn't open its window: {e}");
+            eprintln!("iosway couldn't open its window: {e}");
             std::process::exit(1);
         }
     };
     let proxy = event_loop.create_proxy();
     #[cfg(debug_assertions)]
-    let script = std::env::var("SIMCAST_VIEW_SCRIPT").ok().map(|s| run_script(s, event_loop.create_proxy()));
+    let script = std::env::var("IOSWAY_VIEW_SCRIPT").ok().map(|s| run_script(s, event_loop.create_proxy()));
     let (tx, events) = channel();
     let ui = UiSink::new(tx, Arc::new(move || {
         let _ = proxy.send_event(());
     }));
     if listen(sock.clone(), ui.clone()).is_none() {
-        eprintln!("simcast-view: couldn't listen on {} (later launches will open their own copy)", sock.display());
+        eprintln!("iosway-view: couldn't listen on {} (later launches will open their own copy)", sock.display());
     }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
     let client = net::http_client(&cfg);
@@ -197,7 +197,7 @@ pub fn main(req: Request) {
         script,
     };
     if let Err(e) = event_loop.run_app(&mut app) {
-        eprintln!("simcast-view: {e}");
+        eprintln!("iosway-view: {e}");
     }
     for v in app.viewers.iter_mut() {
         v.finish_recording(&app.sh);
@@ -220,7 +220,7 @@ struct App {
     events: Receiver<UiEvent>,
     next_win: u32,
     started: bool,
-    // `simcast view --device …` requests waiting for the device list.
+    // `iosway view --device …` requests waiting for the device list.
     pending: Vec<Request>,
     // The launch's own request, until the event loop can open windows.
     first: Option<Request>,
@@ -228,7 +228,7 @@ struct App {
     script: Option<Receiver<String>>,
 }
 
-// Feeds SIMCAST_VIEW_SCRIPT's steps (separated by ';') to the first window,
+// Feeds IOSWAY_VIEW_SCRIPT's steps (separated by ';') to the first window,
 // sleeping on "wait MS".
 #[cfg(debug_assertions)]
 fn run_script(script: String, proxy: winit::event_loop::EventLoopProxy<()>) -> Receiver<String> {
@@ -425,14 +425,14 @@ impl App {
                 let msg = format!("Couldn't open a window: {e}");
                 match self.recent() {
                     Some(r) => self.viewers[r].toast(msg, true),
-                    None => eprintln!("simcast-view: {msg}"),
+                    None => eprintln!("iosway-view: {msg}"),
                 }
             }
         }
         self.write_state();
     }
 
-    // A later `simcast view`.
+    // A later `iosway view`.
     fn on_request(&mut self, el: &ActiveEventLoop, req: Request) {
         let Some(r) = self.recent() else {
             return self.open_window(el, req.device, req.quality, None);
@@ -577,7 +577,7 @@ impl App {
         }
     }
 
-    // Tells `simcast view` which windows are open, on which devices, and which
+    // Tells `iosway view` which windows are open, on which devices, and which
     // was used last, so it can ask before replacing one.
     fn write_state(&self) {
         let ms = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);

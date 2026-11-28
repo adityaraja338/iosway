@@ -1,13 +1,13 @@
-//! `simcast stream-test [-d <device>] [--seconds <n>]` (`streamTestCmd`).
+//! `iosway stream-test [-d <device>] [--seconds <n>]` (`streamTestCmd`).
 
 use std::time::{Duration, Instant};
 
-use simcast_core::config::ConfigStore;
-use simcast_core::doctor::js_number;
-use simcast_core::mjpeg::{jpeg_size, JpegSize, PartParser};
-use simcast_core::session::Session;
-use simcast_core::types::StreamInfo;
-use simcast_core::{Client, Error, Result};
+use iosway_core::config::ConfigStore;
+use iosway_core::doctor::js_number;
+use iosway_core::mjpeg::{jpeg_size, JpegSize, PartParser};
+use iosway_core::session::Session;
+use iosway_core::types::StreamInfo;
+use iosway_core::{Client, Error, Result};
 
 use crate::args::{self, value, Opt};
 use crate::out;
@@ -93,13 +93,13 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         println!(
             "{}",
             out::dim(
-                "  On the Mac, check ~/Library/Logs/simcast-host.log, and try a screenshot by hand:"
+                "  On the Mac, check ~/Library/Logs/iosway-host.log, and try a screenshot by hand:"
             )
         );
         println!(
             "{}",
             out::dim(format!(
-                "  xcrun simctl io {} screenshot --type=jpeg /tmp/simcast-test.jpg",
+                "  xcrun simctl io {} screenshot --type=jpeg /tmp/iosway-test.jpg",
                 before.device.udid
             ))
         );
@@ -200,7 +200,7 @@ mod tests {
 
     fn part(body: &[u8]) -> Vec<u8> {
         let mut p = format!(
-            "--simcastframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+            "--ioswayframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes();

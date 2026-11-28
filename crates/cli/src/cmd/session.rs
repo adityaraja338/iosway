@@ -1,5 +1,5 @@
-//! `simcast` with no command, in a terminal inside a project: a session
-//! driven by single keys, like Expo's CLI. It prints simcast's own output
+//! `iosway` with no command, in a terminal inside a project: a session
+//! driven by single keys, like Expo's CLI. It prints iosway's own output
 //! (runs, checks, the app's native logs when `l` is on, the connection to the
 //! Mac); Metro keeps running in its own terminal.
 //!
@@ -15,10 +15,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::LocalBoxFuture;
-use simcast_core::config::ConfigStore;
-use simcast_core::session::{Offline, Reconnect, Session, SessionState};
-use simcast_core::sync::find_project_root;
-use simcast_core::{Result, DEFAULT_METRO_PORT, VERSION};
+use iosway_core::config::ConfigStore;
+use iosway_core::session::{Offline, Reconnect, Session, SessionState};
+use iosway_core::sync::find_project_root;
+use iosway_core::{Result, DEFAULT_METRO_PORT, VERSION};
 use tokio::sync::mpsc;
 
 use crate::out;
@@ -58,12 +58,12 @@ pub const HINT: &str =
     " i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit";
 
 /// What `?` prints.
-pub const KEYS: &str = "  i  Run the app on the iOS Simulator (simcast run ios)
-  a  Run the app on Android on this PC (simcast run android)
+pub const KEYS: &str = "  i  Run the app on the iOS Simulator (iosway run ios)
+  a  Run the app on Android on this PC (iosway run android)
   r  Reload the app (Metro must be running)
   v  Open the simulator window
-  d  Check this PC and the Mac (simcast doctor)
-  l  Show or hide the app's native logs (simcast logs)
+  d  Check this PC and the Mac (iosway doctor)
+  l  Show or hide the app's native logs (iosway logs)
   c  Clear the screen
   ?  Show these keys
   q  Quit (Ctrl+C too). A build on the Mac keeps going.";
@@ -169,7 +169,7 @@ pub enum Input {
     /// The control connection changed state.
     Conn(SessionState),
     /// Metro on this PC started or stopped answering; `start` is the command
-    /// to start it again ([`simcast_core::metro::expo_start_command`]).
+    /// to start it again ([`iosway_core::metro::expo_start_command`]).
     Metro {
         up: bool,
         start: &'static str,
@@ -260,11 +260,11 @@ impl Actions for Commands {
         Box::pin(super::logs::run(vec![]))
     }
     fn reload(&mut self) -> LocalBoxFuture<'static, Result<()>> {
-        Box::pin(simcast_core::metro::reload(DEFAULT_METRO_PORT))
+        Box::pin(iosway_core::metro::reload(DEFAULT_METRO_PORT))
     }
 }
 
-/// `simcast` with no command (main checks for a terminal and a project).
+/// `iosway` with no command (main checks for a terminal and a project).
 /// Needs the pairing; keeps a control connection that reconnects by itself.
 pub async fn run() -> Result<i32> {
     let cfg = super::ready(&ConfigStore::from_env()).await?;
@@ -285,12 +285,12 @@ pub async fn run() -> Result<i32> {
     // Metro on this PC: send each change; the loop says when it stops or returns.
     let (metro_tx, start) = (
         tx.clone(),
-        simcast_core::metro::expo_start_command(Some(&root)),
+        iosway_core::metro::expo_start_command(Some(&root)),
     );
     tokio::spawn(async move {
         let mut last = None;
         loop {
-            let up = simcast_core::metro::metro_running(DEFAULT_METRO_PORT).await;
+            let up = iosway_core::metro::metro_running(DEFAULT_METRO_PORT).await;
             if last != Some(up) {
                 last = Some(up);
                 if metro_tx.send(Input::Metro { up, start }).is_err() {
@@ -323,7 +323,7 @@ pub async fn run() -> Result<i32> {
     );
     println!(
         "{}",
-        out::bold(format!("simcast {VERSION} · {project} · {mac}"))
+        out::bold(format!("iosway {VERSION} · {project} · {mac}"))
     );
 
     install_panic_hook();

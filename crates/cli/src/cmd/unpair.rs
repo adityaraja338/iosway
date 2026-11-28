@@ -1,11 +1,11 @@
-//! `simcast unpair`: `pairing::unpair` (`DELETE /pair`, then this PC forgets
+//! `iosway unpair`: `pairing::unpair` (`DELETE /pair`, then this PC forgets
 //! the Mac), then the tunnel helper is stopped. Prints "Unpaired from
-//! {macName}. Run simcast pair to pair again." or, when the Mac couldn't be
+//! {macName}. Run iosway pair to pair again." or, when the Mac couldn't be
 //! reached, "Forgot {macName} on this PC; the Mac still lists it
-//! (simcast-host unpair on the Mac removes it)."
+//! (iosway-host unpair on the Mac removes it)."
 
-use simcast_core::pairing::{self, Unpaired};
-use simcast_core::{ConfigStore, Result};
+use iosway_core::pairing::{self, Unpaired};
+use iosway_core::{ConfigStore, Result};
 
 use crate::args;
 use crate::out;
@@ -22,12 +22,12 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
 fn message(u: &Unpaired) -> String {
     if u.mac_forgot {
         out::green(format!(
-            "Unpaired from {}. Run simcast pair to pair again.",
+            "Unpaired from {}. Run iosway pair to pair again.",
             u.mac_name
         ))
     } else {
         out::yellow(format!(
-            "Forgot {} on this PC; the Mac still lists it (simcast-host unpair on the Mac removes it).",
+            "Forgot {} on this PC; the Mac still lists it (iosway-host unpair on the Mac removes it).",
             u.mac_name
         ))
     }
@@ -45,12 +45,12 @@ mod tests {
         };
         assert_eq!(
             message(&u),
-            "Unpaired from Studio. Run simcast pair to pair again."
+            "Unpaired from Studio. Run iosway pair to pair again."
         );
         u.mac_forgot = false;
         assert_eq!(
             message(&u),
-            "Forgot Studio on this PC; the Mac still lists it (simcast-host unpair on the Mac removes it)."
+            "Forgot Studio on this PC; the Mac still lists it (iosway-host unpair on the Mac removes it)."
         );
     }
 }

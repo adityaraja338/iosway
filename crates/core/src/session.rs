@@ -51,13 +51,13 @@ pub enum SessionState {
     },
     Offline(Offline),
     /// The Mac won't talk to this PC; final, no retries. The message is:
-    /// - a 401/403 on the upgrade: the `x-simcast-error` text
+    /// - a 401/403 on the upgrade: the `x-iosway-error` text
     /// - a 404: `ws::OLDER_AGENT`
     /// - a hello with another protocol: `version::protocol_problem`
     /// - a 4003 close: its reason, or "This Mac was paired with another PC." if empty
     /// - a 4001 close (this PC was unpaired on the Mac, or its token revoked):
     ///   its reason, or `ws::UNPAIRED_REASON` ("This PC was unpaired on the Mac.
-    ///   Pair again: simcast pair") if empty
+    ///   Pair again: iosway pair") if empty
     Refused(String),
 }
 
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(
             unpaired(String::new()),
             SessionState::Refused(
-                "This PC was unpaired on the Mac. Pair again: simcast pair".into()
+                "This PC was unpaired on the Mac. Pair again: iosway pair".into()
             )
         );
         assert_eq!(
