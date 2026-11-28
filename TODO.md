@@ -11,6 +11,9 @@ Milestones in priority order. We work on one at a time; the next starts when the
 - [ ] [client] Once, right after an upgrade, `simcast.exe --version` failed with "Unknown command '<install dir>\simcast.exe'" (inside the Claude app's MSIX container, where AppData is redirected). Not reproduced; main.rs skips argv[0] without comparing paths, so the cause is unknown.
 - [ ] [release] Sign simcast.exe and simcast-view.exe (Authenticode, RSA). Windows 11 Smart App Control blocks the unsigned 0.9.3 build outright ("An Application Control policy has blocked this file"; CodeIntegrity events 3033/3077) and has no per-app allow list. Options: SignPath Foundation (free for open source, apply), an OV certificate (e.g. Certum's open-source certificate for individuals), Azure Artifact Signing (individuals only in the US/Canada).
 - [x] [installer] install.ps1 explains a Smart App Control block instead of a raw PowerShell error.
+- [x] [client] Verified on Windows (0.9.3, outside the MSIX container): `simcast reverse 9999 | Tee-Object` from WSL returns; the tunnel keeps running.
+- [ ] [client] Windows PowerShell 5.1 shows piped output's "✓" as "Γ£ô" (it decodes native output as the OEM code page). Use ASCII marks when stdout isn't a console, or set the console output code page.
+- [ ] [host] "This Mac is in use by Aadi-PC" names this PC when two installs on one PC share a hostname; tell clients apart by client id.
 - [ ] [host] doctor gives "✓ 17 GB RAM, 0.1 GB free right now"; macOS's free memory is misleading, so check memory pressure instead, or drop the free figure.
 
 ## 0.9.1: fixes from the Windows test (2026-11-28)
