@@ -1,0 +1,579 @@
+{
+ "automation": null,
+ "backend": "ax",
+ "client": {
+  "caveat": "The automation tree takes roughly ten times the translator round trips of a default read, is not a superset of the default tree, and its granularity depends on the device's AutomationEnabled accessibility preference. An application that stores automationElements serves them as stored, whatever is on screen.",
+  "tree": "automation",
+  "type": "xctest"
+ },
+ "coverage": null,
+ "elements": [
+  {
+   "children": [
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "children": [],
+         "content_required": false,
+         "custom_actions": [],
+         "enabled": true,
+         "frame": {
+          "height": 36,
+          "width": 30,
+          "x": 349,
+          "y": 66
+         },
+         "help": null,
+         "identifier": "person.crop.circle",
+         "label": "Account",
+         "pid": 55325,
+         "role_description": "button",
+         "subrole": null,
+         "title": null,
+         "traits": [
+          "Button",
+          "Scrollable"
+         ],
+         "type": "Button",
+         "value": null
+        }
+       ],
+       "content_required": false,
+       "custom_actions": [],
+       "enabled": true,
+       "frame": {
+        "height": 36,
+        "width": 36,
+        "x": 346,
+        "y": 66
+       },
+       "help": null,
+       "identifier": "person.crop.circle",
+       "label": "Account",
+       "pid": 55325,
+       "role_description": "group",
+       "subrole": null,
+       "title": null,
+       "traits": [
+        "Scrollable"
+       ],
+       "type": "Group",
+       "value": null
+      },
+      {
+       "children": [],
+       "content_required": false,
+       "custom_actions": [],
+       "enabled": true,
+       "frame": {
+        "height": 48.66666666666666,
+        "width": 201.33333333333331,
+        "x": 15.999999999999986,
+        "y": 120
+       },
+       "help": null,
+       "identifier": null,
+       "label": "simcast-test",
+       "pid": 55325,
+       "role_description": "heading",
+       "subrole": null,
+       "title": null,
+       "traits": [
+        "Header",
+        "Scrollable"
+       ],
+       "type": "Heading",
+       "value": null
+      },
+      {
+       "children": [],
+       "content_required": false,
+       "custom_actions": [],
+       "enabled": true,
+       "frame": {
+        "height": 16.333333333333343,
+        "width": 101,
+        "x": 16.16666666666667,
+        "y": 162.83333333333334
+       },
+       "help": null,
+       "identifier": null,
+       "label": "Development Build",
+       "pid": 55325,
+       "role_description": "heading",
+       "subrole": null,
+       "title": null,
+       "traits": [
+        "Header",
+        "Scrollable"
+       ],
+       "type": "Heading",
+       "value": null
+      }
+     ],
+     "content_required": false,
+     "custom_actions": [],
+     "enabled": true,
+     "frame": {
+      "height": 129,
+      "width": 402,
+      "x": 0,
+      "y": 62
+     },
+     "help": null,
+     "identifier": "simcast-test",
+     "label": null,
+     "pid": 55325,
+     "role_description": "Nav bar",
+     "subrole": null,
+     "title": null,
+     "traits": [
+      "Scrollable"
+     ],
+     "type": "Group",
+     "value": null
+    },
+    {
+     "children": [],
+     "content_required": false,
+     "custom_actions": [],
+     "enabled": true,
+     "frame": {
+      "height": 17.333333333333314,
+      "width": 145.33333333333331,
+      "x": 16,
+      "y": 207
+     },
+     "help": null,
+     "identifier": null,
+     "label": "DEVELOPMENT SERVERS",
+     "pid": 55325,
+     "role_description": "text",
+     "subrole": null,
+     "title": null,
+     "traits": [
+      "StaticText",
+      "Scrollable"
+     ],
+     "type": "StaticText",
+     "value": null
+    },
+    {
+     "children": [],
+     "content_required": false,
+     "custom_actions": [],
+     "enabled": true,
+     "frame": {
+      "height": 14.333333333333314,
+      "width": 28.333333333333314,
+      "x": 357.66666666666663,
+      "y": 208.33333333333334
+     },
+     "help": null,
+     "identifier": null,
+     "label": "INFO",
+     "pid": 55325,
+     "role_description": "button",
+     "subrole": null,
+     "title": null,
+     "traits": [
+      "Button",
+      "Scrollable"
+     ],
+     "type": "Button",
+     "value": null
+    },
+    {
+     "children": [],
+     "content_required": false,
+     "custom_actions": [],
+     "enabled": true,
+     "frame": {
+      "height": 24.333333333333314,
+      "width": 279.3333333333333,
+      "x": 32,
+      "y": 252.33333333333331
+     },
+     "help": null,
+     "identifier": null,
+     "label": "Searching for development servers...",
+     "pid": 55325,
+     "role_description": "text",
+     "subrole": null,
+     "title": null,
+     "traits": [
+      "StaticText",
+      "Scrollable"
+     ],
+     "type": "StaticText",
+     "value": null
+    },
+    {
+     "children": [
+      {
+       "children": [],
+       "content_required": false,
+       "custom_actions": [],
+       "enabled": true,
+       "frame": {
+        "height": 15,
+        "width": 9,
+        "x": 35.333333333333336,
+        "y": 322.33333333333337
+       },
+       "help": null,
+       "identifier": "chevron.right",
+       "label": "Forward",
+       "pid": 55325,
+       "role_description": "image",
+       "subrole": null,
+       "title": null,
+       "traits": [
+        "Image",
+        "Scrollable"
+       ],
+       "type": "Image",
+       "value": null
+      },
+      {
+       "children": [],
+       "content_required": false,
+       "custom_actions": [],
+       "enabled": true,
+       "frame": {
+        "height": 17,
+        "width": 126.33333333333331,
+        "x": 53.333333333333336,
+        "y": 321.3333333333333
+       },
+       "help": null,
+       "identifier": null,
+       "label": "Enter URL manually",
+       "pid": 55325,
+       "role_description": "text",
+       "subrole": null,
+       "title": null,
+       "traits": [
+        "StaticText",
+        "Scrollable"
+       ],
+       "type": "StaticText",
+       "value": null
+      }
+     ],
+     "content_required": false,
+     "custom_actions": [],
+     "enabled": true,
+     "frame": {
+      "height": 17.66666666666663,
+      "width": 338,
+      "x": 32,
+      "y": 321
+     },
+     "help": null,
+     "identifier": null,
+     "label": "Enter URL manually",
+     "pid": 55325,
+     "role_description": "button",
+     "subrole": null,
+     "title": null,
+     "traits": [
+      "Button",
+      "Scrollable"
+     ],
+     "type": "Button",
+     "value": null
+    },
+    {
+     "children": [],
+     "content_required": false,
+     "custom_actions": [],
+     "enabled": true,
+     "frame": {
+      "height": 675,
+      "width": 30,
+      "x": 369,
+      "y": 116
+     },
+     "help": null,
+     "identifier": null,
+     "label": "Vertical scroll bar, 1 page",
+     "pid": 55325,
+     "role_description": "slider",
+     "subrole": null,
+     "title": null,
+     "traits": [
+      "Adjustable",
+      "Scrollable"
+     ],
+     "type": "Slider",
+     "value": "0%"
+    },
+    {
+     "children": [],
+     "content_required": false,
+     "custom_actions": [],
+     "enabled": true,
+     "frame": {
+      "height": 675,
+      "width": 30,
+      "x": 369,
+      "y": 116
+     },
+     "help": null,
+     "identifier": null,
+     "label": "Vertical scroll bar, 1 page",
+     "pid": 55325,
+     "role_description": "slider",
+     "subrole": null,
+     "title": null,
+     "traits": [
+      "Adjustable",
+      "Scrollable"
+     ],
+     "type": "Slider",
+     "value": "0%"
+    },
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "children": [],
+         "content_required": false,
+         "custom_actions": [],
+         "enabled": true,
+         "frame": {
+          "height": 28,
+          "width": 33.33333333333334,
+          "x": 98,
+          "y": 801
+         },
+         "help": null,
+         "identifier": "house.fill",
+         "label": "home",
+         "pid": 55325,
+         "role_description": "image",
+         "subrole": null,
+         "title": null,
+         "traits": [
+          "Image",
+          "Scrollable"
+         ],
+         "type": "Image",
+         "value": null
+        }
+       ],
+       "content_required": false,
+       "custom_actions": [],
+       "enabled": true,
+       "frame": {
+        "height": 54,
+        "width": 94,
+        "x": 68,
+        "y": 795
+       },
+       "help": null,
+       "identifier": "house.fill",
+       "label": "Home",
+       "pid": 55325,
+       "role_description": "tab",
+       "subrole": "AXTabButton",
+       "title": null,
+       "traits": [
+        "Button",
+        "Selected",
+        "TabButton",
+        "Scrollable"
+       ],
+       "type": "RadioButton",
+       "value": 1
+      },
+      {
+       "children": [
+        {
+         "children": [],
+         "content_required": false,
+         "custom_actions": [],
+         "enabled": true,
+         "frame": {
+          "height": 27.33333333333337,
+          "width": 28.333333333333343,
+          "x": 186.66666666666666,
+          "y": 801.3333333333334
+         },
+         "help": null,
+         "identifier": "arrow.trianglehead.2.clockwise.rotate.90",
+         "label": "arrow.trianglehead.2.clockwise.rotate.90",
+         "pid": 55325,
+         "role_description": "image",
+         "subrole": null,
+         "title": null,
+         "traits": [
+          "Image",
+          "Scrollable"
+         ],
+         "type": "Image",
+         "value": null
+        }
+       ],
+       "content_required": false,
+       "custom_actions": [],
+       "enabled": true,
+       "frame": {
+        "height": 54,
+        "width": 94,
+        "x": 154,
+        "y": 795
+       },
+       "help": null,
+       "identifier": "arrow.2.circlepath",
+       "label": "Updates",
+       "pid": 55325,
+       "role_description": "tab",
+       "subrole": "AXTabButton",
+       "title": null,
+       "traits": [
+        "Button",
+        "TabButton",
+        "Scrollable"
+       ],
+       "type": "RadioButton",
+       "value": 0
+      },
+      {
+       "children": [
+        {
+         "children": [],
+         "content_required": false,
+         "custom_actions": [],
+         "enabled": true,
+         "frame": {
+          "height": 28,
+          "width": 28,
+          "x": 273,
+          "y": 801
+         },
+         "help": null,
+         "identifier": "gearshape.fill",
+         "label": "gearshape.fill",
+         "pid": 55325,
+         "role_description": "image",
+         "subrole": null,
+         "title": null,
+         "traits": [
+          "Image",
+          "Scrollable"
+         ],
+         "type": "Image",
+         "value": null
+        }
+       ],
+       "content_required": false,
+       "custom_actions": [],
+       "enabled": true,
+       "frame": {
+        "height": 54,
+        "width": 94,
+        "x": 240,
+        "y": 795
+       },
+       "help": null,
+       "identifier": "gearshape",
+       "label": "Settings",
+       "pid": 55325,
+       "role_description": "tab",
+       "subrole": "AXTabButton",
+       "title": null,
+       "traits": [
+        "Button",
+        "TabButton",
+        "Scrollable"
+       ],
+       "type": "RadioButton",
+       "value": 0
+      }
+     ],
+     "content_required": false,
+     "custom_actions": [],
+     "enabled": true,
+     "frame": {
+      "height": 83,
+      "width": 402,
+      "x": 0,
+      "y": 791
+     },
+     "help": null,
+     "identifier": null,
+     "label": "Tab Bar",
+     "pid": 55325,
+     "role_description": "group",
+     "subrole": null,
+     "title": null,
+     "traits": [
+      "Scrollable"
+     ],
+     "type": "Group",
+     "value": null
+    }
+   ],
+   "content_required": false,
+   "custom_actions": [],
+   "enabled": true,
+   "frame": {
+    "height": 874,
+    "width": 402,
+    "x": 0,
+    "y": 0
+   },
+   "help": null,
+   "identifier": null,
+   "label": "simcast-test",
+   "pid": 55325,
+   "role_description": "application",
+   "subrole": null,
+   "title": null,
+   "traits": [
+    "None"
+   ],
+   "type": "Application",
+   "value": null
+  }
+ ],
+ "frames": {
+  "framed": 21,
+  "total": 21,
+  "zero_frame": 0
+ },
+ "interaction": null,
+ "modal": null,
+ "narrowing": {
+  "filter": "interactable",
+  "ignore_case": null,
+  "match": null,
+  "match_key": null,
+  "matched": 21,
+  "walked": 78
+ },
+ "profile": null,
+ "screen": {
+  "coordinate_space": "screen",
+  "display": {
+   "rotation": 0,
+   "scale": 3
+  },
+  "height": 874,
+  "width": 402
+ },
+ "target": {
+  "kind": "frontmost",
+  "match_key": null,
+  "pid": null,
+  "value": null,
+  "x": null,
+  "y": null
+ },
+ "truncated": false
+}
