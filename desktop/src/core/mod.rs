@@ -9,12 +9,14 @@ pub mod video;
 
 // What a launch asks for. `action` decides what happens when the device isn't
 // open yet but other windows are: "new" (new window), "replace" (switch the
-// most recently used window), or none (ask in a popup).
+// most recently used window), or none (ask in a popup). `link`: started by
+// the server (plain `iosway`), which talks to it over stdin/stdout (gpu/link.rs).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Request {
     pub device: Option<String>,
     pub quality: Option<String>,
     pub action: Option<String>,
+    pub link: bool,
 }
 
 impl Request {
@@ -26,6 +28,7 @@ impl Request {
                 "--device" | "-d" => req.device = it.next(),
                 "--quality" | "-q" => req.quality = it.next(),
                 "--action" => req.action = it.next(),
+                "--link" => req.link = true,
                 _ => {}
             }
         }
@@ -38,7 +41,8 @@ impl Request {
 
     pub fn from_json(v: &serde_json::Value) -> Request {
         let s = |k: &str| v[k].as_str().map(str::to_string);
-        Request { device: s("device"), quality: s("quality"), action: s("action") }
+        // `link` stays home: a linked launch never hands its request on.
+        Request { device: s("device"), quality: s("quality"), action: s("action"), link: false }
     }
 }
 
@@ -49,7 +53,13 @@ mod tests {
     #[test]
     fn request_round_trips() {
         let r = Request::from_args(["-d", "iPad", "--quality", "sharp", "--action", "new", "--junk"].map(String::from));
-        assert_eq!(r, Request { device: Some("iPad".into()), quality: Some("sharp".into()), action: Some("new".into()) });
+        assert_eq!(r, Request { device: Some("iPad".into()), quality: Some("sharp".into()), action: Some("new".into()), link: false });
         assert_eq!(Request::from_json(&r.to_json()), r);
+    }
+
+    #[test]
+    fn request_reads_link() {
+        assert!(Request::from_args(["--link", "--action", "new"].map(String::from)).link);
+        assert!(!Request::from_args(["--action", "new"].map(String::from)).link);
     }
 }

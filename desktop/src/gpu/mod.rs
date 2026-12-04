@@ -4,9 +4,12 @@
 // one that doesn't answer at start) a window shows the home screen
 // (gpu/home.rs); opening a Mac there moves every window to it. The device menu and the "this window or a new one" question are
 // drawn inside the window with egui (gpu/ui.rs) instead of being OS popups.
+// Started by the server (`--link`, gpu/link.rs): Expo's Metro is run through
+// it, and closing the last window asks whether to stop it too.
 
 mod chrome;
 mod home;
+mod link;
 mod platform;
 mod render;
 mod ui;
@@ -14,6 +17,7 @@ mod video;
 mod viewer;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 #[cfg(unix)]
 use std::io::{Read, Write};
 #[cfg(unix)]
@@ -31,6 +35,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Theme as WinitTheme, Window, WindowId};
 
 use iosway_core::config::key;
+use iosway_core::link::{ToServer, ToWindow};
+use iosway_core::metro::{find_metros, FoundMetro};
 use iosway_core::macs::MacList;
 use iosway_core::pairing::{pair_error_text, CodePairRequest};
 use iosway_core::ConfigStore;
@@ -61,6 +67,10 @@ pub enum Out {
     Answer { win: u32, udid: String, choice: Choice },
     // Something done on a window's home screen.
     Home { win: u32, action: HomeAction },
+    // A window's Expo prompt was answered (`run`: Run, else Not now / OK).
+    Expo { win: u32, metro: FoundMetro, run: bool },
+    // The close question was answered.
+    Close(ui::CloseAnswer),
 }
 
 pub enum Choice {
@@ -93,6 +103,10 @@ pub struct Shared {
     outbox: RefCell<Vec<Out>>,
     // Recordings being saved; the app waits for them before it quits.
     pub saves: RefCell<Vec<tokio::task::JoinHandle<()>>>,
+    // Started by the server and it's still there (its stdin is open).
+    pub linked: bool,
+    // The server's run: its last line, shown under every simulator window's toolbar.
+    pub run_line: Option<String>,
 }
 
 impl Shared {
@@ -133,7 +147,13 @@ pub fn is_dark(window: &Window) -> bool {
 
 // ---- one copy at a time ----------------------------------------------------------
 // The first copy listens on a socket (a named pipe on Windows) named after the
-// pairing's folder; later launches hand it their request and exit.
+// pairing's folder; later launches hand it their request and exit. The
+// server's window (`--link`) does neither: it would hand off and exit at once,
+// and `iosway view` copies may run beside it.
+
+fn single_instance(req: &Request) -> bool {
+    !req.link
+}
 
 fn agent_hash() -> String {
     use std::hash::{Hash, Hasher};
@@ -267,7 +287,8 @@ pub fn main(req: Request) {
     let sock = socket_path();
     #[cfg(windows)]
     let sock = pipe_name();
-    if forward_to_running(&sock, &req) {
+    let single = single_instance(&req);
+    if single && forward_to_running(&sock, &req) {
         return;
     }
     // No Mac, an old single-Mac file or one that can't be read: the home screen.
@@ -289,7 +310,9 @@ pub fn main(req: Request) {
     let ui = UiSink::new(tx, Arc::new(move || {
         let _ = proxy.send_event(());
     }));
-    if listen(sock.clone(), ui.clone()).is_none() {
+    if req.link {
+        link::listen(ui.clone());
+    } else if listen(sock.clone(), ui.clone()).is_none() {
         // Another copy started at the same moment and has the pipe: hand it the request.
         #[cfg(windows)]
         if forward_to_running(&sock, &req) {
@@ -322,6 +345,8 @@ pub fn main(req: Request) {
             next_gen: Cell::new(0),
             outbox: RefCell::new(Vec::new()),
             saves: RefCell::new(Vec::new()),
+            linked: req.link,
+            run_line: None,
         },
         gpu: None,
         viewers: Vec::new(),
@@ -335,6 +360,12 @@ pub fn main(req: Request) {
         refreshing: false,
         next_refresh: Instant::now(),
         next_check: Instant::now() + CONFIG_CHECK,
+        metros_seen: HashSet::new(),
+        dismissed: HashSet::new(),
+        polling_metros: false,
+        next_metro: Instant::now(),
+        run_win: None,
+        single,
         #[cfg(debug_assertions)]
         script,
     };
@@ -350,9 +381,12 @@ pub fn main(req: Request) {
     for task in app.sh.saves.take() {
         let _ = app.sh.rt.block_on(tokio::time::timeout_at(deadline, task));
     }
-    let _ = std::fs::remove_file(config::windows_file());
-    #[cfg(unix)]
-    let _ = std::fs::remove_file(&sock);
+    // The window list and socket are the single copy's (a linked one has neither).
+    if single {
+        let _ = std::fs::remove_file(config::windows_file());
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&sock);
+    }
     app.sh.rt.shutdown_background();
 }
 
@@ -360,6 +394,21 @@ pub fn main(req: Request) {
 const REFRESH: Duration = Duration::from_secs(5);
 // config.json is read this often to notice `iosway macs use` (or pair, unpair) in a terminal.
 const CONFIG_CHECK: Duration = Duration::from_secs(3);
+// Metro is looked for this often while a Mac is current (8081-8085, 500 ms each, at once).
+const METRO_POLL: Duration = Duration::from_secs(3);
+
+type MetroKey = (u16, PathBuf);
+
+fn metro_key(m: &FoundMetro) -> MetroKey {
+    (m.port, m.root.clone())
+}
+
+// The Metros of this poll to ask about: not in the last poll (`prev`) and not
+// dismissed with "Not now". The app forgets a dismissal once that Metro is
+// missing from a poll, so a restarted Metro is asked about again.
+fn should_ask(prev: &HashSet<MetroKey>, dismissed: &HashSet<MetroKey>, now: &[FoundMetro]) -> Vec<FoundMetro> {
+    now.iter().filter(|m| !prev.contains(&metro_key(m)) && !dismissed.contains(&metro_key(m))).cloned().collect()
+}
 
 struct App {
     sh: Shared,
@@ -381,6 +430,16 @@ struct App {
     next_refresh: Instant,
     // When to look at config.json again for a current Mac changed elsewhere.
     next_check: Instant,
+    // Metros in the last poll (less those no window could ask about yet), and
+    // those answered "Not now"; a poll is running; when the next one is due.
+    metros_seen: HashSet<MetroKey>,
+    dismissed: HashSet<MetroKey>,
+    polling_metros: bool,
+    next_metro: Instant,
+    // The window whose Run the server is doing (its errors go there).
+    run_win: Option<u32>,
+    // This is the one `iosway view` copy (not the server's window).
+    single: bool,
     #[cfg(debug_assertions)]
     script: Option<Receiver<String>>,
 }
@@ -437,7 +496,10 @@ impl ApplicationHandler for App {
                 self.viewers[i].on_event(&self.sh, gpu, ev)
             }
         };
-        if close {
+        if close && self.sh.linked && self.viewers.len() == 1 {
+            // The server's last window: close it, stop iosway, or neither.
+            self.viewers[i].ask_close();
+        } else if close {
             let mut v = self.viewers.remove(i);
             // Saved by a background task, which the app waits for before quitting.
             v.finish_recording(&self.sh);
@@ -465,8 +527,12 @@ impl ApplicationHandler for App {
         if home && !self.refreshing && self.next_refresh <= now {
             self.refresh_macs();
         }
+        let metro = self.sh.cfg.is_some() && !self.polling_metros;
+        if metro && self.next_metro <= now {
+            self.poll_metros();
+        }
         self.process_outbox(el);
-        let timers = [Some(self.next_check), (home && !self.refreshing).then_some(self.next_refresh)];
+        let timers = [Some(self.next_check), (home && !self.refreshing).then_some(self.next_refresh), (metro && !self.polling_metros).then_some(self.next_metro)];
         match self.viewers.iter().filter_map(|v| v.next_deadline()).chain(timers.into_iter().flatten()).min() {
             Some(t) => el.set_control_flow(ControlFlow::WaitUntil(t.max(now + Duration::from_millis(1)))),
             None => el.set_control_flow(ControlFlow::Wait),
@@ -507,6 +573,15 @@ impl App {
                     }
                     Out::Answer { win, udid, choice } => self.apply_choice(el, win, udid, choice),
                     Out::Home { win, action } => self.on_home(win, action),
+                    Out::Expo { win, metro, run } => self.on_expo(win, metro, run),
+                    Out::Close(answer) => match answer {
+                        ui::CloseAnswer::Cancel => {}
+                        ui::CloseAnswer::Close => el.exit(),
+                        ui::CloseAnswer::Stop => {
+                            link::send(&ToServer::Stop);
+                            el.exit();
+                        }
+                    },
                 }
             }
         }
@@ -711,6 +786,70 @@ impl App {
         }
     }
 
+    // ---- Expo's Metro and the server's runs --------------------------------------------
+
+    // find_metros on the runtime; the result comes back as UiEvent::Metros.
+    // ponytail: it never stops or restarts a Metro, only reads /status.
+    fn poll_metros(&mut self) {
+        self.polling_metros = true;
+        let ui = self.sh.ui.clone();
+        self.sh.rt.spawn(async move { ui.send(UiEvent::Metros(find_metros().await)) });
+    }
+
+    fn on_metros(&mut self, found: Vec<FoundMetro>) {
+        self.polling_metros = false;
+        self.next_metro = Instant::now() + METRO_POLL;
+        let ask = should_ask(&self.metros_seen, &self.dismissed, &found);
+        self.metros_seen = found.iter().map(metro_key).collect();
+        self.dismissed.retain(|k| self.metros_seen.contains(k));
+        if self.sh.cfg.is_none() {
+            return;
+        }
+        for m in ask {
+            // The window in front that shows a simulator and has nothing else open asks.
+            let free = self.viewers.iter_mut().filter(|v| v.can_prompt()).max_by_key(|v| v.last_active);
+            match free {
+                Some(v) => v.expo_prompt(m),
+                // No window to ask in: asked at a later poll.
+                None => _ = self.metros_seen.remove(&metro_key(&m)),
+            }
+        }
+    }
+
+    fn on_expo(&mut self, win: u32, metro: FoundMetro, run: bool) {
+        let device = self.by_id(win).and_then(|v| v.udid.clone());
+        match device.filter(|_| run && self.sh.linked) {
+            Some(device) => {
+                self.run_win = Some(win);
+                link::send(&ToServer::Run { project: metro.root, device, metro_port: metro.port });
+                self.set_run_line(Some("Starting the run…".into()));
+            }
+            None => _ = self.dismissed.insert(metro_key(&metro)),
+        }
+    }
+
+    fn set_run_line(&mut self, line: Option<String>) {
+        self.sh.run_line = line;
+        for v in self.viewers.iter() {
+            v.window.request_redraw();
+        }
+    }
+
+    fn on_link(&mut self, m: ToWindow) {
+        match m {
+            ToWindow::RunLine(line) => self.set_run_line(Some(line)),
+            ToWindow::RunDone { ok, error } => {
+                self.set_run_line(None);
+                if !ok {
+                    let text = error.unwrap_or_else(|| "The run failed.".into());
+                    self.sh.ui.toast(self.run_win.take(), text, true);
+                }
+            }
+            // Handled in on_event (it needs the event loop).
+            ToWindow::NewWindow => {}
+        }
+    }
+
     fn toast(&mut self, win: u32, text: String) {
         if let Some(v) = self.by_id(win) {
             v.toast(text, true);
@@ -830,7 +969,23 @@ impl App {
                     }
                 }
             },
-            UiEvent::Log(_) => {}
+            UiEvent::Log(line) => {
+                if self.sh.linked {
+                    link::send(&ToServer::Log(line));
+                }
+            }
+            UiEvent::Metros(found) => self.on_metros(found),
+            UiEvent::Link(ToWindow::NewWindow) => {
+                // A fresh window: the home screen, or a simulator if a Mac is current.
+                let home = self.sh.cfg.is_none().then(|| HomeState::new(self.sh.config_error.clone()));
+                self.open_window(el, None, None, None, home);
+            }
+            UiEvent::Link(m) => self.on_link(m),
+            UiEvent::LinkClosed => {
+                // The server is gone: the window stays, without what needed it.
+                self.sh.linked = false;
+                self.set_run_line(None);
+            }
             UiEvent::Live { gen, ev } => {
                 let sh = &self.sh;
                 let refused = self.viewers.iter_mut().find(|v| v.gen == gen).and_then(|v| v.on_live(sh, ev));
@@ -913,6 +1068,10 @@ impl App {
     // Tells `iosway view` which windows are open, on which devices, and which
     // was used last, so it can ask before replacing one.
     fn write_state(&self) {
+        // That's the single copy's list; the server's window isn't in it.
+        if !self.single {
+            return;
+        }
         let ms = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let windows: Vec<Value> = self
             .viewers
@@ -926,6 +1085,33 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use iosway_core::metro::FoundMetro;
+    use std::collections::HashSet;
+
+    #[test]
+    fn metro_seen_rules() {
+        let m = FoundMetro { port: 8082, root: PathBuf::from("/p/app") };
+        let k = (m.port, m.root.clone());
+        let none = HashSet::new();
+        // New: asked once; still there next poll: not again.
+        assert_eq!(should_ask(&none, &none, std::slice::from_ref(&m)), vec![m.clone()]);
+        assert!(should_ask(&HashSet::from([k.clone()]), &none, std::slice::from_ref(&m)).is_empty());
+        // "Not now": not again while dismissed, even if it wasn't in the last poll.
+        assert!(should_ask(&none, &HashSet::from([k.clone()]), std::slice::from_ref(&m)).is_empty());
+        // Gone for a poll (the app drops it from both sets), then back: asked again.
+        assert_eq!(should_ask(&none, &none, std::slice::from_ref(&m)), vec![m.clone()]);
+        // The same port with another project is another Metro.
+        let other = FoundMetro { port: 8082, root: PathBuf::from("/p/other") };
+        assert_eq!(should_ask(&HashSet::from([k.clone()]), &HashSet::from([k]), std::slice::from_ref(&other)), vec![other]);
+    }
+
+    #[test]
+    fn linked_launch_skips_forwarding() {
+        assert!(single_instance(&Request::default()));
+        assert!(!single_instance(&Request { link: true, ..Default::default() }));
+    }
+
     #[test]
     fn pipe_name_matches_socket_hash() {
         let pipe = super::pipe_name();

@@ -173,6 +173,69 @@ pub fn ask(ctx: &Context, current: &str, new: &str) -> Option<Answer> {
     answer.or_else(|| r.should_close().then_some(Answer::Cancel))
 }
 
+// A small dialog: a bold title, a line under it, and buttons right to left
+// (the first is the default, outlined); the index of the button clicked.
+// Escape or a click outside picks `dismiss`.
+fn dialog(ctx: &Context, id: &str, title: &str, detail: &str, buttons: &[&str], dismiss: usize) -> Option<usize> {
+    let width = (420.0f32).min(ctx.content_rect().width() - 32.0);
+    let mut picked = None;
+    let r = egui::Modal::new(Id::unique(id)).frame(Frame::window(&ctx.global_style()).inner_margin(Margin::same(20))).show(ctx, |ui| {
+        ui.set_width(width - 40.0);
+        ui.label(RichText::new(title).size(15.0).strong());
+        ui.label(RichText::new(detail).weak());
+        ui.add_space(14.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let accent = ui.visuals().selection.bg_fill;
+            for (i, label) in buttons.iter().enumerate() {
+                let mut b = Button::new(*label).min_size(vec2(80.0, 30.0)).corner_radius(15);
+                if i == 0 {
+                    b = b.stroke(Stroke::new(1.5, accent));
+                }
+                if ui.add(b).clicked() {
+                    picked = Some(i);
+                }
+            }
+        });
+    });
+    picked.or_else(|| r.should_close().then_some(dismiss))
+}
+
+// Expo's Metro is running for `root`: run it on `device`? Some(true) is Run.
+// Without the server (`linked` false) nothing here can run it: it says how, with OK.
+pub fn expo_prompt(ctx: &Context, root: &std::path::Path, device: &str, linked: bool) -> Option<bool> {
+    let name = root.file_name().map(|n| n.to_string_lossy()).unwrap_or_else(|| root.to_string_lossy());
+    let title = format!("Expo is running for {name}.");
+    if linked {
+        dialog(ctx, "expo", &title, &format!("Run it on {device}?"), &["Run", "Not now"], 1).map(|i| i == 0)
+    } else {
+        dialog(ctx, "expo", &title, &format!("Run it with iosway run ios in {}.", root.display()), &["OK"], 0).map(|_| false)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CloseAnswer {
+    Close,
+    Stop,
+    Cancel,
+}
+
+// Closing the last window that the server started.
+pub fn close_question(ctx: &Context) -> Option<CloseAnswer> {
+    let i = dialog(ctx, "close", "Close iosway's window?", "iosway keeps running in the terminal until you stop it.", &["Close the window", "Stop iosway", "Cancel"], 2)?;
+    Some([CloseAnswer::Close, CloseAnswer::Stop, CloseAnswer::Cancel][i])
+}
+
+// The server's run, one line under the toolbar (`top`, in points); it takes no pointer.
+pub fn run_line(ctx: &Context, top: f32, text: &str) {
+    let width = ctx.content_rect().width();
+    egui::Area::new(Id::unique("run-line")).order(Order::Foreground).interactable(false).fixed_pos([0.0, top]).show(ctx, |ui| {
+        Frame::new().fill(ui.visuals().panel_fill).inner_margin(Margin::symmetric(12, 4)).show(ui, |ui| {
+            ui.set_width(width - 24.0);
+            ui.add(egui::Label::new(RichText::new(text).small().weak()).truncate());
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +328,43 @@ mod tests {
         let mut answer = None;
         frame(&ctx, vec![esc], |ctx| answer = ask(ctx, "iPhone 17", "iPad Air"));
         assert_eq!(answer, Some(Answer::Cancel));
+    }
+
+    // Draws `f` for two frames (areas are sized on the first), then clicks `label`; what `f` returned on the click.
+    fn click<T>(label: &str, mut f: impl FnMut(&Context) -> Option<T>) -> Option<T> {
+        let ctx = Context::default();
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            shapes = frame(&ctx, vec![], |ctx| assert!(f(ctx).is_none()));
+        }
+        let at = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.rect.center().to_vec2()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {label:?} on screen"));
+        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut got = None;
+        for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)]] {
+            frame(&ctx, events, |ctx| got = got.take().or(f(ctx)));
+        }
+        got
+    }
+
+    #[test]
+    fn expo_prompt_run_and_not_now() {
+        let root = std::path::Path::new("/Users/me/my-app");
+        assert_eq!(click("Run", |ctx| expo_prompt(ctx, root, "iPhone 17", true)), Some(true));
+        assert_eq!(click("Not now", |ctx| expo_prompt(ctx, root, "iPhone 17", true)), Some(false));
+        // Without the server there's nothing to run it: just OK.
+        assert_eq!(click("OK", |ctx| expo_prompt(ctx, root, "iPhone 17", false)), Some(false));
+    }
+
+    #[test]
+    fn close_question_answers() {
+        assert_eq!(click("Close the window", close_question), Some(CloseAnswer::Close));
+        assert_eq!(click("Stop iosway", close_question), Some(CloseAnswer::Stop));
+        assert_eq!(click("Cancel", close_question), Some(CloseAnswer::Cancel));
     }
 }
