@@ -1137,7 +1137,7 @@ impl Viewer {
                 self.feed(sh, InputEvent::Key { hid, down: true, mods });
                 self.feed(sh, InputEvent::Key { hid, down: false, mods });
             }
-            _ => eprintln!("iosway-view: unknown script step {step:?}"),
+            _ => eprintln!("iosway-agent: unknown script step {step:?}"),
         }
     }
 

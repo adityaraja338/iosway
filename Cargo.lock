@@ -1142,6 +1142,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "iosway-agent"
+version = "0.11.0"
+dependencies = [
+ "embed-manifest",
+ "embed-resource",
+ "futures-util",
+ "glyphon",
+ "iosway-core",
+ "libloading",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "wgpu",
+ "windows 0.58.0",
+ "winit",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "iosway-cli"
 version = "0.11.0"
 dependencies = [
@@ -1174,25 +1193,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
-]
-
-[[package]]
-name = "iosway-view"
-version = "0.11.0"
-dependencies = [
- "embed-manifest",
- "embed-resource",
- "futures-util",
- "glyphon",
- "iosway-core",
- "libloading",
- "reqwest",
- "serde_json",
- "tokio",
- "wgpu",
- "windows 0.58.0",
- "winit",
- "zune-jpeg",
 ]
 
 [[package]]

@@ -110,7 +110,7 @@ fn socket_path() -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     config::windows_file().hash(&mut h);
-    std::env::temp_dir().join(format!("iosway-view-{:016x}.sock", h.finish()))
+    std::env::temp_dir().join(format!("iosway-agent-{:016x}.sock", h.finish()))
 }
 
 fn forward_to_running(path: &PathBuf, req: &Request) -> bool {
@@ -146,7 +146,7 @@ pub fn main(req: Request) {
     let cfg = match config::load() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("iosway-view: {e}");
+            eprintln!("iosway-agent: {e}");
             std::process::exit(1);
         }
     };
@@ -165,7 +165,7 @@ pub fn main(req: Request) {
         let _ = proxy.send_event(());
     }));
     if listen(sock.clone(), ui.clone()).is_none() {
-        eprintln!("iosway-view: couldn't listen on {} (later launches will open their own copy)", sock.display());
+        eprintln!("iosway-agent: couldn't listen on {} (later launches will open their own copy)", sock.display());
     }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
     let client = net::http_client(&cfg);
@@ -197,7 +197,7 @@ pub fn main(req: Request) {
         script,
     };
     if let Err(e) = event_loop.run_app(&mut app) {
-        eprintln!("iosway-view: {e}");
+        eprintln!("iosway-agent: {e}");
     }
     for v in app.viewers.iter_mut() {
         v.finish_recording(&app.sh);
@@ -425,7 +425,7 @@ impl App {
                 let msg = format!("Couldn't open a window: {e}");
                 match self.recent() {
                     Some(r) => self.viewers[r].toast(msg, true),
-                    None => eprintln!("iosway-view: {msg}"),
+                    None => eprintln!("iosway-agent: {msg}"),
                 }
             }
         }

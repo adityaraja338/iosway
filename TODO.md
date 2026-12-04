@@ -9,7 +9,7 @@ Milestones in priority order. We work on one at a time; the next starts when the
 - [x] [installer] install.ps1 stops the background tunnel before upgrading (it has no window to close, so the upgrade failed with "still running").
 - [x] [client] The tunnel/window helpers leave the caller's Windows job (CREATE_BREAKAWAY_FROM_JOB), so `simcast run ios` returns when run from WSL, `Start-Process -Wait` or a CI step. Needs a check on Windows after the next release.
 - [ ] [client] Once, right after an upgrade, `iosway.exe --version` failed with "Unknown command '<install dir>\iosway.exe'" (inside the Claude app's MSIX container, where AppData is redirected). Not reproduced; main.rs skips argv[0] without comparing paths, so the cause is unknown.
-- [ ] [release] Sign iosway.exe and iosway-view.exe (Authenticode, RSA). Windows 11 Smart App Control blocks the unsigned 0.9.3 build outright ("An Application Control policy has blocked this file"; CodeIntegrity events 3033/3077) and has no per-app allow list. Options: SignPath Foundation (free for open source, apply), an OV certificate (e.g. Certum's open-source certificate for individuals), Azure Artifact Signing (individuals only in the US/Canada).
+- [ ] [release] Sign iosway.exe and iosway-agent.exe (Authenticode, RSA). Windows 11 Smart App Control blocks the unsigned 0.9.3 build outright ("An Application Control policy has blocked this file"; CodeIntegrity events 3033/3077) and has no per-app allow list. Options: SignPath Foundation (free for open source, apply), an OV certificate (e.g. Certum's open-source certificate for individuals), Azure Artifact Signing (individuals only in the US/Canada).
 - [x] [installer] install.ps1 explains a Smart App Control block instead of a raw PowerShell error.
 - [x] [client] Verified on Windows (0.9.3, outside the MSIX container): `simcast reverse 9999 | Tee-Object` from WSL returns; the tunnel keeps running.
 - [x] [client] Windows PowerShell 5.1 shows piped output's "✓" as "Γ£ô" (it decodes native output as the OEM code page). Use ASCII marks when stdout isn't a console, or set the console output code page.
@@ -92,7 +92,7 @@ Done when: a clean Mac goes from nothing to a running agent with `brew` (or the 
 ## M2. Rust client core and optional CLI
 
 Goal: the Windows side no longer needs Node for iosway, and the window and the CLI share one core.
-Done when: `iosway.exe` does everything the Node CLI does today, `iosway-view.exe` runs on the core, and CI publishes prebuilt exes.
+Done when: `iosway.exe` does everything the Node CLI does today, `iosway-agent.exe` runs on the core, and CI publishes prebuilt exes.
 
 - [x] [core] Rust library crate `devbridge-core`: config, pairing, sync (ignore rules, hashing, tar upload), run ios with its build output stream, sim actions, logs, doctor. Ported from `src/client/*` and the Windows half of `src/cli.js` (about 900 lines). Golden tests check the sync against Node.
 - [x] [core] Keep `devbridge-core` free of Windows-only code, so a Linux client later only needs a new simulator window (the current one is Direct3D). Windows-only bits are behind `cfg(windows)`; the `rust-linux` CI job builds it. Not yet run in CI.
@@ -129,7 +129,7 @@ Goal: the app is the product; the CLI is an optional extra.
 Done when: a new user installs one MSI, follows the wizard and runs their app, without a terminal.
 
 - [ ] [gui] Main window with Tauri 2 (Rust + WebView2): Macs (discover, pair, status), projects (pick a folder, Run iOS, build log), devices, settings. Tray icon and start at login.
-- [ ] [gui] Keep the simulator window native (`desktop/`), launched by the app as `iosway-view.exe`.
+- [ ] [gui] Keep the simulator window native (`desktop/`), launched by the app as `iosway-agent.exe`.
 - [ ] [client] `doctor` on a Mac or Linux client says "This PC" and shows a Wake-on-LAN address of 02:00:00:00:00:00 when host and client are the same Mac.
 - [ ] [host] setup marks the iOS runtime and simulator "Waiting for: Xcode components" even when runtimes are installed; the Mac block's Xcode line shows /Applications/Xcode.app when another Xcode is selected.
 - [ ] [client] The Metro firewall hint (`crates/core/src/metro.rs`, `doctor.rs`) gives the Windows PowerShell rule on every OS; on macOS and Linux name the system firewall instead (the Node golden is Windows-only).

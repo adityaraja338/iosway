@@ -1,8 +1,8 @@
-# iosway agent protocol
+# iosway host protocol
 
-This is the contract between the agent on the Mac (`src/agent/`) and its clients:
+This is the contract between the host on the Mac (`src/agent/`) and its clients:
 the Rust client core (`crates/core`), which the `iosway` command (`crates/cli`)
-and the simulator window `iosway-view` (`desktop/`) are built on, on Windows,
+and the simulator window `iosway-agent` (`desktop/`) are built on, on Windows,
 macOS and Linux. It is written from the code; if the two disagree, the code wins
 and this file needs fixing. (`test/client/` is a Node test driver that speaks
 the same protocol.)
@@ -11,7 +11,7 @@ Protocol version described here: **2** (iosway 0.9.0). Items marked
 **(unverified)** are read from the code but not
 confirmed against a real Mac.
 
-The agent is the `iosway-host` command, and the server
+The host is the `iosway-host` command, and the server
 runs as `iosway-host serve` (`src/agent/cli.js`, which calls `startAgent` in
 `src/agent/server.js`). It is installed with npm (`install-host.sh` runs
 `npm i -g iosway-host` and `iosway-host setup`) and runs as the
@@ -21,15 +21,15 @@ LaunchAgent `com.iosway.host`; see
 ## Transport
 
 - Plain HTTP/1.1 and WebSocket on one port, default **7878** (`DEFAULT_PORT` in
-  `src/common.js`; the agent's `~/.iosway/agent.json` `port`, `--port` or
-  `IOSWAY_PORT` override it). The agent listens on `0.0.0.0`.
+  `src/common.js`; the host's `~/.iosway/agent.json` `port`, `--port` or
+  `IOSWAY_PORT` override it). The host listens on `0.0.0.0`.
 - No TLS (M9). Traffic, tokens included, is plaintext on the LAN.
-- **Discovery:** the agent advertises `_iosway._tcp` with Bonjour
+- **Discovery:** the host advertises `_iosway._tcp` with Bonjour
   (see Bonjour), and `iosway pair` lists the Macs it finds. Pairing by
   address (`iosway pair <mac-ip>`) always works too.
-- JSON bodies are UTF-8 with `content-type: application/json`. The agent parses an
+- JSON bodies are UTF-8 with `content-type: application/json`. The host parses an
   empty body as `{}`.
-- The agent never times a request out (`server.requestTimeout = 0`), because builds
+- The host never times a request out (`server.requestTimeout = 0`), because builds
   are long.
 - WebSockets are uncompressed (`perMessageDeflate: false`) and accept messages up to
   1 MiB.
@@ -43,12 +43,12 @@ Every request and WebSocket upgrade, except `GET /health`, `POST /pair/code`
 | --- | --- |
 | `authorization` | `Bearer <token>`: this PC's own token, 24 random bytes, base64url. See Tokens. |
 | `x-iosway-client` | This PC's client id: `^[A-Za-z0-9_-]{8,64}$`. Generated once per PC and saved in the PC's config.json as `clientId`: 16 random bytes in base64url, 22 characters (`new_client_id()` in the Rust core). config.json is in `%APPDATA%\iosway` on Windows and `~/.config/iosway` on macOS and Linux (`IOSWAY_CLIENT_HOME` overrides it; `crates/core/src/config.rs`). |
-| `x-iosway-client-name` | A display name: the hostname, with characters outside printable ASCII removed (`PC` if nothing is left). The agent strips other characters, cuts it to 80 and uses `another PC` if it's empty. |
-| `x-iosway-protocol` | The newest protocol the client speaks, as a decimal integer (`2` from `iosway` and the window). Sent with every request and upgrade, `GET /health` included. A missing header counts as protocol 1, which the agent doesn't serve. See Versioning. |
+| `x-iosway-client-name` | A display name: the hostname, with characters outside printable ASCII removed (`PC` if nothing is left). The host strips other characters, cuts it to 80 and uses `another PC` if it's empty. |
+| `x-iosway-protocol` | The newest protocol the client speaks, as a decimal integer (`2` from `iosway` and the window). Sent with every request and upgrade, `GET /health` included. A missing header counts as protocol 1, which the host doesn't serve. See Versioning. |
 
 ### Tokens
 
-- **Own tokens.** The agent issues each PC its own token (code pairing,
+- **Own tokens.** The host issues each PC its own token (code pairing,
   or `POST /token/rotate`) and stores only its SHA-256 (base64url) in
   `~/.iosway/clients.json` (mode 0600). The PC saves it as config.json
   `token` with `tokenKind: "pc"` and `tokenIssuedAt`. These are the only
@@ -138,7 +138,7 @@ On `/session` and `/tunnel` (and `/live` where noted there):
 | 4001 | This PC was unpaired (on the Mac, or by itself with `DELETE /pair`). Reason: `This PC was unpaired on the Mac. Pair again: iosway pair`. | Final: stop and show the reason (the same text when there is none). |
 | 4003 | Another PC became the active one. Reason: `This Mac was paired with <name>`. | Final. |
 | 4009 | (`/tunnel` only) Replaced by a newer `/tunnel` from the same PC. Reason: `Replaced by a newer tunnel from this PC`. | The connection's owner (the tunnel helper) exits. |
-| 1001 | The agent is stopping (reason `The agent is stopping` on `/session`, `agent stopping` on `/tunnel`). | Reconnect. |
+| 1001 | The host is stopping (reason `The host is stopping` on `/session`, `host stopping` on `/tunnel`). | Reconnect. |
 
 ## Errors
 
@@ -164,7 +164,7 @@ A JSON error can carry more fields next to `error`: `code` and, for some
 codes, `by` or `attemptsLeft`.
 
 If a route fails after it has started streaming (`/run`, `/logs`, `/stream`), the
-agent just ends the response.
+host just ends the response.
 
 **Busy lock.** Only one sync or build runs at a time. `POST /sync/manifest`,
 `POST /sync/upload` and `POST /run` take the lock and return 409 while it's held.
@@ -172,7 +172,7 @@ agent just ends the response.
 ## HTTP routes
 
 `device` parameters accept a UDID, an exact name or part of a name
-(`resolveDevice` in `src/agent/sim.js`). Without one, the agent picks a booted iOS
+(`resolveDevice` in `src/agent/sim.js`). Without one, the host picks a booted iOS
 simulator, then the newest iPhone. An unknown device is a 500 with
 `No simulator matches "<query>". ...`.
 
@@ -181,15 +181,15 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether an agent is running: `iosway-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a iosway agent already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "iosway-host", "version": "0.9.0", "protocol": 3, "protocolMin": 2, "protocolMax": 3, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 3 for a request without `x-iosway-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the agent's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`iosway doctor` just calls `GET /doctor`). |
+| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether a host is running: `iosway-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a iosway host already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "iosway-host", "version": "0.9.0", "protocol": 3, "protocolMin": 2, "protocolMax": 3, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 3 for a request without `x-iosway-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the host's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`iosway doctor` just calls `GET /doctor`). |
 | `POST /pair` | `{ "force"?: true }` (64 KiB limit). Makes this PC the active one; see Paired PCs. | `{ "ok": true, "previous": "<old PC name>" \| null }`; 409 `in-use` while another PC is connected and `force` isn't `true`. |
-| `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, pairedWith, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the agent is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. Also `agentId`, `macName`; `pcs` (the number of paired PCs); `wake`: `{ mac, interface, address, netmask }` of the Mac's interface this request came in on (`req.socket.localAddress` matched against `os.networkInterfaces()`), or `null`; `tunnel`: this PC's `{ connected, ports }` as `GET /tunnel/ports`; `bonjour`: `{ state: "starting" \| "registered" \| "failed" \| "off", name }`. `awake.reasons` can also hold `"tunnel"` (while a tunnel data stream is open). |
+| `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, pairedWith, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the host is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. Also `agentId`, `macName`; `pcs` (the number of paired PCs); `wake`: `{ mac, interface, address, netmask }` of the Mac's interface this request came in on (`req.socket.localAddress` matched against `os.networkInterfaces()`), or `null`; `tunnel`: this PC's `{ connected, ports }` as `GET /tunnel/ports`; `bonjour`: `{ state: "starting" \| "registered" \| "failed" \| "off", name }`. `awake.reasons` can also hold `"tunnel"` (while a tunnel data stream is open). |
 | `GET /doctor` | Advertised as `doctor` in `/health` `features`. Checked like `/info` (token, then admission). | `{ "checks": [ { id, title, status, detail, fix, manual } ] }`: the Mac's own checks, as `iosway-host doctor` runs them (`runChecks({ scope: "doctor" })` in `src/agent/checks.js`, through `publicResult`). `status` is `ok`, `warn`, `fail` or `skipped`. `fix` is `{ commands, sudo, slow }` (`commands` a list of argv lists, or `null`) or `null`; `manual` is a hint for the user, or empty. `iosway doctor` shows these under "The Mac (<name>)". |
 | `GET /devices[?all]` | `all` (any value) includes non-iOS runtimes. | `{ "devices": [device, ...] }`, newest runtime first. |
 | `GET /probe?url=` | An `http://` or `https://` URL the Mac should fetch (3 s timeout). Used to check that the Mac reaches Metro. | `{ "ok", "status", "body" }` (body cut to 200 chars), or `{ "ok": false, "error" }`. Always 200 once the URL is accepted. |
 | `POST /sync/manifest` | `{ "project": id, "files": { "<rel path>": "<sha1 hex>" } }` (64 MiB limit). | `{ "need": ["<rel path>", ...], "deleted": n }`. See Sync. |
-| `POST /sync/upload?project=` | Body: a gzip tar of the files in `need`. The client sends `content-type: application/gzip`; the agent doesn't check it. | `{ "ok": true, "files": n }` (n = number of paths that were pending). |
-| `POST /run` | `{ "project", "device"?, "devServerUrl"?, "recipe"?, "rebuild"?: false, "clean"?: false, "cng"?: true, "showUI"?: false }`. `devServerUrl` is where the PC's dev server (Metro) is. `recipe` picks the framework recipe by id (`expo`); without it the agent detects one. | 200 with an NDJSON stream; see Run events. 400 if the project id is invalid, it was never synced, `recipe` is unknown, or no recipe matches the project; 409 if busy. |
+| `POST /sync/upload?project=` | Body: a gzip tar of the files in `need`. The client sends `content-type: application/gzip`; the host doesn't check it. | `{ "ok": true, "files": n }` (n = number of paths that were pending). |
+| `POST /run` | `{ "project", "device"?, "devServerUrl"?, "recipe"?, "rebuild"?: false, "clean"?: false, "cng"?: true, "showUI"?: false }`. `devServerUrl` is where the PC's dev server (Metro) is. `recipe` picks the framework recipe by id (`expo`); without it the host detects one. | 200 with an NDJSON stream; see Run events. 400 if the project id is invalid, it was never synced, `recipe` is unknown, or no recipe matches the project; 409 if busy. |
 | `POST /sim` | `{ "action", "device"?, "value"?, "project"?, "bundleId"? }`. See the action table. | `{ "ok": true, "device": device }`; rotations add `"rotation": { from, to, reported, via, errors }`. |
 | `GET /screenshot?device=&width=` | `width` (protocol 3): a whole number of pixels, clamped to 16 to 4000; the PNG is scaled with `sips -Z <width>`, so its longer side is at most that. A non-number is a 400. | `image/png` bytes. |
 | `GET /pasteboard?device=` | | `{ "text": "..." }` |
@@ -223,7 +223,7 @@ the default for `push`.
 
 ### `POST /input` events (fallback view)
 
-`nx`, `ny` are 0..1 fractions of the screen; the agent converts them to points (idb_companion's screen size, else worked out from the last frame).
+`nx`, `ny` are 0..1 fractions of the screen; the host converts them to points (idb_companion's screen size, else worked out from the last frame).
 
 | `kind` | Fields |
 | --- | --- |
@@ -254,7 +254,7 @@ they are a 503 with `code: "no-idb-companion"` and
   elements whose label, value or id contains it (case-insensitive).
 - **notReady:** a React Native app only builds its tree when
   `com.apple.Accessibility ApplicationAccessibilityEnabled` is on as it starts.
-  The agent turns it on before every launch (`POST /run`); a tree that is only
+  The host turns it on before every launch (`POST /run`); a tree that is only
   the app's root turns it on and answers `elements: []` with `notReady` saying
   to relaunch the app. Just after a launch the tree can briefly be root-only too.
 - **errorScreen:** Expo's red error screen (a `Log N of M` text and a
@@ -264,7 +264,7 @@ they are a 503 with `code: "no-idb-companion"` and
   `text` the same over labels and values. Where an interactable element and
   others match, the interactable ones win. More than one match without `index`
   (0-based) is the 409, listing each with its frame; none is the 404, listing
-  the interactable elements on screen. The agent never guesses.
+  the interactable elements on screen. The host never guesses.
 - **Actions:** `tap` at the element, or at `x`,`y` (points): by label through
   `accessibility_action` (`depth: 50`) when no other element's label contains
   that label, else (or when the companion can't) at the element's centre through
@@ -292,11 +292,11 @@ characters (`app` if empty), then `-`, then the first 8 hex characters of the
 SHA-1 of the lowercased absolute path (as UTF-8). For example `my-app-1a2b3c4d`.
 "Characters" are UTF-16 code units, as in JavaScript: an emoji is two units, so it
 becomes `--`, and the cut at 60 can fall inside it. The Rust core counts the same
-way as `test/client/sync.js` (the golden tests check it). The agent accepts any id matching `^[A-Za-z0-9._-]{1,120}$`
+way as `test/client/sync.js` (the golden tests check it). The host accepts any id matching `^[A-Za-z0-9._-]{1,120}$`
 other than `.` and `..` (`isValidProjectId` in `src/common.js`) and returns 400
 otherwise.
 
-**Paths.** Manifest keys are POSIX relative paths. The agent rejects the whole
+**Paths.** Manifest keys are POSIX relative paths. The host rejects the whole
 manifest with 400 `Unsafe path: <p>` if any path fails `isSafeRelPath`:
 
 - not an empty string, no NUL, no backslash;
@@ -306,15 +306,15 @@ manifest with 400 `Unsafe path: <p>` if any path fails `isSafeRelPath`:
 **Exchange.**
 
 1. `POST /sync/manifest` with every file the client wants mirrored and its SHA-1.
-   The agent answers with `need`: paths that are new, whose hash differs, or whose
-   size or mtime on the Mac changed since the agent recorded them (for example,
+   The host answers with `need`: paths that are new, whose hash differs, or whose
+   size or mtime on the Mac changed since the host recorded them (for example,
    rewritten by `expo prebuild`). It deletes mirrored files that are missing from
    the manifest and counts them in `deleted`. `need` is saved as the project's
    pending list.
 2. If `need` is not empty, `POST /sync/upload?project=<id>` with a gzip tar of
    exactly those files, paths relative to the project root. Clients drop any path
-   in `need` that wasn't in their manifest, so an agent can't ask for a file from
-   outside the project. The agent extracts it
+   in `need` that wasn't in their manifest, so a host can't ask for a file from
+   outside the project. The host extracts it
    with node-tar in strict mode (which refuses entries that escape the folder),
    then records hash, size and mtime for each pending path that now exists.
 
@@ -358,7 +358,7 @@ depends on the mode:
 (and the native window, for its whole life) keeps one open so both sides notice a
 lost connection within about 20 seconds.
 
-- Right after the upgrade the agent sends one text message:
+- Right after the upgrade the host sends one text message:
   `{ "t": "hello", "version": "0.9.0", "protocol": 2 }`. `protocol` is the
   negotiated one (from the upgrade's `x-iosway-protocol`, as for `/health`).
 - Nothing else is sent on it today. Clients send nothing.
@@ -366,14 +366,14 @@ lost connection within about 20 seconds.
   each side sends a WebSocket ping every 1000 ms. Any pong or message counts as a
   sign of life. After 20000 ms without one, that side drops the connection
   (long, because a Mac short on memory can freeze for seconds while it swaps).
-  When the agent's own timer fires more than 2 s late, the agent was the one
+  When the host's own timer fires more than 2 s late, the host was the one
   frozen: it restarts the PC's window instead of judging it on that tick.
   `IOSWAY_HEARTBEAT_TIMEOUT_MS` overrides the timeout on both sides, for tests only.
 - When a PC's session dies (heartbeat timeout, or close code 1006) and no
   other session of that PC is still answering, and its `/tunnel` isn't
-  connected either, the agent destroys all of that PC's connections: run and
+  connected either, the host destroys all of that PC's connections: run and
   log streams, live views, fallback streams.
-- The agent keeps the Mac awake (reason `pc`) while a session is open.
+- The host keeps the Mac awake (reason `pc`) while a session is open.
 - Close code **4003** means the Mac was paired with another PC; the reason says
   which. **4001** means this PC was unpaired.
   Clients stop and show the reason rather than reconnecting (see Close codes).
@@ -388,7 +388,7 @@ bare HTTP response (no body) with the reason in a URI-encoded
 
 | Status | When |
 | --- | --- |
-| 404 | Path other than `/live`, `/session`, `/tunnel` or `/tunnel/data`. Clients take this as an agent too old to have the endpoint. Also a `/tunnel/data` id that is unknown or belongs to another PC: `No such tunnel connection.` |
+| 404 | Path other than `/live`, `/session`, `/tunnel` or `/tunnel/data`. Clients take this as a host too old to have the endpoint. Also a `/tunnel/data` id that is unknown or belongs to another PC: `No such tunnel connection.` |
 | 400 | `/tunnel/data` without `Upgrade: iosway-tcp`. |
 | 401 | Bad or missing token, or another PC's token. |
 | 403 | A missing or malformed client id (`other-client`), or another PC is connected (`in-use`). |
@@ -399,11 +399,11 @@ bare HTTP response (no body) with the reason in a URI-encoded
 `ws://<mac>:<port>/live?device=<udid or name>&quality=<q>`, with the
 headers. Real-time video and touch through idb_companion on the Mac
 (`src/agent/live.js`). `quality` is `sharp`, `balanced` or `light`; anything else
-keeps the device's current quality (initially `balanced`). The agent pings it like
+keeps the device's current quality (initially `balanced`). The host pings it like
 `/session`, so a silent drop closes it and lifts any finger still down. Viewers of
 the same device share one stream; changing quality restarts it for all of them.
 
-### Agent to client: binary
+### Host to client: binary
 
 Each binary message is one H.264 access unit (a whole frame):
 
@@ -412,11 +412,11 @@ byte 0     1 if this is a keyframe (IDR), else 0
 byte 1..   Annex B NAL units, each preceded by 00 00 00 01; SPS/PPS travel with the frame they belong to
 ```
 
-A joining viewer is first sent the frames since the last keyframe, if the agent
+A joining viewer is first sent the frames since the last keyframe, if the host
 has them, else it waits for the next keyframe. A viewer whose send buffer is over
 about 250 ms of video skips to the next keyframe.
 
-### Agent to client: text (JSON)
+### Host to client: text (JSON)
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
@@ -424,16 +424,16 @@ about 250 ms of video skips to the next keyframe.
 | `info` | `device` (name), `udid`, `quality`, `points: { w, h }`, `pixels: { w, h }`, `density` | Screen geometry from the companion. Sent when the viewer joins and again to all viewers once video starts. Points are portrait; 0 when unknown. |
 | `warn` | `msg` | A recoverable problem: no picture yet, video restarting, companion restarted, characters that can't be typed. |
 | `error` | `msg` | One action failed (bad input message, a HID call failed). The connection stays open. |
-| `fatal` | `msg` | The live view can't run here (for example idb_companion missing). The agent then closes with 1011 `live view unavailable`; clients fall back to `/stream` and `/input`. |
+| `fatal` | `msg` | The live view can't run here (for example idb_companion missing). The host then closes with 1011 `live view unavailable`; clients fall back to `/stream` and `/input`. |
 
-Close codes from the agent: **1011** after `fatal` or if attaching failed;
-**1001** when the device's live session ends (reasons `idle`, `agent stopping`).
+Close codes from the host: **1011** after `fatal` or if attaching failed;
+**1001** when the device's live session ends (reasons `idle`, `host stopping`).
 The live session ends 30 s after its last viewer leaves.
 
-### Client to agent: text (JSON)
+### Client to host: text (JSON)
 
 Binary messages from the client are ignored. Coordinates `x`, `y` are 0..1
-fractions of the picture as displayed (the agent maps them using the last
+fractions of the picture as displayed (the host maps them using the last
 `orientation`).
 
 | `t` | Fields | Effect |
@@ -443,7 +443,7 @@ fractions of the picture as displayed (the agent maps them using the last
 | `button` | `name`, `hold`? (seconds, max 5) | `HOME`, `LOCK`, `SIDE_BUTTON`, `SIRI`, `VOLUME_UP`, `VOLUME_DOWN`, `APPLE_PAY`. |
 | `key` | `code` (HID usage 4 to 231), `shift`?, `ctrl`?, `alt`?, `meta`? | A key press with modifiers held. |
 | `text` | `text` (first 2000 characters used) | Typed as US-keyboard key presses. Other characters are skipped with a `warn`. |
-| `orientation` | `landscape`: bool | Tells the agent the picture's current shape so touch coordinates follow it. Sent when the decoded frame size changes. |
+| `orientation` | `landscape`: bool | Tells the host the picture's current shape so touch coordinates follow it. Sent when the decoded frame size changes. |
 
 An unknown `t` gets an `error` reply (`Unknown message <t>`).
 
@@ -452,7 +452,7 @@ An unknown `t` gets an `error` reply (`Unknown message <t>`).
 - The window (`desktop/src/core/net.rs`, using `connect_ws` in
   `crates/core/src/ws.rs`) connects directly. It treats a refused upgrade (401/403)
   as code 4003 (stop and show the reason) and an unreachable Mac as 4000 (wait and
-  retry); a 404 becomes a `fatal` saying the agent is too old.
+  retry); a 404 becomes a `fatal` saying the host is too old.
 - It is the only `/live` client.
 
 ## Pairing by code
@@ -465,7 +465,7 @@ shows into `iosway pair` on the PC.
 (10 s to 10 minutes with `iosway-host pair --seconds N`), 3 tries, single
 use. The code is `crypto.randomInt(0, 1e6)`, zero-padded to 6 digits. Only its
 SHA-256 is kept, and it is compared in constant time. Opening a window replaces
-any open one. While one is open, `/health` has `pairing: true`. The agent
+any open one. While one is open, `/health` has `pairing: true`. The host
 restarting closes it.
 
 **`POST /pair/code { code, force? }`** (no bearer token; a valid
@@ -491,7 +491,7 @@ Anyone on the LAN can burn the 3 tries; that only closes the window, and the
 user opens a new one. The odds of guessing are 3 in 10⁶ per window.
 
 **The PC side** (`pairing::pair_with_code`): `GET /health` first (with
-`x-iosway-protocol`); an agent of another protocol is refused as in
+`x-iosway-protocol`); a host of another protocol is refused as in
 Versioning. After `POST /pair/code` it saves config.json with `host`, `port`, `token`,
 `tokenKind: "pc"`, `tokenIssuedAt`, `agentId`, `macName` and `wake` (from
 `GET /info`), keeping `clientId`. On `in-use` it asks whether to take the Mac
@@ -509,7 +509,7 @@ answers 401 or 404, the PC only forgets it locally.
 
 Metro and `iosway reverse` ports reach `localhost` on the Mac without the
 Mac ever opening a connection to the PC (so no Windows Firewall rule, and no
-macOS Local Network permission for the agent): the Mac listens on its own
+macOS Local Network permission for the host): the Mac listens on its own
 loopback, and the PC opens every connection.
 
 One TCP connection accepted on the Mac becomes one TCP connection from the PC,
@@ -522,12 +522,12 @@ extra handshake per new connection.
 `ws://<mac>:<port>/tunnel`, with the headers. One per PC: a newer `/tunnel`
 from the same PC closes the old one with **4009**. Heartbeat as `/session`
 (each side pings every 1 s, drops after 3 s of silence). It counts as
-"connected" for the active-PC rule. The agent holds the awake reason `tunnel`
+"connected" for the active-PC rule. The host holds the awake reason `tunnel`
 only while at least one data stream of the PC is open.
 
 Messages are JSON text with a type in `t`. Unknown `t` values are ignored.
 
-Agent to PC:
+Host to PC:
 
 | `t` | Fields | When |
 | --- | --- | --- |
@@ -540,19 +540,19 @@ A port's `error` is one of:
 
 - `Port <macPort> is in use on the Mac.`
 - `Ports below 1024 can't be used on the Mac.`
-- `Port <macPort> is the iosway agent's own port.`
+- `Port <macPort> is the iosway host's own port.`
 - `Port <macPort> can't be used on the Mac.` (above 65535 with the test
   offset), or `Port <macPort> can't be used on the Mac (<error code>).`
 
-PC to agent:
+PC to host:
 
 | `t` | Fields | When |
 | --- | --- | --- |
-| `ports` | `ports: [ { port, pcPort, name: "metro" \| "reverse" } ]` | The whole wanted set: after the hello and after every change. `pcPort` defaults to `port`. The agent reconciles: it opens new ports, closes removed ones (connections already open on a removed port keep going), and tries ports that failed again. Duplicates are ignored. |
+| `ports` | `ports: [ { port, pcPort, name: "metro" \| "reverse" } ]` | The whole wanted set: after the hello and after every change. `pcPort` defaults to `port`. The host reconciles: it opens new ports, closes removed ones (connections already open on a removed port keep going), and tries ports that failed again. Duplicates are ignored. |
 | `refused` | `id`, `msg` | The PC's local port for `id` didn't answer. |
 
 **Limits:** at most 16 ports per PC (more are left out, with an `error`); ports
-1024–65535 only; never the agent's own port. `macPort = port +
+1024–65535 only; never the host's own port. `macPort = port +
 IOSWAY_TUNNEL_PORT_OFFSET`, an offset for tests on one machine that is 0 in
 real use (so the Mac port equals the PC port). The PC's `iosway reverse`
 refuses a PC port that differs from the Mac port unless that offset is set.
@@ -560,18 +560,18 @@ refuses a PC port that differs from the Mac port unless that offset is set.
 **Mac listeners:** for each port, `net.createServer({ pauseOnConnect: true,
 allowHalfOpen: true })` on `127.0.0.1:macPort` and on `[::1]:macPort`
 (`localhost` may resolve to `::1` first, for the dev client and for the
-agent's own Metro check). If `::1` fails with EADDRNOTAVAIL or EAFNOSUPPORT
+host's own Metro check). If `::1` fails with EADDRNOTAVAIL or EAFNOSUPPORT
 (no IPv6 loopback), that is ignored; any other failure on either address makes
-the port `listening: false` with its error. On macOS the agent first tries to
+the port `listening: false` with its error. On macOS the host first tries to
 connect to `127.0.0.1:macPort` (300 ms): a program already listening on all
 addresses (Metro on the Mac, say) makes the port "in use", since binding the
 loopback alone would succeed. Only the Mac's own loopback is listened on;
 other local users of the Mac can reach these ports. At most 256 connections
 waiting or open per PC; beyond that a new connection is destroyed.
 
-**An accepted connection** is kept paused in `pending[id]` and the agent sends
+**An accepted connection** is kept paused in `pending[id]` and the host sends
 `open`. If no data stream for `id` arrives within **5 s**, or the PC sends
-`refused`, the Mac-side socket is reset (`resetAndDestroy`) and the agent logs
+`refused`, the Mac-side socket is reset (`resetAndDestroy`) and the host logs
 `PC's port <pcPort> didn't answer`.
 
 **Losing the control connection:** the PC's listeners stay up for a **10 s
@@ -579,12 +579,12 @@ grace**. Connections that arrive during it wait, paused, for the tunnel to come
 back (up to 5 s each), and are announced with `open` on the new control
 connection. After the grace, the listeners close and all of the PC's waiting
 connections and data streams are reset. On 4001 or 4003, and on 1001 when the
-agent stops, everything of that PC closes at once. A 4009 hands the PC's
+host stops, everything of that PC closes at once. A 4009 hands the PC's
 listeners, waiting connections and streams over to the newer `/tunnel`.
 
 ### Data streams (`GET /tunnel/data`)
 
-For each `open`, the PC opens a new TCP connection to the agent's port and sends:
+For each `open`, the PC opens a new TCP connection to the host's port and sends:
 
 ```
 GET /tunnel/data?id=<id> HTTP/1.1
@@ -600,7 +600,7 @@ x-iosway-protocol: 2
 It goes through the usual checks; the id must belong to a pending connection of
 the same PC (else 404 `No such tunnel connection.`; 410
 `This tunnel connection has expired.` for 60 s after it expired or was used),
-and the request must have `Upgrade: iosway-tcp` (else 400). The agent
+and the request must have `Upgrade: iosway-tcp` (else 400). The host
 answers exactly
 
 ```
@@ -610,16 +610,16 @@ HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: iosway-tcp\r
 then writes any bytes that arrived after the request's header to the Mac-side
 socket, pipes both ways and resumes the Mac-side socket. From then on the bytes
 are raw in both directions. This upgrade never goes through the WebSocket
-server. While at least one data stream is open, the agent keeps the Mac awake
+server. While at least one data stream is open, the host keeps the Mac awake
 (reason `tunnel`).
 
 | Event | Propagated as |
 | --- | --- |
 | FIN on either side | `end()` / `shutdown()` on the other side (half-close kept) |
-| Error or reset on either side | A reset on the other (`resetAndDestroy` on the agent; linger 0 and drop on the PC) |
+| Error or reset on either side | A reset on the other (`resetAndDestroy` on the host; linger 0 and drop on the PC) |
 | The control connection is lost and the grace ends | All of the PC's data streams destroyed |
 
-Backpressure: `pipe()` on the agent, `copy_bidirectional` on the PC.
+Backpressure: `pipe()` on the host, `copy_bidirectional` on the PC.
 
 **The PC's side** (`crates/core/src/tunnel.rs`):
 
@@ -627,10 +627,10 @@ Backpressure: `pipe()` on the agent, `copy_bidirectional` on the PC.
   after the header belong to the stream and are written to the local socket
   first.
 - It connects only to `127.0.0.1:pcPort`, then `[::1]:pcPort` (2 s each), and
-  only for ports in its own allowlist (`tunnel.json`): an agent can't make the
+  only for ports in its own allowlist (`tunnel.json`): a host can't make the
   PC connect anywhere else.
 - It does the local connect and the upgrade at the same time (the connection
-  to the agent and its answer get 3 s each, inside the agent's 5 s); if either
+  to the host and its answer get 3 s each, inside the host's 5 s); if either
   fails, it closes both (and sends `refused` if the local side failed).
 - It copies with `copy_bidirectional` (64 KiB buffers each way), with
   `TCP_NODELAY` on both sockets.
@@ -644,7 +644,7 @@ Backpressure: `pipe()` on the agent, `copy_bidirectional` on the PC.
 
 ## Bonjour
 
-After it starts listening, the agent runs
+After it starts listening, the host runs
 
 ```
 dns-sd -R "<macName>" _iosway._tcp local <port> id=<agentId> name=<macName> proto=<PROTOCOL> port=<port> ver=<version>
@@ -657,9 +657,9 @@ is cut to 255 bytes.
 | --- | --- |
 | `id` | `agentId`, the Mac's identity (stable across address changes) |
 | `name` | `macName` |
-| `proto` | the agent's newest protocol (`protocolMax`) |
-| `port` | the agent's port (also in the SRV record) |
-| `ver` | the agent's version |
+| `proto` | the host's newest protocol (`protocolMax`) |
+| `port` | the host's port (also in the SRV record) |
+| `ver` | the host's version |
 
 Clients should ignore TXT keys they don't know.
 
@@ -669,13 +669,13 @@ also in `GET /info`. `state` is `starting` (before the first registration),
 `registered`, `failed` (dns-sd exited, couldn't start, or the name was taken)
 or `off`. `name` is the name mDNSResponder registered, which can differ from
 the one asked for after a conflict. If dns-sd exits it is restarted with a
-backoff from 1 s up to 30 s; it is killed when the agent stops. agent.json
+backoff from 1 s up to 30 s; it is killed when the host stops. agent.json
 `bonjour: false` or `IOSWAY_BONJOUR=0` (also `false`, `off` or `no`) turns
 it off; PCs then pair by address. **(unverified)** Whether `dns-sd` started by
-the agent under launchd needs macOS's Local Network permission isn't known
+the host under launchd needs macOS's Local Network permission isn't known
 yet; `iosway-host doctor` shows the Local Network hint when Bonjour failed.
 
-**Clients** find agents with one-shot legacy-unicast mDNS queries
+**Clients** find hosts with one-shot legacy-unicast mDNS queries
 (RFC 6762 §5.1 and §6.7) from an ephemeral UDP port, never binding 5353: a PTR
 query for `_iosway._tcp.local` to 224.0.0.251:5353 from each up, non-loopback
 IPv4 interface, three times over 2 s. Responders answer by unicast; the host is
@@ -709,7 +709,7 @@ sends nothing (tests).
 ## Mac-local admin API
 
 **Not part of the client protocol**: only `iosway-host` on the Mac uses it
-(`pair`, `pcs`, `unpair`, `status` while the agent runs). Every
+(`pair`, `pcs`, `unpair`, `status` while the host runs). Every
 `/admin` request must come from a socket on `127.0.0.1` or `::1` (else 403
 `The admin API only answers on this Mac.`) and carry
 `authorization: Bearer <adminToken>` (agent.json `adminToken`, 24 random bytes,
@@ -724,22 +724,22 @@ Errors are `{ error }`; an unknown admin route is 404.
 | `GET /admin/pcs` | | `{ pcs: [ { id, name, via, pairedAt, lastSeenAt, tokenIssuedAt, ownToken, active, connected, tunnel: { connected, ports } } ] }`. No hashes. |
 | `DELETE /admin/pcs/:id` | | `{ ok: true, pc }`, or 404 when no PC has that id. Unpairs one PC: 4001 to its connections, its sockets destroyed, its tunnel listeners closed. |
 
-Without a running agent, `iosway-host pcs` and `unpair` read and edit
-`clients.json` directly (the agent loads it at start). `iosway-host pair`
-needs the running agent.
+Without a running host, `iosway-host pcs` and `unpair` read and edit
+`clients.json` directly (the host loads it at start). `iosway-host pair`
+needs the running host.
 
 ## Versioning
 
-- **The range rule:** an agent serves clients of protocol
+- **The range rule:** a host serves clients of protocol
   `[MIN_CLIENT_PROTOCOL, PROTOCOL]` (`src/common.js`), and a client works with
-  agents of protocol `[MIN_AGENT_PROTOCOL, PROTOCOL]`
+  hosts of protocol `[MIN_AGENT_PROTOCOL, PROTOCOL]`
   (`crates/core/src/version.rs`). `PROTOCOL` is 3 and both minimums are 2:
   protocol 3 added the `/ui` routes and `/screenshot?width=`, so a client
-  checks for 3 before using them and otherwise works with a protocol-2 agent. `test/version.test.js` checks that the two copies of
+  checks for 3 before using them and otherwise works with a protocol-2 host. `test/version.test.js` checks that the two copies of
   `PROTOCOL` and `MIN_CLIENT_PROTOCOL` are equal; `desktop/src/core/net.rs`
   re-exports the core's.
 - **Negotiation:** the client sends `x-iosway-protocol: <its PROTOCOL>` with
-  every request and upgrade. The agent works out `p`:
+  every request and upgrade. The host works out `p`:
   - header missing (or not a decimal integer): `p = 1`;
   - otherwise `p = min(header, PROTOCOL)`;
   - if `p < MIN_CLIENT_PROTOCOL`, it reports `PROTOCOL` instead, so the client
@@ -763,5 +763,5 @@ needs the running agent.
   A new route a client wants to rely on gets a name in `/health` `features`
   (as `doctor`), so the client knows whether to call it.
   Clients must ignore unknown fields and unknown `t` values, and must not send
-  new required fields to an agent of the same protocol.
+  new required fields to a host of the same protocol.
 

@@ -2,7 +2,7 @@ name: Release
 
 # Push a tag vX.Y.Z (matching package.json, VERSION in src/common.js and the
 # Cargo workspace version) to: build the Windows zip (iosway.exe,
-# iosway-view.exe) and the macOS and Linux client tarballs, then test, npm
+# iosway-agent.exe) and the macOS and Linux client tarballs, then test, npm
 # pack, publish iosway-host to npm (with the NPM_TOKEN secret), create the
 # GitHub release with the tgz, the install scripts, the client archives and
 # their .sha256 files.
@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # iosway.exe and iosway-view.exe, zipped with LICENSE, README.txt and
+  # iosway.exe and iosway-agent.exe, zipped with LICENSE, README.txt and
   # install.ps1 (the same files as CI's iosway-windows-x64 artifact).
   windows:
     runs-on: windows-latest
@@ -66,14 +66,14 @@ jobs:
       - run: cargo test -p iosway-core -p iosway-cli --locked
         env:
           IOSWAY_E2E: '1'
-      - run: cargo build --release --locked -p iosway-cli -p iosway-view
+      - run: cargo build --release --locked -p iosway-cli -p iosway-agent
 
       - name: Zip and sha256
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'iosway-windows-x64'
           $dist = Join-Path $env:RUNNER_TEMP 'dist'
           New-Item -ItemType Directory -Path $stage, $dist -Force | Out-Null
-          Copy-Item target/release/iosway.exe, target/release/iosway-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
+          Copy-Item target/release/iosway.exe, target/release/iosway-agent.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
           $got = & "$stage/iosway.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "iosway.exe --version exited $LASTEXITCODE" }
           Write-Host "iosway.exe --version: $got"
@@ -94,7 +94,7 @@ jobs:
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
 
-  # iosway and iosway-view for macOS and Linux, as tarballs that
+  # iosway and iosway-agent for macOS and Linux, as tarballs that
   # install-client.sh unpacks into ~/.local/bin.
   unix:
     strategy:
@@ -114,7 +114,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust }}
-      - run: cargo build --release --locked --target ${{ matrix.rust }} -p iosway-cli -p iosway-view
+      - run: cargo build --release --locked --target ${{ matrix.rust }} -p iosway-cli -p iosway-agent
       - name: Tarball and sha256
         run: |
           mkdir -p "$RUNNER_TEMP/dist"

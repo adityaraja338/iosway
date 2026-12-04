@@ -29,9 +29,9 @@ const DEVICES_TIMEOUT: Duration = Duration::from_secs(5);
 /// The window's file name, next to iosway(.exe).
 fn view_exe_name() -> &'static str {
     if cfg!(windows) {
-        "iosway-view.exe"
+        "iosway-agent.exe"
     } else {
-        "iosway-view"
+        "iosway-agent"
     }
 }
 
@@ -50,11 +50,11 @@ fn missing_exe(looked: &[PathBuf]) -> Error {
     msg.push_str(if cfg!(windows) {
         "\n  Install iosway.exe and the window (PowerShell):\
          \n    irm https://github.com/adityaraja338/iosway/releases/latest/download/install.ps1 | iex\
-         \n  Or build it from the repo with: cargo build --release -p iosway-view\
-         \n  and point IOSWAY_VIEW_EXE at target\\release\\iosway-view.exe"
+         \n  Or build it from the repo with: cargo build --release -p iosway-agent\
+         \n  and point IOSWAY_AGENT_EXE at target\\release\\iosway-agent.exe"
     } else {
-        "\n  Build it from the repo with: cargo build --release -p iosway-view\
-         \n  and point IOSWAY_VIEW_EXE at target/release/iosway-view"
+        "\n  Build it from the repo with: cargo build --release -p iosway-agent\
+         \n  and point IOSWAY_AGENT_EXE at target/release/iosway-agent"
     });
     Error::Other(msg)
 }
@@ -87,8 +87,8 @@ struct Plan {
     ask: Option<(String, String)>,
 }
 
-/// The candidates for the window exe, in order: `IOSWAY_VIEW_EXE` (when set),
-/// then iosway-view(.exe) next to iosway(.exe).
+/// The candidates for the window exe, in order: `IOSWAY_AGENT_EXE` (when set),
+/// then iosway-agent(.exe) next to iosway(.exe).
 fn candidates(env: Option<OsString>, current_exe: Option<PathBuf>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(p) = env.filter(|p| !p.is_empty()) {
@@ -214,7 +214,7 @@ fn viewer_args(plan: &Plan, quality: Option<&str>) -> Vec<String> {
 /// recognised only to say the browser window is gone and to use the native window
 /// (decision Q1).
 /// 1. (Since 0.8 the window runs on Windows, macOS and Linux.)
-/// 2. the exe: `IOSWAY_VIEW_EXE`, else `iosway-view(.exe)` next to `current_exe`;
+/// 2. the exe: `IOSWAY_AGENT_EXE`, else `iosway-agent(.exe)` next to `current_exe`;
 ///    missing: an error with install hints
 /// 3. with `--device` and open windows (`WindowsState::read` + `platform::pid_alive`):
 ///    `client.devices(false)` (5 s timeout; failure skips this step), `match_device`
@@ -231,7 +231,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     let store = ConfigStore::from_env();
     let cfg = super::ready(&store).await?;
     let exe = find_exe(&candidates(
-        std::env::var_os("IOSWAY_VIEW_EXE"),
+        std::env::var_os("IOSWAY_AGENT_EXE"),
         std::env::current_exe().ok(),
     ))?;
 
@@ -454,9 +454,9 @@ mod tests {
         assert_eq!(
             view_exe_name(),
             if cfg!(windows) {
-                "iosway-view.exe"
+                "iosway-agent.exe"
             } else {
-                "iosway-view"
+                "iosway-agent"
             }
         );
     }
@@ -484,7 +484,7 @@ mod tests {
         assert!(e.contains(if cfg!(windows) {
             "install.ps1 | iex"
         } else {
-            "cargo build --release -p iosway-view"
+            "cargo build --release -p iosway-agent"
         }));
         assert!(e.contains(&override_exe.display().to_string()));
 

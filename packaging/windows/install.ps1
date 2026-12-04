@@ -3,7 +3,7 @@
 #   irm https://github.com/adityaraja338/iosway/releases/latest/download/install.ps1 | iex
 #
 # Downloads iosway-windows-x64.zip and its .sha256 from the latest release,
-# checks the hash, unpacks iosway.exe and iosway-view.exe into
+# checks the hash, unpacks iosway.exe and iosway-agent.exe into
 # %LOCALAPPDATA%\Programs\iosway and puts that folder first on your user
 # PATH. Safe to run again: it upgrades in place. Needs no admin rights and
 # never touches the machine PATH.
@@ -27,7 +27,7 @@
 
   $DefaultZipUrl = 'https://github.com/adityaraja338/iosway/releases/latest/download/iosway-windows-x64.zip'
   $ZipName = 'iosway-windows-x64.zip'
-  $Exes = @('iosway.exe', 'iosway-view.exe')
+  $Exes = @('iosway.exe', 'iosway-agent.exe')
 
   function Step([string]$Text) { Write-Host ''; Write-Host "==> $Text" -ForegroundColor Cyan }
   function Ok([string]$Text) { Write-Host '  ok ' -ForegroundColor Green -NoNewline; Write-Host $Text }
@@ -137,7 +137,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
       if (Test-Path -LiteralPath $installed -PathType Leaf) {
         try { & $installed tunnel stop *> $null } catch { }
       }
-      $running = @(Get-Process -Name 'iosway', 'iosway-view' -ErrorAction SilentlyContinue | Where-Object {
+      $running = @(Get-Process -Name 'iosway', 'iosway-agent' -ErrorAction SilentlyContinue | Where-Object {
           $p = $null
           try { $p = $_.Path } catch { }
           $p -and $p.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)

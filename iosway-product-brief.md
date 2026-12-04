@@ -72,7 +72,7 @@ Android emulator, backend                                   ├─ project mirro
 iosway CLI (Rust)                                        ├─ native build: expo prebuild → pod install → xcodebuild
  ├─ run ios ──── HTTP: sync, build, install, launch ──────▶ ├─ simctl / devicectl: boot, install, launch, settings
  ├─ logs, sim, doctor, stream-test ─── HTTP ──────────────▶ ├─ live view: idb_companion per simulator (gRPC)
- └─ view: starts iosway-view.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
+ └─ view: starts iosway-agent.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
       └─ native window (Direct3D, hardware H.264 decode)    │    └─ hid (touch, keys, buttons)
            ├─ WebSocket /live, direct ─────────────────────▶│
            │    ◀── H.264 frames      input events ──▶      └─ fallback view: simctl screenshots    
@@ -81,7 +81,7 @@ iosway CLI (Rust)                                        ├─ native build: ex
 iOS dev build in the simulator loads JS from Metro on the PC: http://<pc-ip>:8081
 ```
 
-**Language and runtime:** The Mac host is Node.js 20+ (ES modules), the npm package `iosway-host`, installed by `install-host.sh` (which runs `npm i -g iosway-host` and `iosway-host setup`). The clients, `iosway` and the `iosway-view` window, are Rust (`crates/`, `desktop/`) and run on Windows, macOS and Linux. Node was chosen for the host because every Expo developer already has it.
+**Language and runtime:** The Mac host is Node.js 20+ (ES modules), the npm package `iosway-host`, installed by `install-host.sh` (which runs `npm i -g iosway-host` and `iosway-host setup`). The clients, `iosway` and the `iosway-agent` window, are Rust (`crates/`, `desktop/`) and run on Windows, macOS and Linux. Node was chosen for the host because every Expo developer already has it.
 
 **Dependencies:** `tar` (sync bundles), `ws` (WebSockets), `@grpc/grpc-js` and `@grpc/proto-loader` (talking to idb_companion). Mac-side tools it shells out to: Xcode command-line tools (`xcodebuild`, `xcrun simctl`, `plutil`), CocoaPods, npm/yarn/pnpm/bun and `idb_companion` (live view and input).
 
@@ -116,7 +116,7 @@ src/agent/screen.js         Fallback view: simctl screenshot stream hub, structu
                             coordinate mapping, input over idb_companion HID
 src/agent/live.js           Live view: idb_companion lifecycle, H.264 access-unit assembly, shared
                             sessions, GOP cache, backpressure, live HID input, keyboard mapping
-desktop/                    The simulator window (Rust, iosway-view.exe): live decoder, fallback decoder,
+desktop/                    The simulator window (Rust, iosway-agent.exe): live decoder, fallback decoder,
                             input
 proto/idb.proto             Vendored from facebook/idb (MIT), unchanged apart from a header comment
 README.md                   User-facing setup and usage documentation
@@ -194,7 +194,7 @@ The agent runs as a LaunchAgent, not a system LaunchDaemon: `com.iosway.host`, f
 
 ### The Windows side
 
-**Since 0.6 this browser window is gone.** `iosway view` starts the native window, `iosway-view.exe` (Rust, `desktop/`), which connects to the agent directly and decodes with Windows' hardware decoder. `--no-open` and `--browser` were removed. The rest of this section describes the 0.3 browser window.
+**Since 0.6 this browser window is gone.** `iosway view` starts the native window, `iosway-agent.exe` (Rust, `desktop/`), which connects to the agent directly and decodes with Windows' hardware decoder. `--no-open` and `--browser` were removed. The rest of this section describes the 0.3 browser window.
 
 - The CLI starts a local HTTP server on `127.0.0.1` (random port) with a random session key. It serves `viewer.html` and proxies a fixed allowlist of `/api/*` calls to the Mac, adding the pairing token. The page never sees the token.
 - Requests must carry the session key (`x-iosway-key` header or `k` query parameter), which stops other local programs and web pages from driving the simulator.

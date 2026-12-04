@@ -67,7 +67,7 @@ app loads JS from your dev server ◀─────────
 
 ## Code signing policy
 
-The Windows programs (`iosway.exe` and `iosway-view.exe`) are signed so that Windows, including Smart App Control, runs them.
+The Windows programs (`iosway.exe` and `iosway-agent.exe`) are signed so that Windows, including Smart App Control, runs them.
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 

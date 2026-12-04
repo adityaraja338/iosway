@@ -273,7 +273,7 @@ Frees disk space: old builds (keeps the newest ${DEFAULTS.keepBuilds} per projec
 projects idle over ${DEFAULTS.idleDays} days, and unavailable simulators.
   --projects            also delete whole idle projects (the next run syncs and builds again)
   --xcode-derived-data  also empty ~/Library/Developer/Xcode/DerivedData
-  --force               clean even while the agent is busy
+  --force               clean even while the host is busy
   --yes                 don't ask; without a terminal, clean only runs with --yes
 `;
 
@@ -345,7 +345,7 @@ export async function cleanCmd(args = [], hooks = {}) {
   }
   const busyAtStart = agentBusy();
   if (busyAtStart && !opts.force) {
-    console.error(`The agent is busy (${busyAtStart}). Try again when it finishes, or use --force.`);
+    console.error(`The host is busy (${busyAtStart}). Try again when it finishes, or use --force.`);
     return 1;
   }
 
@@ -394,7 +394,7 @@ export async function cleanCmd(args = [], hooks = {}) {
   // flag is on disk at once, see claim()), so look again before and between items.
   const busyNow = () => !opts.force && Boolean(agentBusy());
   if (busyNow()) {
-    console.error('The agent became busy, stopped; run clean again later.');
+    console.error('The host became busy, stopped; run clean again later.');
     return 1;
   }
   const { freedBytes, errors, stopped } = await applyClean(items, {
@@ -405,7 +405,7 @@ export async function cleanCmd(args = [], hooks = {}) {
     shouldStop: busyNow,
   });
   if (stopped) {
-    console.error(`The agent became busy, stopped; run clean again later.${freedBytes ? ` Freed ${formatBytes(freedBytes)} so far.` : ''}`);
+    console.error(`The host became busy, stopped; run clean again later.${freedBytes ? ` Freed ${formatBytes(freedBytes)} so far.` : ''}`);
     return 1;
   }
   const freeAfter = await freeDiskGB();

@@ -222,7 +222,7 @@ export async function setupCmd(args = []) {
     r = await runCheck(check, ctx);
     // A wall-clock deadline: each re-check can itself take a while (a /health timeout).
     const deadline = Date.now() + (fix.settleMs || 0);
-    if (code === 0 && r.status !== 'ok' && Date.now() < deadline) console.log(color.dim('  waiting for the agent to answer…'));
+    if (code === 0 && r.status !== 'ok' && Date.now() < deadline) console.log(color.dim('  waiting for the host to answer…'));
     while (code === 0 && r.status !== 'ok' && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(500, Math.max(0, deadline - Date.now()))));
       r = await runCheck(check, ctx);

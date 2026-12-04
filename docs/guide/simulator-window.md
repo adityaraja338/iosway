@@ -8,7 +8,7 @@ iosway view --quality sharp
 
 Or press `v` in the [interactive session](daily-use.md).
 
-This opens the simulator in its own window on your computer, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, rotation, dark mode, screenshots and screen recording. The window, `iosway-view`, is a native app on Windows, macOS and Linux, with the same look on each. The client installers include it.
+This opens the simulator in its own window on your computer, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, rotation, dark mode, screenshots and screen recording. The window, `iosway-agent`, is a native app on Windows, macOS and Linux, with the same look on each. The client installers include it.
 
 Each window shows one simulator, and all windows share one connection to the Mac. The terminal isn't needed once a window is open.
 
@@ -69,9 +69,9 @@ If the live video can't start, the window switches to a fallback mode automatica
 With [Rust](https://rustup.rs) installed, from the root of a checkout:
 
 ```bash
-cargo build --release -p iosway-view
+cargo build --release -p iosway-agent
 ```
 
-On Windows this also needs the Visual Studio C++ Build Tools. The program lands in `target/release`. `iosway` looks for the window next to itself, or at the path in `IOSWAY_VIEW_EXE`.
+On Windows this also needs the Visual Studio C++ Build Tools. The program lands in `target/release`. `iosway` looks for the window next to itself, or at the path in `IOSWAY_AGENT_EXE`.
 
 How the live view works is in [Architecture](architecture.md#the-live-view).

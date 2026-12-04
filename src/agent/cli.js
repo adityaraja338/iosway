@@ -22,14 +22,14 @@ Getting started:
   setup [--check] [--yes]    Check this Mac and fix what's missing (Xcode, simulators, CocoaPods)
         [--download]         With --yes, also download the iOS Simulator runtime (about 8 GB)
   pair [--seconds N]         Show a pairing code to type into iosway pair on your computer
-  status                     Is the agent running? Version, port, active PC
+  status                     Is the host running? Version, port, active PC
   doctor                     Check everything, change nothing
 
-Running the agent:
+Running the host:
   serve [--port N]           Run the agent in this terminal (the LaunchAgent runs it for you)
   install [--port N]         Run the agent at login, as a LaunchAgent (setup does this)
   uninstall                  Remove that LaunchAgent
-  logs [-f] [-n N]           Show the agent's log (-f keeps following it)
+  logs [-f] [-n N]           Show the host's log (-f keeps following it)
 
 Housekeeping:
   clean [--yes] [--dry-run]  Free disk space: old builds, idle DerivedData, dead simulators
@@ -298,9 +298,9 @@ async function pairCmd(args) {
   const port = agentPort();
   const health = await runningAgent(port);
   if (!health) {
-    if (values.json) printJson({ running: false, port, error: 'The agent is not running.' });
+    if (values.json) printJson({ running: false, port, error: 'The host is not running.' });
     else {
-      console.error(color.yellow(`The agent isn't running (nothing answered on port ${port}).`));
+      console.error(color.yellow(`The host isn't running (nothing answered on port ${port}).`));
       console.error(`Start it with: ${color.cyan('iosway-host setup')}`);
       console.error(`or, in this terminal: ${color.cyan('iosway-host serve')}`);
     }
@@ -308,7 +308,7 @@ async function pairCmd(args) {
   }
   const openWindow = async () => {
     const r = await adminCall(port, 'POST', '/admin/pairing', seconds === undefined ? {} : { seconds });
-    if (r?.status !== 200) throw new Error(r?.body?.error || 'The agent didn\'t answer the admin API.');
+    if (r?.status !== 200) throw new Error(r?.body?.error || 'The host didn\'t answer the admin API.');
     return r.body;
   };
   let win;
@@ -348,7 +348,7 @@ async function pairCmd(args) {
       await sleep(500);
       const r = await adminCall(port, 'GET', '/admin/pairing');
       if (r?.status !== 200) {
-        console.error(color.red('✗ The agent stopped answering.'));
+        console.error(color.red('✗ The host stopped answering.'));
         return 1;
       }
       const st = r.body;
@@ -396,7 +396,7 @@ async function pcsCmd(args) {
   console.log(`Paired PCs (${pcs.length}):`);
   const width = Math.max(...pcs.map((pc) => pc.name.length));
   for (const pc of pcs) {
-    const state = live ? (pc.connected ? 'connected' : 'idle') : 'agent not running';
+    const state = live ? (pc.connected ? 'connected' : 'idle') : 'host not running';
     const seen = pc.lastSeenAt ? `last seen ${pc.lastSeenAt.slice(0, 16).replace('T', ' ')}` : 'never seen';
     console.log(`  ${pc.active ? '*' : ' '} ${pc.name.padEnd(width)}  ${tokenKind(pc).padEnd(12)}  ${state.padEnd(9)}  ${seen}  id ${pc.id.slice(0, 8)}`);
   }
@@ -430,7 +430,7 @@ async function unpairCmd(args) {
     for (const pc of matches) {
       const r = await adminCall(port, 'DELETE', `/admin/pcs/${encodeURIComponent(pc.id)}`);
       if (r?.status !== 200 && r?.status !== 404) {
-        console.error(color.red(`Could not unpair ${pc.name}: ${r?.body?.error || 'the agent didn\'t answer'}`));
+        console.error(color.red(`Could not unpair ${pc.name}: ${r?.body?.error || 'the host didn\'t answer'}`));
         return 1;
       }
     }
@@ -506,13 +506,13 @@ async function statusCmd(args) {
   }
 
   if (!running) {
-    console.log(color.yellow(`The agent is not running (nothing answered on port ${port}).`));
+    console.log(color.yellow(`The host is not running (nothing answered on port ${port}).`));
     console.log(`Start it with: ${color.cyan('iosway-host setup')}, or ${color.cyan('iosway-host serve')}`);
   } else {
-    console.log(color.green(`The agent is running on port ${port}.`));
+    console.log(color.green(`The host is running on port ${port}.`));
   }
   const rows = [
-    ['Version', running && out.version.running !== VERSION ? `${out.version.running} running, ${VERSION} installed (restart the agent to update)` : VERSION],
+    ['Version', running && out.version.running !== VERSION ? `${out.version.running} running, ${VERSION} installed (restart the host to update)` : VERSION],
     running && ['Pid', out.pid ?? 'unknown'],
     running && ['Uptime', formatUptime(uptimeSeconds) ?? 'unknown'],
     running && ['Started by', out.manager],

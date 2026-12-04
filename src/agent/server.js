@@ -572,7 +572,7 @@ export function startAgent({ port } = {}) {
   });
   server.on('error', async (err) => {
     if (err.code !== 'EADDRINUSE') {
-      console.error(color.red(`The agent could not listen on port ${listenPort}: ${err.message}`));
+      console.error(color.red(`The host could not listen on port ${listenPort}: ${err.message}`));
       process.exit(1);
     }
     // Only one agent at a time: a second one (the LaunchAgent plus a manual
@@ -582,12 +582,12 @@ export function startAgent({ port } = {}) {
       console.log('  Use the running one, or stop it first: iosway-host uninstall. If another program uses the port, give the host another with --port.');
       process.exit(0);
     }
-    console.error(color.red(`Port ${listenPort} is used by another program. Stop it, or start the agent with --port.`));
+    console.error(color.red(`Port ${listenPort} is used by another program. Stop it, or start the host with --port.`));
     process.exit(1);
   });
   server.listen(listenPort, '0.0.0.0', () => {
     const boundPort = server.address().port; // differs from listenPort when 0 was asked for
-    console.log(color.bold(`iosway agent ${VERSION} listening on port ${boundPort}`));
+    console.log(color.bold(`iosway host ${VERSION} listening on port ${boundPort}`));
     console.log(`Data folder: ${agentHome}`);
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
     console.log(`\nPair a PC: run ${color.cyan('iosway-host pair')} on this Mac, then ${color.cyan('iosway pair')} on the PC.`);

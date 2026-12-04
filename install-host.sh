@@ -6,7 +6,7 @@
 # Installs Node.js if it's missing (with Homebrew when you have it, else the
 # official installer from nodejs.org: one admin password prompt), then
 # `npm i -g iosway-host`, runs `iosway-host setup` (which also starts the
-# agent at every login) and shows a pairing code for your computer. Safe to run again.
+# host at every login) and shows a pairing code for your computer. Safe to run again.
 #
 # Options:
 #   --dry-run           print the steps, change nothing

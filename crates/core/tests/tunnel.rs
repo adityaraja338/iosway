@@ -282,7 +282,7 @@ async fn data_upgrade_errors_carry_the_status() {
 async fn it_reconnects_after_a_loss_and_sends_the_ports_again() {
     let agent = TunnelAgent::start(|n| match n {
         0 => ControlPlan::DropAfter(Duration::from_millis(300)),
-        1 => ControlPlan::CloseAfter(Duration::from_millis(300), 1001, "agent stopping".into()),
+        1 => ControlPlan::CloseAfter(Duration::from_millis(300), 1001, "host stopping".into()),
         _ => ControlPlan::Serve,
     })
     .await;
@@ -452,7 +452,7 @@ async fn config_errors_and_an_unreachable_mac_are_offline_and_retried() {
     assert_eq!(
         state,
         TunnelState::Offline(format!(
-            "Can't reach the Mac at 127.0.0.1:{port} (the agent isn't running)."
+            "Can't reach the Mac at 127.0.0.1:{port} (the host isn't running)."
         ))
     );
     // It keeps trying: the state moves on (to Connecting) about a second later.

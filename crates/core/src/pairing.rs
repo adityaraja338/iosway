@@ -16,7 +16,7 @@ use crate::version::protocol_problem;
 
 /// The `/health` checks of [`pair_with_code`] and [`ensure_ready`]. Windows
 /// takes about 2 s to report a refused connection (it retries the SYN), so less
-/// than that turns "the agent isn't running" into "the Mac is asleep".
+/// than that turns "the host isn't running" into "the Mac is asleep".
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long [`ensure_ready`] looks for a moved Mac with discovery.
 pub const FIND_TIMEOUT: Duration = Duration::from_secs(2);
@@ -42,7 +42,7 @@ pub struct CodePairRequest {
 }
 
 /// A successful pairing. The CLI prints:
-/// - green "Paired with {mac_name} at {host} (agent {agent_version})."
+/// - green "Paired with {mac_name} at {host} (host {agent_version})."
 /// - if `previous`: yellow "  The Mac was paired with {previous}, which is now disconnected."
 /// - "  macOS {info.macos}, {info.xcode or 'Xcode not found'}, {info.memoryGB} GB RAM"
 /// - dim "  Saved to {file}"

@@ -320,7 +320,7 @@ describe('the control connection', () => {
     const ports = await pc.setPorts([{ port: 80, pcPort: 80 }, { port: own, pcPort: 4000 }]);
     assert.deepEqual(ports, [
       { port: 80, pcPort: 80, macPort: 80, listening: false, error: 'Ports below 1024 can\'t be used on the Mac.' },
-      { port: own, pcPort: 4000, macPort: own, listening: false, error: `Port ${own} is the iosway agent's own port.` },
+      { port: own, pcPort: 4000, macPort: own, listening: false, error: `Port ${own} is the iosway host's own port.` },
     ]);
 
     // A list with a bad entry still gets its ports answer (here empty); waited
@@ -662,7 +662,7 @@ describe('through the real agent', () => {
     assert.deepEqual(ports.ports.map(({ port: p, listening }) => ({ p, listening })), [{ p: port, listening: true }]);
     // The agent's own port can't be tunnelled.
     const own = await pc.setPorts([{ port: agent.port, pcPort: svc.port }]);
-    assert.match(own[0].error, /agent's own port/);
+    assert.match(own[0].error, /host's own port/);
     await pc.close();
     await svc.close();
   });

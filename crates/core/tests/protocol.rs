@@ -141,7 +141,7 @@ async fn unreachable_agent() {
         .unwrap_err();
     assert_eq!(
         e.to_string(),
-        format!("Can't reach the Mac agent at 127.0.0.1:{port} (ECONNREFUSED). Is it running?")
+        format!("Can't reach the Mac host at 127.0.0.1:{port} (ECONNREFUSED). Is it running?")
     );
     assert!(matches!(
         e,
@@ -835,7 +835,7 @@ async fn upgrade_404_is_an_older_agent() {
     assert!(matches!(&e, Error::Refused(m) if m == OLDER_AGENT), "{e:?}");
     assert_eq!(
         e.to_string(),
-        "The Mac runs an older iosway agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash"
+        "The Mac runs an older iosway host. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash"
     );
 }
 
@@ -847,7 +847,7 @@ async fn ws_to_a_closed_port() {
         .unwrap();
     assert_eq!(
         e,
-        ConnectError::Unreachable("the agent isn't running".into())
+        ConnectError::Unreachable("the host isn't running".into())
     );
 }
 
@@ -1623,7 +1623,7 @@ async fn direct_host_uses_the_address_the_mac_reaches() {
         (json!({ "ok": true, "status": 200, "body": "packager-status:running" }), None),
         (
             json!({ "ok": false, "error": "connect EHOSTUNREACH 127.0.0.1:8099" }),
-            Some("The Mac can't reach Metro at http://127.0.0.1:8099 (connect EHOSTUNREACH 127.0.0.1:8099).\n  macOS keeps the agent off your network. On the Mac, turn on node in\n  System Settings › Privacy & Security › Local Network, then run: iosway-host install"),
+            Some("The Mac can't reach Metro at http://127.0.0.1:8099 (connect EHOSTUNREACH 127.0.0.1:8099).\n  macOS keeps the host off your network. On the Mac, turn on node in\n  System Settings › Privacy & Security › Local Network, then run: iosway-host install"),
         ),
         (
             json!({ "ok": false, "error": "connect ETIMEDOUT 127.0.0.1:8099" }),

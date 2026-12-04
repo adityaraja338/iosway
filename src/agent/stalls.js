@@ -25,7 +25,7 @@ export function watchStalls({ intervalMs = 1000, thresholdMs = 2000, log = defau
     lastCpu = cpu;
     if (late < thresholdMs) return;
     const what = during();
-    log(`the agent was blocked for ${(late / 1000).toFixed(1)} s${what ? ` (${what})` : ''}; it used ${(used / 1000).toFixed(1)} s of CPU meanwhile`);
+    log(`the host was blocked for ${(late / 1000).toFixed(1)} s${what ? ` (${what})` : ''}; it used ${(used / 1000).toFixed(1)} s of CPU meanwhile`);
   }, intervalMs);
   timer.unref();
   return () => clearInterval(timer);

@@ -14,7 +14,7 @@ In PowerShell (no admin rights needed):
 irm https://github.com/adityaraja338/iosway/releases/latest/download/install.ps1 | iex
 ```
 
-It downloads `iosway-windows-x64.zip` from the latest release and checks its sha256. Then it puts `iosway.exe` and the simulator window, `iosway-view.exe`, in `%LOCALAPPDATA%\Programs\iosway`, and adds that folder to the front of your user PATH.
+It downloads `iosway-windows-x64.zip` from the latest release and checks its sha256. Then it puts `iosway.exe` and the simulator window, `iosway-agent.exe`, in `%LOCALAPPDATA%\Programs\iosway`, and adds that folder to the front of your user PATH.
 
 Or do it by hand: download `iosway-windows-x64.zip` from the [latest release](https://github.com/adityaraja338/iosway/releases/latest), unzip it anywhere, and add that folder to your user PATH. The `README.txt` in the zip has the same steps.
 
@@ -35,7 +35,7 @@ The exes aren't code-signed yet, so Windows SmartScreen may say "Windows protect
 curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-client.sh | sh
 ```
 
-It picks the download for your system (`iosway-macos-arm64.tar.gz`, `iosway-macos-x64.tar.gz` or `iosway-linux-x64.tar.gz`), checks its sha256, and puts `iosway` and `iosway-view` in `~/.local/bin`. If that folder isn't on your PATH, it says so and prints the line to add to your shell's profile.
+It picks the download for your system (`iosway-macos-arm64.tar.gz`, `iosway-macos-x64.tar.gz` or `iosway-linux-x64.tar.gz`), checks its sha256, and puts `iosway` and `iosway-agent` in `~/.local/bin`. If that folder isn't on your PATH, it says so and prints the line to add to your shell's profile.
 
 Or download the tarball for your system from the [latest release](https://github.com/adityaraja338/iosway/releases/latest) and unpack it into any folder on your PATH.
 
@@ -58,6 +58,6 @@ npm uninstall -g iosway
 Run `iosway tunnel stop` to end the background tunnel helper, and `iosway unpair` if the Mac should forget this computer too. Then:
 
 - Windows: delete `%LOCALAPPDATA%\Programs\iosway` and remove that folder from your user PATH (search the Start menu for "Edit environment variables for your account"). To also forget the pairing, delete `%APPDATA%\iosway`.
-- macOS and Linux: delete `iosway` and `iosway-view` from `~/.local/bin`. To also forget the pairing, delete `~/.config/iosway`.
+- macOS and Linux: delete `iosway` and `iosway-agent` from `~/.local/bin`. To also forget the pairing, delete `~/.config/iosway`.
 
 Next: [pair with the Mac](pairing.md).

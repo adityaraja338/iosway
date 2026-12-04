@@ -1,4 +1,4 @@
-//! `windows.json`, which the window (iosway-view.exe) writes so that
+//! `windows.json`, which the window (iosway-agent.exe) writes so that
 //! `iosway view` knows which devices are open: `{ pid, windows: [{ udid, name, lastActive }] }`.
 
 use serde::{Deserialize, Serialize};

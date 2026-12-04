@@ -264,7 +264,7 @@ export function addSession(ws, client, { protocol = PROTOCOL, via = client.via |
 export function stopAll() {
   for (const c of conns.values()) {
     for (const s of c.sessions) {
-      try { s.ws.close(1001, 'The agent is stopping'); } catch { /* closing */ }
+      try { s.ws.close(1001, 'The host is stopping'); } catch { /* closing */ }
     }
   }
 }

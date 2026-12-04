@@ -11,7 +11,7 @@ iosway ───────── sync changed files ────▶   ├─ n
                                                └─ app opens http://localhost:8081
 app loads JS from your dev server ◀─────────
                  (through the tunnel)
-iosway-view ◀─── simulator video ────────   idb_companion
+iosway-agent ◀─── simulator video ────────   idb_companion
                ──── touches and keys ───────▶
 ```
 
@@ -24,7 +24,7 @@ The Mac only runs the simulator and the occasional native build. Your dev server
 | `iosway-host` | `src/agent/` (Node.js) | The host on the Mac: HTTP and WebSocket server on port 7878, sync, builds, the simulator, pairing, the tunnel's Mac side, the live view |
 | `iosway` | `crates/cli/` (Rust) | The client command and its interactive session |
 | client core | `crates/core/` (Rust) | Pairing, sync, the protocol, the tunnel's client side, checks; shared by the command and the window |
-| `iosway-view` | `desktop/` (Rust) | The native simulator window, on Windows, macOS and Linux |
+| `iosway-agent` | `desktop/` (Rust) | The native simulator window, on Windows, macOS and Linux |
 
 The wire protocol between them is described in [docs/protocol.md](../protocol.md). Both sides speak protocol 2; when one side is on another protocol, `iosway` says whether to update the Mac or this computer.
 

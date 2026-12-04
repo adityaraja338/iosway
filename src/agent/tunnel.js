@@ -257,7 +257,7 @@ async function openPort(pc, p) {
   p.error = null;
   if (port < 1024 || macPort < 1024) p.error = 'Ports below 1024 can\'t be used on the Mac.';
   else if (macPort > 65535) p.error = `Port ${macPort} can't be used on the Mac.`;
-  else if (macPort === agentPort) p.error = `Port ${macPort} is the iosway agent's own port.`;
+  else if (macPort === agentPort) p.error = `Port ${macPort} is the iosway host's own port.`;
   else if (await answers(macPort)) p.error = `Port ${macPort} is in use on the Mac.`;
   if (p.error) {
     log(`${pc.name}: port ${macPort}: ${p.error}`);
@@ -460,5 +460,5 @@ export function closeFor(clientId, code, reason) {
 
 // Agent shutdown: closes every listener and stream (1001 to the control sockets).
 export function stopAll() {
-  for (const id of [...pcs.keys()]) closeFor(id, 1001, 'agent stopping');
+  for (const id of [...pcs.keys()]) closeFor(id, 1001, 'host stopping');
 }

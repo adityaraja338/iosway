@@ -205,7 +205,7 @@ export async function rotate(udid, dir) {
 
 export function stopAllCompanions() {
   discardAllRecordings();
-  for (const s of sessions.values()) s.close('agent stopping');
+  for (const s of sessions.values()) s.close('host stopping');
   for (const c of companions.values()) c.proc?.kill('SIGKILL');
   companions.clear();
 }

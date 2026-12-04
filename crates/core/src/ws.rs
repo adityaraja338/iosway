@@ -37,9 +37,9 @@ fn heartbeat_timeout() -> Duration {
 /// For the TCP connect, the WebSocket handshake and the hello.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000);
 
-/// "The Mac runs an older iosway agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash"
+/// "The Mac runs an older iosway host. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash"
 /// (a 404 on the upgrade: an agent from before WebSockets).
-pub const OLDER_AGENT: &str = "The Mac runs an older iosway agent. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash";
+pub const OLDER_AGENT: &str = "The Mac runs an older iosway host. Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash";
 
 /// Close code: this PC was unpaired on the Mac, or its token was revoked. Final:
 /// stop and show the reason (default [`UNPAIRED_REASON`]).
@@ -64,7 +64,7 @@ pub type Ws = WebSocketStream<TcpStream>;
 pub enum ConnectError {
     /// Nothing answered. The detail, as the window words it:
     /// - connect timeout or `TimedOut`: "no answer; is the Mac awake and on this network?"
-    /// - `ConnectionRefused`: "the agent isn't running"
+    /// - `ConnectionRefused`: "the host isn't running"
     /// - handshake timeout: "no answer"
     /// - anything else: the error's text
     Unreachable(String),
@@ -94,7 +94,7 @@ pub async fn connect_ws(cfg: &Config, path: &str) -> Result<Ws, ConnectError> {
         Err(_) => return Err(ConnectError::Unreachable(NO_ANSWER.into())),
         Ok(Err(e)) => {
             let why = match e.kind() {
-                std::io::ErrorKind::ConnectionRefused => "the agent isn't running".to_string(),
+                std::io::ErrorKind::ConnectionRefused => "the host isn't running".to_string(),
                 std::io::ErrorKind::TimedOut => NO_ANSWER.to_string(),
                 _ => e.to_string(),
             };

@@ -14,7 +14,7 @@ What is in this folder
 iosway.exe          The command line tool: pair, doctor, sync, run ios,
                      view, sim, logs, reverse, tunnel, wake and the rest.
                      Run `iosway --help`.
-iosway-view.exe     The simulator window. `iosway view` starts it; you
+iosway-agent.exe     The simulator window. `iosway view` starts it; you
                      don't need to run it yourself.
 install.ps1          The installer (see below).
 LICENSE              MIT.

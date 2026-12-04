@@ -347,10 +347,10 @@ fn print(o: &PairOutcome) {
 fn outcome_lines(o: &PairOutcome) -> [String; 4] {
     let head = match &o.mac_name {
         Some(name) if !name.is_empty() => format!(
-            "Paired with {name} at {} (agent {}).",
+            "Paired with {name} at {} (host {}).",
             o.host, o.agent_version
         ),
-        _ => format!("Paired with {} (agent {}).", o.host, o.agent_version),
+        _ => format!("Paired with {} (host {}).", o.host, o.agent_version),
     };
     let previous = o.previous.as_ref().map_or(String::new(), |prev| {
         out::yellow(format!(
@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(
             outcome_lines(&o),
             [
-                "Paired with h (agent 0.9.0).",
+                "Paired with h (host 0.9.0).",
                 "",
                 "  macOS 26.0, Xcode not found, 16 GB RAM",
                 "  Saved to x"
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(
             outcome_lines(&o),
             [
-                "Paired with Studio at h (agent 0.9.0).",
+                "Paired with Studio at h (host 0.9.0).",
                 "  The Mac was paired with PC-2, which is now disconnected.",
                 "  macOS 26.0, Xcode 26.0, 7.5 GB RAM",
                 "  Saved to x"

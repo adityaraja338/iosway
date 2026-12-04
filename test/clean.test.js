@@ -232,7 +232,7 @@ test('refuses while the agent is busy, unless --force', () => {
   const s = seed({ status: { pid: process.pid, port: 7878, busy: 'build ios' } });
   const r = s.clean(['--yes']);
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /The agent is busy \(build ios\)\. Try again when it finishes, or use --force\./);
+  assert.match(r.stderr, /The host is busy \(build ios\)\. Try again when it finishes, or use --force\./);
   assert.ok(exists(s.projectDir('active', 'builds', 'a-old')));
   const forced = s.clean(['--yes', '--force']);
   assert.equal(forced.code, 0, forced.stderr);
@@ -243,7 +243,7 @@ test('the agent becoming busy after the plan stops the clean before anything goe
   const s = seed();
   const r = s.clean(['--yes'], { extraEnv: { CLEAN_BUSY_AT: 'plan' } });
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /The agent became busy, stopped; run clean again later\./);
+  assert.match(r.stderr, /The host became busy, stopped; run clean again later\./);
   for (const p of ['a-mid', 'a-old']) assert.ok(exists(s.projectDir('active', 'builds', p)));
   assert.ok(exists(s.projectDir('idle', 'builds', 'i-old')));
   assert.ok(exists(s.projectDir('idle', 'DerivedData')));
@@ -254,7 +254,7 @@ test('the agent becoming busy between items stops after the current one', () => 
   const s = seed();
   const r = s.clean(['--yes'], { extraEnv: { CLEAN_BUSY_AT: 'item' } });
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /The agent became busy, stopped; run clean again later\. Freed .* so far\./);
+  assert.match(r.stderr, /The host became busy, stopped; run clean again later\. Freed .* so far\./);
   const planned = [s.projectDir('active', 'builds', 'a-mid'), s.projectDir('active', 'builds', 'a-old'), s.projectDir('idle', 'builds', 'i-old'), s.projectDir('idle', 'DerivedData')];
   const deleted = planned.filter((p) => !exists(p)).length + (s.calls().some((c) => c.cmd === 'xcrun' && c.args[1] === 'delete') ? 1 : 0);
   assert.equal(deleted, 1, 'only the first item went');

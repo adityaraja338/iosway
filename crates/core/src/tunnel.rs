@@ -61,7 +61,7 @@ pub const REPLACED_REASON: &str = "Another tunnel from this PC replaced this one
 /// [`TunnelState::Offline`] after the control connection was lost.
 pub const LOST: &str = "Lost the connection to the Mac.";
 /// [`TunnelState::Offline`] after a 1001 close.
-pub const AGENT_STOPPED: &str = "The agent on the Mac stopped.";
+pub const AGENT_STOPPED: &str = "The host on the Mac stopped.";
 
 /// What a port is for, which `iosway tunnel` shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

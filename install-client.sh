@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-client.sh | sh
 #
-# Downloads iosway and the iosway-view window for this
+# Downloads iosway and the iosway-agent window for this
 # computer, checks the archive's sha256, and puts them in ~/.local/bin. Safe to
 # run again (it updates them). Windows uses install.ps1 instead.
 #
@@ -31,7 +31,7 @@ esac
 # An x64 shell under Rosetta still runs on Apple silicon: take the native build.
 if [ "$os" = macos ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then arch=arm64; fi
 target="$os-$arch"
-[ "$target" = linux-arm64 ] && die "no Linux arm64 build yet. Build it from source: cargo build --release -p iosway-cli -p iosway-view"
+[ "$target" = linux-arm64 ] && die "no Linux arm64 build yet. Build it from source: cargo build --release -p iosway-cli -p iosway-agent"
 
 name="iosway-$target.tar.gz"
 if [ -n "${IOSWAY_BASE_URL:-}" ]; then
@@ -58,14 +58,14 @@ fi
 
 tar -xzf "$tmp/$name" -C "$tmp"
 mkdir -p "$BIN_DIR"
-for f in iosway iosway-view; do
+for f in iosway iosway-agent; do
   # Through a temp name, so a running iosway keeps its old file.
   cp "$tmp/iosway-$target/$f" "$BIN_DIR/.$f.new"
   chmod 755 "$BIN_DIR/.$f.new"
   mv -f "$BIN_DIR/.$f.new" "$BIN_DIR/$f"
 done
 
-echo "Installed iosway $("$BIN_DIR/iosway" --version 2>/dev/null || true) in $BIN_DIR (iosway, iosway-view)."
+echo "Installed iosway $("$BIN_DIR/iosway" --version 2>/dev/null || true) in $BIN_DIR (iosway, iosway-agent)."
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "Note: $BIN_DIR isn't on your PATH. Add this to your shell profile: export PATH=\"$BIN_DIR:\$PATH\"" ;;

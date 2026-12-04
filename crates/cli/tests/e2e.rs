@@ -1370,7 +1370,7 @@ fn view_starts_the_window_off_windows() {
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a true command");
-    let out = w.run_env(&pc, &w.outside(), &["view"], &[("IOSWAY_VIEW_EXE", truth)]);
+    let out = w.run_env(&pc, &w.outside(), &["view"], &[("IOSWAY_AGENT_EXE", truth)]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert!(!out.all().contains("Windows-only"), "{}", out.all());
     assert!(
@@ -1462,15 +1462,15 @@ fn transcript_pair() {
     }) else {
         return;
     };
-    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.11.0).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
+    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (host 0.11.0).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
     assert_has(
         "pair",
         &t,
         &[
             "$ iosway pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
-            "$ iosway pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
+            "$ iosway pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac host at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
             &format!("$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
-            "$ iosway pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.11.0).\nout|   The Mac was paired with ",
+            "$ iosway pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (host 0.11.0).\nout|   The Mac was paired with ",
             "out|   Saved to <TMP>/pcs/other/config.json\n",
             "$ iosway devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
         ],
@@ -1823,7 +1823,7 @@ fn transcript_doctor() {
             run,
             &[
                 "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
-                 out| ✓ Agent 0.11.0 on macOS 26.0 (<ARCH>)\n\
+                 out| ✓ Host 0.11.0 on macOS 26.0 (<ARCH>)\n\
                  out| ✓ Protocol 3 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM",
@@ -1832,7 +1832,7 @@ fn transcript_doctor() {
                  out| ! No Wake-on-LAN address saved\n\
                  out| \nout| The Mac (Test Mac)\n",
                 // The Mac's own checks (GET /doctor).
-                "out| ✓ Agent version: 0.11.0\n",
+                "out| ✓ Host version: 0.11.0\n",
             ],
         );
     }
@@ -2063,7 +2063,7 @@ fn transcript_lost_connection() {
     }) else {
         return;
     };
-    let unreachable = "[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n";
+    let unreachable = "[exit 1]\nerr| ✗ Can't reach the Mac host at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n";
     let gone = "[exit 1]\nerr| ✗ Can't reach the Mac at 127.0.0.1:<PORT>.\n";
     let m = dead_metro();
     assert_has(
@@ -2077,7 +2077,7 @@ fn transcript_lost_connection() {
             &format!("$ iosway sync\n{unreachable}"),
             &format!("$ iosway run ios --metro-port {m}\n{unreachable}"),
             // doctor reports it rather than failing, and has no Mac block.
-            "$ iosway doctor\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\nout| ✗ Can't reach the Mac agent at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n",
+            "$ iosway doctor\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\nout| ✗ Can't reach the Mac host at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n",
         ],
     );
     assert!(
@@ -2287,7 +2287,7 @@ fn m3_code_pairing_through_discovery() {
     );
     assert_eq!(lines[1], "Found Test Mac (127.0.0.1).", "{}", out.stdout);
     assert_eq!(
-        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.11.0).",
+        lines[2], "Paired with Test Mac at 127.0.0.1 (host 0.11.0).",
         "{}",
         out.stdout
     );
@@ -2682,7 +2682,7 @@ fn m3_two_pcs() {
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
-        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.11.0).",
+        lines[0], "Paired with Test Mac at 127.0.0.1 (host 0.11.0).",
         "{}",
         out.stdout
     );
@@ -2841,8 +2841,8 @@ fn normalisers() {
         "at <TMP>/a/b.png and C:\\x <TMP>/c\n"
     );
     assert_eq!(
-        mask_machine("macOS 26.0, Xcode 26.0, 17 GB RAM\n✓ Agent on macOS (x64)\n"),
-        "macOS 26.0, Xcode 26.0, # GB RAM\n✓ Agent on macOS (<ARCH>)\n"
+        mask_machine("macOS 26.0, Xcode 26.0, 17 GB RAM\n✓ Host on macOS (x64)\n"),
+        "macOS 26.0, Xcode 26.0, # GB RAM\n✓ Host on macOS (<ARCH>)\n"
     );
     assert_eq!(
         replace_number("a:7878 17878 7878", 7878, "<P>"),

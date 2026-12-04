@@ -315,14 +315,14 @@ jobs:
         timeout-minutes: 10
         env:
           IOSWAY_E2E: '1'
-      - run: cargo build --release --locked -p iosway-cli -p iosway-view
+      - run: cargo build --release --locked -p iosway-cli -p iosway-agent
       # The same files as the release zip (release.yml).
       - name: Stage the Windows files
         shell: pwsh
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'iosway-windows-x64'
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item target/release/iosway.exe, target/release/iosway-view.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
+          Copy-Item target/release/iosway.exe, target/release/iosway-agent.exe, LICENSE, packaging/windows/README.txt, packaging/windows/install.ps1 -Destination $stage
           & "$stage/iosway.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "iosway.exe --version exited $LASTEXITCODE" }
           Get-ChildItem $stage | Format-Table Name, Length
@@ -400,15 +400,15 @@ jobs:
           if-no-files-found: ignore
       # The simulator window on Linux (winit + wgpu). libavcodec comes with
       # ffmpeg; the ignored test decodes a real H.264 frame with it.
-      - name: iosway-view
+      - name: iosway-agent
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
-          cargo clippy -p iosway-view --all-targets --locked -- -D warnings
-          cargo test -p iosway-view --locked
-          cargo test -p iosway-view --locked -- --ignored
+          cargo clippy -p iosway-agent --all-targets --locked -- -D warnings
+          cargo test -p iosway-agent --locked
+          cargo test -p iosway-agent --locked -- --ignored
       - name: Client tarball
         run: |
-          cargo build --release --locked -p iosway-cli -p iosway-view
+          cargo build --release --locked -p iosway-cli -p iosway-agent
           scripts/package-client.sh linux-x64 "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:
@@ -435,12 +435,12 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: cargo clippy -p iosway-core -p iosway-cli -p iosway-view --all-targets --locked -- -D warnings
+      - run: cargo clippy -p iosway-core -p iosway-cli -p iosway-agent --all-targets --locked -- -D warnings
       - run: cargo test -p iosway-cli --bins --locked
-      - run: cargo test -p iosway-view --locked
+      - run: cargo test -p iosway-agent --locked
       - name: Client tarball
         run: |
-          cargo build --release --locked -p iosway-cli -p iosway-view
+          cargo build --release --locked -p iosway-cli -p iosway-agent
           scripts/package-client.sh macos-arm64 "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:

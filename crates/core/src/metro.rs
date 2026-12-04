@@ -119,7 +119,7 @@ pub const DIRECT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// "The Mac can't reach Metro at {url} ({why})." and two detail lines, each
 /// with two leading spaces. For EHOSTUNREACH (macOS Local Network privacy
 /// keeping the agent off the network):
-/// - "  macOS keeps the agent off your network. On the Mac, turn on node in"
+/// - "  macOS keeps the host off your network. On the Mac, turn on node in"
 /// - "  System Settings › Privacy & Security › Local Network, then run: iosway-host install"
 ///
 /// Otherwise (Windows Firewall drops the packets, which times out):
@@ -128,7 +128,7 @@ pub const DIRECT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 pub fn unreachable_metro(url: &str, why: &str, port: u16) -> (String, Vec<String>) {
     let details = if why.contains("EHOSTUNREACH") {
         vec![
-            "  macOS keeps the agent off your network. On the Mac, turn on node in".into(),
+            "  macOS keeps the host off your network. On the Mac, turn on node in".into(),
             "  System Settings › Privacy & Security › Local Network, then run: iosway-host install"
                 .into(),
         ]

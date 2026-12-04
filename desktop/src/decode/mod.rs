@@ -189,7 +189,7 @@ mod tests {
         }
     }
 
-    // Downloads Cisco's library: `cargo test -p iosway-view -- --ignored`.
+    // Downloads Cisco's library: `cargo test -p iosway-agent -- --ignored`.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore]

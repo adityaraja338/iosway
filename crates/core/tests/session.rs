@@ -79,7 +79,7 @@ async fn lost_fires_when_the_agent_closes() {
     let agent = MockAgent::session(|_| {
         SessionPlan::Hello(
             hello(Some(2)),
-            Then::CloseAfter(Duration::from_millis(300), 1001, "agent stopping".into()),
+            Then::CloseAfter(Duration::from_millis(300), 1001, "host stopping".into()),
         )
     })
     .await;
@@ -139,7 +139,7 @@ async fn hold_when_unreachable() {
     .await;
     assert_eq!(
         state,
-        SessionState::Offline(Offline::Unreachable("the agent isn't running".into()))
+        SessionState::Offline(Offline::Unreachable("the host isn't running".into()))
     );
 }
 
@@ -213,7 +213,7 @@ async fn retries_every_second_while_unreachable() {
     .await;
     assert_eq!(
         state,
-        SessionState::Offline(Offline::Unreachable("the agent isn't running".into()))
+        SessionState::Offline(Offline::Unreachable("the host isn't running".into()))
     );
     // An agent starts on that port: the next retry finds it.
     let agent = MockAgent::start_at(port, support::not_found, |_| {

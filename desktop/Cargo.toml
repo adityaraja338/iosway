@@ -1,5 +1,5 @@
 [package]
-name = "iosway-view"
+name = "iosway-agent"
 version.workspace = true
 edition.workspace = true
 description = "Native window for a Mac's iOS Simulator (iosway), on Windows, macOS and Linux"
@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "iosway-view"
+name = "iosway-agent"
 path = "src/main.rs"
 
 [dependencies]

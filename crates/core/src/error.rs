@@ -12,7 +12,7 @@ pub enum Error {
     /// "Not paired with a Mac yet. Run: iosway pair"
     NotPaired,
     /// The agent's port refused or didn't answer (`request` in http.js).
-    /// "Can't reach the Mac agent at {host}:{port} ({code}). Is it running?"
+    /// "Can't reach the Mac host at {host}:{port} ({code}). Is it running?"
     /// `code` is the Node errno name, from [`connect_code`].
     Unreachable {
         host: String,
@@ -145,7 +145,7 @@ pub const NO_PROJECT_FIX: &str =
 pub const RUN_LOST_FIX: &str = "  A native build in progress still finishes and is cached on the Mac. Run the same command again.";
 
 /// The Node errno name for the connect failures that Node reports as
-/// "Can't reach the Mac agent": ECONNREFUSED, EHOSTUNREACH and ETIMEDOUT.
+/// "Can't reach the Mac host": ECONNREFUSED, EHOSTUNREACH and ETIMEDOUT.
 /// A connect timeout from our own timer counts as ETIMEDOUT.
 pub fn connect_code(kind: io::ErrorKind) -> Option<&'static str> {
     match kind {
@@ -160,7 +160,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::NotPaired => f.write_str("Not paired with a Mac yet. Run: iosway pair"),
-            Error::Unreachable { host, port, code } => write!(f, "Can't reach the Mac agent at {host}:{port} ({code}). Is it running?"),
+            Error::Unreachable { host, port, code } => write!(f, "Can't reach the Mac host at {host}:{port} ({code}). Is it running?"),
             Error::Timeout { host, port } => write!(f, "Timed out talking to the Mac at {host}:{port}"),
             Error::Agent { message, .. } => f.write_str(message),
             Error::Protocol(m) | Error::Refused(m) | Error::Usage(m) | Error::Other(m) => f.write_str(m),
@@ -212,7 +212,7 @@ mod tests {
                 code: "ECONNREFUSED"
             }
             .to_string(),
-            "Can't reach the Mac agent at 192.168.1.20:7878 (ECONNREFUSED). Is it running?"
+            "Can't reach the Mac host at 192.168.1.20:7878 (ECONNREFUSED). Is it running?"
         );
         assert_eq!(
             Error::Timeout {
@@ -298,7 +298,7 @@ mod tests {
         let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
         assert_eq!(
             Error::from_connect("mac", 7878, refused).to_string(),
-            "Can't reach the Mac agent at mac:7878 (ECONNREFUSED). Is it running?"
+            "Can't reach the Mac host at mac:7878 (ECONNREFUSED). Is it running?"
         );
         let timed = io::Error::from(io::ErrorKind::TimedOut);
         assert!(Error::from_connect("mac", 1, timed)

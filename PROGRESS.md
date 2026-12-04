@@ -44,6 +44,11 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-12-04: the simulator window is now `iosway-agent`; the Mac side is called the host everywhere
+
+The window binary and crate `iosway-view` (`desktop/`) are now `iosway-agent` (`iosway-agent.exe`), in the client's launcher, installers, packaging, CI and docs; `iosway view` keeps its name, as do the test-only `IOSWAY_VIEW_*` variables. `iosway-agent --version` prints the version without opening a window.
+Everything a person reads from `iosway-host` and the Rust client says "host" for the Mac side (status, doctor, clean, pair, errors, close reasons); wire names (`agentId`, `agent.json`, `MIN_AGENT_PROTOCOL`, check id `agent-version`), `src/agent/` and the LaunchAgent stay.
+
 ### 2026-12-04: 0.11 — AI agents check their own changes (`iosway mcp`)
 
 `iosway mcp` is a stdio MCP server in the client (`crates/cli/src/mcp/`; spec `docs/superpowers/specs/2026-12-04-m5-agent-mcp-design.md`, plan `docs/superpowers/plans/2026-12-04-m5-agent-mcp.md`). Twelve tools: `app_status`, `run_app` (starts Metro when none runs and stops only that one), `reload_app`, `screenshot`, `describe_ui`, `tap`, `type_text`, `scroll`, `swipe`, `press_button`, `wait_for`, `logs`. Failures are tool errors that list what's on screen, and the server keeps serving.

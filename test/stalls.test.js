@@ -22,7 +22,7 @@ test('a blocked event loop is logged with its length and the work in progress', 
   }
   assert.equal(lines.length, 1, lines.join('\n'));
   // A busy loop: the CPU was in use for about the whole gap.
-  assert.match(lines[0], /^the agent was blocked for 0\.[5-9] s \(run step "Launching"\); it used 0\.[4-9] s of CPU meanwhile$/);
+  assert.match(lines[0], /^the host was blocked for 0\.[5-9] s \(run step "Launching"\); it used 0\.[4-9] s of CPU meanwhile$/);
 });
 
 test('short delays and an idle agent log nothing', async () => {

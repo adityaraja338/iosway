@@ -55,7 +55,7 @@ pub fn main(req: Request) {
     // Held for the life of the process; the name is per Windows session. Windows
     // removes it when the holder exits, even if it crashes, so "already exists"
     // always means a live copy: never start a second one.
-    let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\iosway-view")) };
+    let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\iosway-agent")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return forward_to_running(&req);
     }

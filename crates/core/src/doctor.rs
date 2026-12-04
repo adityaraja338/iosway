@@ -119,7 +119,7 @@ pub async fn doctor(
         }
     };
     out.ok(format!(
-        "Agent {} on macOS {} ({})",
+        "Host {} on macOS {} ({})",
         info.version,
         js_opt(&info.macos),
         js_opt(&info.arch)

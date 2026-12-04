@@ -323,7 +323,7 @@ export const CHECKS = [
       what: 'Install CocoaPods',
       // Without Homebrew: the system Ruby's user gems, so no admin password.
       commands: (ctx, result) => (result.data?.brew === false
-        ? [['gem', 'install', '--user-install', 'cocoapods'], { text: "add Ruby's user gem bin folder to the agent's PATH", run: addGemBin }]
+        ? [['gem', 'install', '--user-install', 'cocoapods'], { text: "add Ruby's user gem bin folder to the host's PATH", run: addGemBin }]
         : [['brew', 'install', 'cocoapods']]),
     },
   },
@@ -397,7 +397,7 @@ export const CHECKS = [
   },
   {
     id: 'service',
-    title: 'Agent service',
+    title: 'Host service',
     in: BOTH,
     needs: ['macos'],
     level: 'fail',
@@ -411,7 +411,7 @@ export const CHECKS = [
       if (h && loaded) return { ok: true, detail: `Running on port ${port} (LaunchAgent)`, data };
       if (h) return { ok: false, status: 'warn', detail: `Running on port ${port}, but not as a service, so it won't start at login.`, data };
       if (loaded) return { ok: false, detail: `${AGENT_LABEL} is loaded but nothing answers on port ${port}. See ${LOG_FILE}.`, data };
-      return { ok: false, detail: `The agent is not running (nothing answers on port ${port}).`, data };
+      return { ok: false, detail: `The host is not running (nothing answers on port ${port}).`, data };
     },
     fix: {
       sudo: false,
@@ -425,15 +425,15 @@ export const CHECKS = [
   },
   {
     id: 'agent-version',
-    title: 'Agent version',
+    title: 'Host version',
     in: DOCTOR,
     needs: ['service'],
     level: 'warn',
     async check(ctx) {
       const running = ctx.results.service?.data?.running || (await health())?.version;
-      if (!running) return { ok: false, detail: 'The running agent did not say its version.' };
+      if (!running) return { ok: false, detail: 'The running host did not say its version.' };
       if (running === VERSION) return { ok: true, detail: VERSION };
-      return { ok: false, detail: `The running agent is ${running}, but ${VERSION} is installed.`, data: { running } };
+      return { ok: false, detail: `The running host is ${running}, but ${VERSION} is installed.`, data: { running } };
     },
     manual: 'Restart it: iosway-host install',
   },
@@ -449,7 +449,7 @@ export const CHECKS = [
     async check() {
       const b = readStatus()?.bonjour;
       // An agent older than 0.7 reports nothing; agent-version warns about that.
-      if (!b) return { ok: true, detail: 'Not reported by the running agent' };
+      if (!b) return { ok: true, detail: 'Not reported by the running host' };
       if (b.state === 'registered') return { ok: true, detail: `Advertised as "${b.name}", so PCs on this network find the Mac by itself` };
       if (b.state === 'off') return { ok: true, detail: 'Off (agent.json "bonjour": false or IOSWAY_BONJOUR=0): PCs pair by address' };
       if (b.state === 'starting') return { ok: false, detail: 'Not registered yet: PCs can\'t find this Mac by itself.', data: { state: b.state } };
@@ -493,10 +493,10 @@ export const CHECKS = [
     async check() {
       const fv = await probe('fdesetup', ['status']);
       if (fv && /\bOn\b/.test(fv)) {
-        return { ok: false, detail: 'FileVault is on, so after a restart the Mac waits at the login screen and the agent does not start.', data: { fileVault: true } };
+        return { ok: false, detail: 'FileVault is on, so after a restart the Mac waits at the login screen and the host does not start.', data: { fileVault: true } };
       }
       const user = await probe('defaults', ['read', '/Library/Preferences/com.apple.loginwindow', 'autoLoginUser']);
-      if (!user) return { ok: false, detail: 'Automatic login is off, so after a restart the agent waits until someone logs in.', data: { fileVault: false } };
+      if (!user) return { ok: false, detail: 'Automatic login is off, so after a restart the host waits until someone logs in.', data: { fileVault: false } };
       return { ok: true, detail: `Logs in automatically as ${user}` };
     },
     manual: (ctx, result) => (result.data?.fileVault

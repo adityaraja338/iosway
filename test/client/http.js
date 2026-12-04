@@ -74,7 +74,7 @@ export function agentError(statusCode, data = {}) {
 // A connection error, said the same way for every way of reaching the agent.
 function unreachable(cfg, err) {
   if (err.code === 'ECONNREFUSED' || err.code === 'EHOSTUNREACH' || err.code === 'ETIMEDOUT') {
-    return new Error(`Can't reach the Mac agent at ${cfg.host}:${cfg.port} (${err.code}). Is it running?`);
+    return new Error(`Can't reach the Mac host at ${cfg.host}:${cfg.port} (${err.code}). Is it running?`);
   }
   return err;
 }

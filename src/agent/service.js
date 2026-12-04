@@ -96,7 +96,7 @@ export async function installCmd(args = []) {
     console.error(`The LaunchAgent is at ${file}. Check the log: ${LOG_FILE}`);
     return 1;
   }
-  console.log(color.green('Agent installed and started. It starts again when you log in.'));
+  console.log(color.green('Host installed and started. It starts again when you log in.'));
   console.log(`  LaunchAgent: ${file}`);
   console.log(`  Log:         ${LOG_FILE}`);
   console.log(`\nNext, connect your computer: ${color.cyan('iosway-host pair')}`);
@@ -112,7 +112,7 @@ export async function uninstallCmd(args = []) {
   if (!wasLoaded && !hadFile) {
     console.log(`No iosway LaunchAgent was installed (${file}).`);
   } else {
-    console.log(color.green('Agent stopped and removed.'));
+    console.log(color.green('Host stopped and removed.'));
     if (hadFile) console.log(`  Removed ${file}`);
   }
   return 0;
