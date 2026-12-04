@@ -22,9 +22,9 @@ The Mac only runs the simulator and the occasional native build. Your dev server
 | Piece | Where | What it is |
 |---|---|---|
 | `iosway-host` | `src/agent/` (Node.js) | The host on the Mac: HTTP and WebSocket server on port 7878, sync, builds, the simulator, pairing, the tunnel's Mac side, the live view |
-| `iosway` | `crates/cli/` (Rust) | The client command and its interactive session |
+| `iosway` | `crates/cli/` (Rust) | The client command and the small server plain `iosway` keeps in the terminal |
 | client core | `crates/core/` (Rust) | Pairing, sync, the protocol, the tunnel's client side, checks; shared by the command and the window |
-| `iosway-agent` | `desktop/` (Rust) | The native simulator window, on Windows, macOS and Linux |
+| `iosway-agent` | `desktop/` (Rust) | The window, on Windows, macOS and Linux: the Macs list, pairing, the simulator, Expo noticed. One renderer (winit + wgpu, egui for lists and questions) on every OS |
 
 The wire protocol between them is described in [docs/protocol.md](../protocol.md). Both sides speak protocol 2; when one side is on another protocol, `iosway` says whether to update the Mac or this computer.
 
@@ -34,7 +34,7 @@ The app on the Mac reaches your dev server at `localhost:8081`. The host listens
 
 ## The heartbeat
 
-While a session, a window or a streaming command runs, the two sides exchange a heartbeat every second, so each notices within about 20 seconds when the other is gone. See [Pairing](pairing.md#when-the-connection-drops).
+While a window or a streaming command runs, the two sides exchange a heartbeat every second, so each notices within about 20 seconds when the other is gone. See [Pairing](pairing.md#when-the-connection-drops).
 
 ## The live view
 
@@ -44,4 +44,4 @@ idb_companion handles the differences between Xcode versions itself (it uses the
 
 ## Frameworks
 
-How a project is synced, built and launched comes from a recipe in `src/agent/recipes/`. Expo (`expo.js`) is the first; the session, the window, the tunnel and pairing don't depend on it. Adding a framework means adding a recipe; see [CONTRIBUTING.md](../../CONTRIBUTING.md).
+How a project is synced, built and launched comes from a recipe in `src/agent/recipes/`. Expo (`expo.js`) is the first; the server, the window, the tunnel and pairing don't depend on it. Adding a framework means adding a recipe; see [CONTRIBUTING.md](../../CONTRIBUTING.md).

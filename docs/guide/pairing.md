@@ -1,20 +1,26 @@
 # Pairing
 
-Pairing gives your computer its own key to the Mac. You do it once per computer.
+Pairing gives your computer its own key to the Mac. You do it once per computer and Mac.
 
 On the Mac:
 
 ```bash
-iosway-host pair
+iwh pair
 ```
 
-It shows a 6-digit code. The code works once, for 2 minutes. Then, on your computer:
+It shows a 6-digit code. The code works once, for 2 minutes. Three wrong codes close pairing; run `iwh pair` again for a new code.
+
+## In the window
+
+Run `iosway` on your computer. The window's home screen lists the Macs Bonjour finds under **On this network**. Click **Pair ›** next to yours and type the code. When it's right, the Mac moves to **Paired** and its simulator opens. A wrong code says how many tries are left. If another computer is using the Mac right now, the window says so and offers **Take over**.
+
+## In the terminal
 
 ```bash
 iosway pair
 ```
 
-It looks for Macs on your network with Bonjour, lets you pick one if it finds several, and asks for the code. You can also pass the code on the command line with `--code 482913`. Three wrong codes close pairing; run `iosway-host pair` again for a new code.
+It looks for Macs on your network with Bonjour, lets you pick one if it finds several, and asks for the code. You can also pass the code on the command line with `--code 482913`.
 
 If it finds no Mac, it says how to install the host on the Mac with one line, and how to pair by address instead:
 
@@ -22,22 +28,34 @@ If it finds no Mac, it says how to install the host on the Mac with one line, an
 iosway pair 192.168.1.20
 ```
 
-`iosway-host pair` prints the Mac's address too. Some networks, such as guest or office Wi-Fi, block the multicast that Bonjour uses; pairing by address works on those.
+`iwh pair` prints the Mac's address too. Some networks, such as guest or office Wi-Fi, block the multicast that Bonjour uses; pairing by address works on those (in the terminal only).
 
 There's no token to copy. Each computer gets its own token, and the Mac stores only a hash of it. If the Mac's address changes later, `iosway` finds it again by itself.
+
+## Several Macs
+
+A computer can pair with several Macs and uses one at a time: the one you last paired with or opened in the window. Every command uses that one.
+
+| Command | What it does |
+|---|---|
+| `iosway macs` | List the paired Macs, the one in use first (●) |
+| `iosway macs use Studio` | Use the Mac called Studio from now on |
+| `iosway unpair` | Forget the Mac in use, here and on the Mac |
+| `iosway unpair Studio` | Forget the Mac called Studio |
+
+When two paired Macs have the same name, `iosway macs use` lists each with its address; use the address instead.
 
 ## One computer at a time
 
 The Mac works with one computer at a time, the active one. Another computer paired with a code becomes the active one by itself when the active one isn't connected. If it is connected, `iosway pair` asks whether to take the Mac over (`--force` answers yes), and the other computer is disconnected with a message.
 
-`iosway-host pcs` on the Mac lists the paired computers, and `iosway-host unpair <name>` removes one. On your computer, `iosway unpair` forgets the Mac, there and on the Mac.
+`iwh pcs` on the Mac lists the paired computers, and `iwh unpair <name>` removes one. On your computer, `iosway unpair` forgets the Mac, there and on the Mac.
 
 ## When the connection drops
 
-While `iosway` (the interactive session), `iosway view`, `run ios`, `logs` or `stream-test` runs, your computer and the Mac exchange a heartbeat every second. If either side stops answering (cable pulled, Wi-Fi dropped, the Mac asleep, the host stopped), the other notices within about 20 seconds.
+While a window, `run ios`, `logs` or `stream-test` runs, your computer and the Mac exchange a heartbeat every second. If either side stops answering (cable pulled, Wi-Fi dropped, the Mac asleep, the host stopped), the other notices within about 20 seconds.
 
 - The window dims and says so, then reconnects by itself when the Mac is back.
-- The interactive session says the Mac stopped answering, keeps taking keys, and reconnects by itself.
 - Single commands like `iosway run ios` stop with an error.
 
 The Mac ends anything it was running for your computer, such as live views and log streams, but a native build in progress finishes and is cached.
@@ -48,4 +66,4 @@ The Mac ends anything it was running for your computer, such as live views and l
 iosway doctor
 ```
 
-It runs this computer's checks (pairing, the connection, Metro, the tunnel), then the Mac's own checks, the same ones `iosway-host doctor` runs there. Press `d` in the [interactive session](daily-use.md) for the same thing.
+It runs this computer's checks (pairing, the connection, Metro, the tunnel), then the Mac's own checks, the same ones `iosway-host doctor` runs there. Press `d` in [iosway's terminal](daily-use.md#the-servers-keys) for the same thing.

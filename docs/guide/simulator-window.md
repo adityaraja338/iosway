@@ -6,9 +6,9 @@ iosway view --device "iPhone 16e"
 iosway view --quality sharp
 ```
 
-Or press `v` in the [interactive session](daily-use.md).
+Or type `iosway` (see [Daily use](daily-use.md)), which opens it with a small server in the terminal, or press `v` there for another window. `iosway view` opens it on its own, without the server.
 
-This opens the simulator in its own window on your computer, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, rotation, dark mode, screenshots and screen recording. The window, `iosway-agent`, is a native app on Windows, macOS and Linux, with the same look on each. The client installers include it.
+This opens the simulator in its own window on your computer, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, rotation, dark mode, screenshots and screen recording. The window, `iosway-agent`, is a native app on Windows, macOS and Linux, with the same look on each. The client installers include it. The Macs button in the toolbar goes back to the list of Macs (see [The window](daily-use.md#the-window)).
 
 Each window shows one simulator, and all windows share one connection to the Mac. The terminal isn't needed once a window is open.
 

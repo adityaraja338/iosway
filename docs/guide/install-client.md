@@ -1,6 +1,6 @@
 # Install iosway on your computer
 
-The client, `iosway`, runs on Windows, macOS and Linux. It syncs your project to the Mac, starts builds there, opens the tunnel your app loads JavaScript through, and opens the simulator window.
+The client, `iosway`, runs on Windows, macOS and Linux. It opens the window (find and pair a Mac, the simulator), syncs your project to the Mac, starts builds there, and opens the tunnel your app loads JavaScript through.
 
 It's a single native program: it doesn't need Node.js. Your project's own tools (Metro, Expo, your backend) still need whatever they need, usually Node.js 20 or newer.
 
@@ -44,6 +44,8 @@ A Mac can be a client too: use another Mac's simulator, or the same Mac's (see [
 ## Upgrading
 
 Run the installer again. On Windows it first closes a iosway window started from the install folder, because Windows can't replace a running exe.
+
+Upgrading from 0.13.0 or earlier: pair again once (open `iosway` and pick the Mac, or `iosway pair`). The new version remembers several Macs and doesn't carry the old pairing over.
 
 ## Coming from the Node CLI
 

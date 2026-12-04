@@ -128,8 +128,18 @@ Done when: pairing a new PC takes no typing besides the code, and a fresh Window
 Goal: the app is the product; the CLI is an optional extra.
 Done when: a new user installs one MSI, follows the wizard and runs their app, without a terminal.
 
-- [ ] [gui] Main window with Tauri 2 (Rust + WebView2): Macs (discover, pair, status), projects (pick a folder, Run iOS, build log), devices, settings. Tray icon and start at login.
-- [ ] [gui] Keep the simulator window native (`desktop/`), launched by the app as `iosway-agent.exe`.
+- Replaced 2026-12-04 by the maintainer: the Tauri 2 main window. M4 is now window-first `iosway` in the native window (spec `docs/superpowers/specs/2026-12-04-m4-window-first-iosway-design.md`, plan `docs/superpowers/plans/2026-12-04-m4-window-first-iosway.md`). Tray icon and start at login: not planned.
+- [x] [gui] Plain `iosway`, from any folder, opens the window and keeps a small server in the terminal (keys v i r l d a c ? q). Closing the last window asks Close the window / Stop iosway / Cancel; a window that dies leaves the server with "Window closed. Press v for a new one, q to quit."
+- [x] [gui] Home screen in the window: Paired, On this network, Paired before (Wake, Forget), refreshed every few seconds; a Macs button in the simulator view goes back to it.
+- [x] [gui] Pairing in the window: the code box, wrong code with tries left, "Take over" when another PC uses the Mac.
+- [x] [client] Several paired Macs, one current: `iosway macs`, `macs use <name>`, `unpair [<name>]`. No migration: a PC paired with 0.13.0 or earlier pairs again once.
+- [x] [gui] Keep the simulator window native (`desktop/`, `iosway-agent`); the device menu and its questions use egui.
+- [ ] [gui] Trim egui's built-in fonts: `iosway-agent` grew from 8.6 to 12.3 MB.
+- [ ] [gui] Home screen: show the address when two paired Macs share a name.
+- [ ] [view] The JPEG-fallback footer runs the reason into the status line.
+- [ ] [view] `iosway view` with no device may reopen a same-named device on another runtime.
+- [ ] [host] A per-simulator "in use" count for shutting down a simulator the host booted for a window (today it checks the host-wide busy flag).
+- [ ] [view] Windows: measure the title bar's size instead of the fixed allowance.
 - [ ] [client] `doctor` on a Mac or Linux client says "This PC" and shows a Wake-on-LAN address of 02:00:00:00:00:00 when host and client are the same Mac.
 - [ ] [host] setup marks the iOS runtime and simulator "Waiting for: Xcode components" even when runtimes are installed; the Mac block's Xcode line shows /Applications/Xcode.app when another Xcode is selected.
 - [ ] [client] The Metro firewall hint (`crates/core/src/metro.rs`, `doctor.rs`) gives the Windows PowerShell rule on every OS; on macOS and Linux name the system firewall instead (the Node golden is Windows-only).
@@ -137,7 +147,7 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [gui] First-run wizard: find the Mac, pair with the code, run the checks with a fix button for each, pick the project, first build.
 - [ ] [gui] Build progress by stage (dependencies, prebuild, pods, compile) instead of raw output, explaining that the first build takes several minutes.
 - [ ] [gui] Mac status: versions, Xcode, idb_companion, disk space, connected PC, log tail. Offer missing installs through the agent where no sudo is needed ("idb_companion is missing: Install").
-- [ ] [gui] Dev server status (Metro on 8081 for Expo), with an optional "Start Metro" for the selected project.
+- [x] [gui] Dev server status: the window notices Expo's Metro on 8081–8085 from any folder and asks to run the app; the server runs it. "Start Metro" dropped (the user starts Expo; iosway never stops or restarts it).
 - [ ] [gui] Backend ports to tunnel (`reverse`), as a list.
 - [ ] [gui] "Copy diagnostics": versions, doctor results and recent logs from both machines in one bundle.
 - [ ] [gui] "Quit it" button in the simulator window when Device Hub or Simulator holds the screen. A "Clean up the Mac" button (`iosway-host clean`).

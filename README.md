@@ -37,26 +37,24 @@ app loads JS from your dev server ◀─────────
    curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-client.sh | sh
    ```
 
-3. **Pair**, and type the code the Mac shows:
-
-   ```bash
-   iosway pair
-   ```
-
-4. **Run.** Start your dev server (`npx expo start --dev-client`), then in a second terminal, inside your project:
+3. **Open iosway.** In a terminal, in any folder:
 
    ```bash
    iosway
    ```
 
-   Press `i` to run on iOS, `v` to open the simulator window, `?` for the other keys.
+   A window opens and lists the Macs on your network. Pick yours and type the code the Mac shows (`iwh pair` shows a new one). The simulator opens in the window. The terminal stays open as a small server that prints what iosway does.
+
+4. **Run.** Start your dev server in your project (`npx expo start --dev-client`). The window notices it and asks to run the app on the simulator. Or press `i` in iosway's terminal, `?` for the other keys.
+
+Every step is also a command, if you prefer the terminal: `iosway pair`, `iosway view`, `iosway run ios` (see [Daily use](docs/guide/daily-use.md)).
 
 ## Guide
 
 - [Set up the Mac](docs/guide/install-host.md): requirements, what setup does, updating, Mac commands
 - [Install the client](docs/guide/install-client.md): Windows, macOS and Linux
-- [Pairing](docs/guide/pairing.md): codes, several computers, lost connections, checks
-- [Daily use](docs/guide/daily-use.md): the interactive session, its keys, and every command
+- [Pairing](docs/guide/pairing.md): codes, several Macs, several computers, lost connections, checks
+- [Daily use](docs/guide/daily-use.md): the window and its server, the keys, and every command
 - [The simulator window](docs/guide/simulator-window.md): mouse and keyboard, recording, quality, fallback mode
 - [Your backend and other ports](docs/guide/backend-ports.md): the tunnel, `iosway reverse`, direct mode, one Mac as both sides
 - [Sync and builds](docs/guide/sync.md): what's synced, when it builds
