@@ -13,7 +13,8 @@ const SPEC: &[Opt] = &[value("metro-port")];
 /// Options: `--metro-port <p>` (default 8081); no positionals.
 /// Runs `iosway_core::doctor::doctor` with the current directory, printing
 /// each line as it comes with `out::ok` / `out::bad` / `out::warn` and its
-/// details dim. Exits 0 whatever the checks say (decision Q3). When paired,
+/// details dim. Exits 1 when any line is a failure (✗), else 0, so scripts
+/// and agents can tell (warnings don't count). When paired,
 /// `ensure_ready` runs first, so its notes come before the lines.
 pub async fn run(args: Vec<String>) -> Result<i32> {
     let p = args::parse(&args, SPEC, false)?;
@@ -30,12 +31,16 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     {
         let _ = super::ready(&store).await;
     }
+    let mut failed = false;
     report(&store, opts, &mut |item| match item {
         Item::Head(h) => println!("{h}"),
-        Item::Line(l) => print(l),
+        Item::Line(l) => {
+            failed |= l.level == Level::Bad;
+            print(l)
+        }
     })
     .await?;
-    Ok(0)
+    Ok(i32::from(failed))
 }
 
 /// "This PC": the checks above. Then, when paired and the Mac answers, "The Mac

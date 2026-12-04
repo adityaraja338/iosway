@@ -1815,14 +1815,23 @@ fn transcript_doctor() {
     // Not paired: this PC's line, no Mac block.
     assert_eq!(
         runs[0],
-        "\n[exit 0]\nout| This PC\nout| ✗ Not paired with a Mac yet. Run: iosway pair\n"
+        "\n[exit 1]\nout| This PC\nout| ✗ Not paired with a Mac yet. Run: iosway pair\n"
     );
+    // A ✗ line makes doctor exit 1; warnings don't.
+    for run in &runs {
+        let exit = if run.contains("out| ✗") {
+            "\n[exit 1]\n"
+        } else {
+            "\n[exit 0]\n"
+        };
+        assert!(run.contains(exit), "doctor: {run}");
+    }
     for run in &runs[1..] {
         assert_has(
             "doctor",
             run,
             &[
-                "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
+                "]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
                  out| ✓ Host 0.11.0 on macOS 26.0 (<ARCH>)\n\
                  out| ✓ Protocol 3 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
@@ -2077,7 +2086,7 @@ fn transcript_lost_connection() {
             &format!("$ iosway sync\n{unreachable}"),
             &format!("$ iosway run ios --metro-port {m}\n{unreachable}"),
             // doctor reports it rather than failing, and has no Mac block.
-            "$ iosway doctor\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\nout| ✗ Can't reach the Mac host at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n",
+            "$ iosway doctor\n[exit 1]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\nout| ✗ Can't reach the Mac host at 127.0.0.1:<PORT> (ECONNREFUSED). Is it running?\n",
         ],
     );
     assert!(
