@@ -45,6 +45,7 @@ On this computer (inside your project):
                                     url <link> | location <lat,lon|clear> |
                                     push [payload.json] | screenshot [file.png]
   iosway logs [--all]              Stream the app's native logs from the simulator
+  iosway mcp                       Serve the simulator to an AI agent (MCP over stdio)
   iosway stream-test [--device]    Check the live screen stream without the window
   iosway view [--device <name>]    Open a simulator window on this PC (one device per window).
                                     No device: brings the most recent window forward.

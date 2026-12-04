@@ -11,7 +11,6 @@
 mod args;
 mod cmd;
 mod help;
-#[allow(dead_code)] // Task 6 uses this
 mod mcp;
 mod out;
 mod platform;
@@ -77,6 +76,7 @@ fn dispatch(argv: Vec<String>) -> Result<i32> {
         "sim" => block_on(cmd::sim::run(rest)),
         "logs" => block_on(cmd::logs::run(rest)),
         "view" => block_on(cmd::view::run(rest)),
+        "mcp" => block_on(mcp::run(rest)),
         "stream-test" => block_on(cmd::stream_test::run(rest)),
         "-v" | "--version" => {
             println!("{VERSION}");

@@ -128,16 +128,17 @@ fn keep_lines(r: impl Read + Send + 'static, lines: &Arc<Mutex<Ring>>) -> JoinHa
     })
 }
 
-/// The last [`RING`] lines, numbered from 0 since the start.
+/// The last [`RING`] lines, numbered from 0 since the start (also the
+/// native log buffer in `tools.rs`).
 #[derive(Default)]
-struct Ring {
+pub(super) struct Ring {
     lines: VecDeque<String>,
     /// The number the next line gets.
     next: usize,
 }
 
 impl Ring {
-    fn push(&mut self, line: String) {
+    pub(super) fn push(&mut self, line: String) {
         if self.lines.len() == RING {
             self.lines.pop_front();
         }
@@ -145,7 +146,7 @@ impl Ring {
         self.next += 1;
     }
 
-    fn since(&self, cursor: usize) -> (Vec<String>, usize) {
+    pub(super) fn since(&self, cursor: usize) -> (Vec<String>, usize) {
         let first = self.next - self.lines.len();
         let skip = cursor.saturating_sub(first);
         (self.lines.iter().skip(skip).cloned().collect(), self.next)
