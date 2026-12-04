@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-export const VERSION = '0.10.0';
+export const VERSION = '0.10.1';
 // The agent's protocol range: it serves clients of protocol MIN_CLIENT_PROTOCOL
 // to PROTOCOL, and reports the one it agrees on with each client (see
 // negotiateProtocol). PROTOCOL must match the Rust core's (crates/core/src/version.rs,

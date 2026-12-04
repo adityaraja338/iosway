@@ -44,6 +44,10 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-12-04: 0.10.1 — `iwh`, a short name for the host
+
+`iwh` runs the same as `iosway-host` (a second npm bin for `bin/iosway-host.js`; documented in `docs/guide/install-host.md`). The LaunchAgent runs the script itself, so it isn't affected. v0.10.0 released fine, with `iosway-host` on npm.
+
 ### 2026-11-28: 0.10 — renamed to iosway
 
 "simcast" is taken by an unrelated iOS Simulator streaming product (simcast.dev), so everything is renamed again, and the version is 0.10.0. Nobody else uses the tool, so there is no migration and no aliases: the old names simply stop existing.

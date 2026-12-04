@@ -70,6 +70,6 @@ test('bin/iosway-host.js --version prints the version', () => {
   assert.equal(out.trim(), VERSION);
 });
 
-test('package bins: iosway-host', () => {
-  assert.deepEqual(pkg.bin, { 'iosway-host': 'bin/iosway-host.js' });
+test('package bins: iosway-host and its short name iwh', () => {
+  assert.deepEqual(pkg.bin, { 'iosway-host': 'bin/iosway-host.js', iwh: 'bin/iosway-host.js' });
 });

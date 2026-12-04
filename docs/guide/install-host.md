@@ -29,6 +29,8 @@ iosway-host setup
 iosway-host pair
 ```
 
+`iwh` is a short name for `iosway-host`: `iwh setup`, `iwh pair` and every other command work the same.
+
 ## What setup does
 
 `iosway-host setup` checks:
