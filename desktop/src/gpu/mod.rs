@@ -2,11 +2,12 @@
 // Mac shared by every window, the device list, routing of background events to
 // the right window, and the rules for one device per window. The same rules as
 // win/app.rs; the device menu and the "this window or a new one" question are
-// drawn inside the window instead of being OS popups.
+// drawn inside the window with egui (gpu/ui.rs) instead of being OS popups.
 
 mod chrome;
 mod platform;
 mod render;
+mod ui;
 mod video;
 mod viewer;
 
@@ -370,8 +371,8 @@ impl ApplicationHandler for App {
         }
         #[cfg(debug_assertions)]
         while let Some(step) = self.script.as_ref().and_then(|r| r.try_recv().ok()) {
-            if let Some(v) = self.viewers.first_mut() {
-                v.script(&self.sh, &step);
+            if let (Some(v), Some(gpu)) = (self.viewers.first_mut(), self.gpu.as_mut()) {
+                v.script(&self.sh, gpu, &step);
             }
         }
         self.process_outbox(el);

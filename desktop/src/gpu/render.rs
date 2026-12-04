@@ -1,5 +1,6 @@
 // Draws a window with wgpu: the simulator's picture, then anti-aliased shapes
-// and text on top in two layers (the chrome, then popups). Colours are the
+// and text on top in two layers (the chrome, then tooltips), then egui (the
+// device menu and the question, gpu/ui.rs). Colours are the
 // theme's sRGB values written straight to a non-sRGB surface, so they blend
 // like Direct2D does on Windows and match the Win32 window.
 
@@ -22,7 +23,6 @@ pub enum Font {
     Strong,
     Small,
     Badge,
-    Title,
     // Lucide icons (desktop/assets/lucide-subset.ttf), by size.
     Icon,
     IconSmall,
@@ -35,7 +35,6 @@ impl Font {
             Font::Body | Font::Strong => 13.0,
             Font::Small => 12.0,
             Font::Badge => 10.0,
-            Font::Title => 15.0,
             Font::Icon => 18.0,
             Font::IconSmall => 13.0,
             Font::IconLarge => 44.0,
@@ -44,7 +43,7 @@ impl Font {
     fn weight(self) -> Weight {
         match self {
             Font::Body | Font::Small | Font::Icon | Font::IconSmall | Font::IconLarge => Weight::NORMAL,
-            Font::Strong | Font::Badge | Font::Title => Weight::SEMIBOLD,
+            Font::Strong | Font::Badge => Weight::SEMIBOLD,
         }
     }
 }
@@ -250,6 +249,13 @@ pub struct Gpu {
     pub fonts: Fonts,
 }
 
+// What egui drew this frame.
+pub struct EguiFrame {
+    pub jobs: Vec<egui::ClippedPrimitive>,
+    pub textures: egui::TexturesDelta,
+    pub pixels_per_point: f32,
+}
+
 impl Gpu {
     pub fn new(instance: wgpu::Instance, window: Arc<Window>, rt: &tokio::runtime::Runtime) -> Result<(Gpu, Surface), String> {
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
@@ -317,7 +323,9 @@ impl Gpu {
             layout: &p.shapes_bgl,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
         });
-        Surface { window, surface, config, viewport, atlas, text, globals, shapes_bg, video_globals, picture: None }
+        // One egui renderer per window: each window's egui has its own font texture.
+        let egui = egui_wgpu::Renderer::new(&self.device, format, egui_wgpu::RendererOptions { dithering: false, ..Default::default() });
+        Surface { window, surface, config, viewport, atlas, text, globals, shapes_bg, video_globals, picture: None, egui }
     }
 
     fn pipelines(&self, format: wgpu::TextureFormat) -> Pipelines {
@@ -476,7 +484,17 @@ impl Gpu {
         s.picture = None;
     }
 
-    pub fn render(&mut self, s: &mut Surface, scene: &Scene) {
+    pub fn render(&mut self, s: &mut Surface, scene: &Scene, mut ui: EguiFrame) {
+        // egui's texture changes apply even if this frame isn't drawn; the next one needs them.
+        for (id, deltas) in &ui.textures.set {
+            for d in deltas {
+                s.egui.update_texture(&self.device, &self.queue, *id, d);
+            }
+        }
+        for id in &ui.textures.free {
+            s.egui.free_texture(id);
+        }
+        ui.textures.clear();
         let frame = match s.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -564,6 +582,26 @@ impl Gpu {
                 let _ = s.text[i].render(&s.atlas, &s.viewport, &mut pass);
             }
         }
+        let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [w, h], pixels_per_point: ui.pixels_per_point };
+        let extra = s.egui.update_buffers(&self.device, &self.queue, &mut enc, &ui.jobs, &screen);
+        if !ui.jobs.is_empty() {
+            let mut pass = enc
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                })
+                .forget_lifetime();
+            s.egui.render(&mut pass, &ui.jobs, &screen);
+        }
         let snap = snapshot_path().filter(|_| s.config.usage.contains(wgpu::TextureUsages::COPY_SRC)).map(|p| {
             let row = (w * 4).div_ceil(256) * 256;
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
@@ -574,7 +612,7 @@ impl Gpu {
             );
             (p, buf, row)
         });
-        self.queue.submit(Some(enc.finish()));
+        self.queue.submit(extra.into_iter().chain(Some(enc.finish())));
         if let Some((path, buf, row)) = snap {
             self.write_snapshot(&path, &buf, row, w, h, s.config.format);
         }
@@ -645,6 +683,7 @@ pub struct Surface {
     shapes_bg: wgpu::BindGroup,
     video_globals: wgpu::Buffer,
     picture: Option<Picture>,
+    egui: egui_wgpu::Renderer,
 }
 
 // The bytes of plain #[repr(C)] values (f32s, u32s, Shape), for GPU buffers.

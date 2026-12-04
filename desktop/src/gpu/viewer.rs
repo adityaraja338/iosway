@@ -1,6 +1,7 @@
 // One window: one device, its stream, the toolbar and footer, and the device
-// menu and question drawn inside it. The same behaviour as win/viewer.rs;
-// input on the picture goes through core::input::ViewerState.
+// menu and question (egui, gpu/ui.rs) drawn inside it. The same behaviour as
+// win/viewer.rs; input on the picture goes through core::input::ViewerState.
+// Window events reach egui first; what egui takes never reaches the simulator.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -20,7 +21,8 @@ use crate::core::video::{Stats, Toast, VideoCmd, VideoEvent};
 
 use super::chrome::{self, Hit};
 use super::platform;
-use super::render::{Gpu, Scene, Surface};
+use super::render::{EguiFrame, Gpu, Scene, Surface};
+use super::ui::{self, Answer};
 use super::video::{self, Slot};
 use super::{Choice, Mac, Out, Shared};
 
@@ -37,11 +39,6 @@ struct PickerItem {
     runtime: String,
     booted: bool,
     taken: bool,
-}
-
-struct Menu {
-    scroll: usize,
-    hover: Option<usize>,
 }
 
 pub struct Viewer {
@@ -89,11 +86,12 @@ pub struct Viewer {
     pressed: Option<Hit>,
     on_video: bool,
     mods: Mods,
-    menu: Option<Menu>,
+    // The device menu is open.
+    menu: bool,
     // A device waiting for "this window or a new one".
     pub ask: Option<String>,
     ask_names: (String, String),
-    ask_rects: Vec<(Hit, RectF)>,
+    egui: egui_winit::State,
     pub last_active: SystemTime,
 }
 
@@ -108,6 +106,9 @@ impl Viewer {
         let video_tx = video::spawn(id, window.clone(), slot.clone(), stats.clone(), sh.ui.clone());
         let mut input = ViewerState::new();
         input.scale = scale;
+        let ctx = egui::Context::default();
+        ui::theme(&ctx, theme.dark);
+        let egui = egui_winit::State::new(ctx, egui::ViewportId::ROOT, &window, Some(scale), None, None);
         let mut v = Viewer {
             id,
             window,
@@ -151,10 +152,10 @@ impl Viewer {
             pressed: None,
             on_video: false,
             mods: Mods::default(),
-            menu: None,
+            menu: false,
             ask: None,
             ask_names: Default::default(),
-            ask_rects: Vec::new(),
+            egui,
             last_active: SystemTime::now(),
         };
         #[cfg(windows)]
@@ -285,6 +286,7 @@ impl Viewer {
 
     pub fn apply_theme(&mut self) {
         self.theme = Theme::new(super::is_dark(&self.window));
+        ui::theme(self.egui.egui_ctx(), self.theme.dark);
         #[cfg(windows)]
         platform::title_bar(&self.window, self.theme.bar, self.theme.text);
         self.redraw();
@@ -348,7 +350,7 @@ impl Viewer {
             let secs = at.elapsed().as_secs();
             format!("REC {}:{:02}", secs / 60, secs % 60)
         });
-        let blocked = self.menu.is_some() || self.ask.is_some();
+        let blocked = self.menu || self.ask.is_some();
         chrome::bars(
             &mut sc,
             &mut gpu.fonts,
@@ -359,7 +361,7 @@ impl Viewer {
             &chrome::Bars {
                 picker: (&name, &runtime),
                 hover: if blocked { None } else { self.hover },
-                pressed: if self.menu.is_some() { Some(Hit::Picker) } else { self.pressed },
+                pressed: if self.menu { Some(Hit::Picker) } else { self.pressed },
                 recording,
                 status: &self.status,
                 dot,
@@ -368,20 +370,41 @@ impl Viewer {
             },
         );
         let (picker, buttons) = chrome::toolbar(w, s);
-        if let Some(m) = &self.menu {
-            chrome::menu(&mut sc, &t, s, picker, &self.menu_items(), m.scroll, m.hover, w, h);
-        } else if let Some(hit) = self.hover.filter(|_| self.ask.is_none() && self.pressed.is_none() && self.hover_since.elapsed() >= TOOLTIP_AFTER) {
+        if let Some(hit) = self.hover.filter(|_| !blocked && self.pressed.is_none() && self.hover_since.elapsed() >= TOOLTIP_AFTER) {
             let under = if hit == Hit::Picker { picker } else { chrome::BUTTONS.iter().position(|b| *b == hit).map(|i| buttons[i]).unwrap_or(picker) };
             chrome::tooltip(&mut sc, &mut gpu.fonts, &t, s, &chrome::tooltip_text(hit), under, w);
         }
-        if self.ask.is_some() {
-            let a = chrome::Ask { new: &self.ask_names.1, current: &self.ask_names.0, hover: self.hover };
-            let (_, b, _) = chrome::ask_geometry(&mut gpu.fonts, &a, w, h, s);
-            self.ask_rects = vec![(Hit::AskThis, b[0]), (Hit::AskNew, b[1]), (Hit::AskCancel, b[2])];
-            chrome::ask(&mut sc, &mut gpu.fonts, &t, s, &a, w, h);
+        let (frame, picked, answer) = self.run_egui(egui::Rect::from_min_max(egui::pos2(picker.left / s, picker.top / s), egui::pos2(picker.right / s, picker.bottom / s)));
+        gpu.render(&mut self.surface, &sc, frame);
+        if let Some(udid) = picked {
+            self.pick(sh, udid);
         }
-        gpu.render(&mut self.surface, &sc);
-        let _ = sh;
+        if let Some(a) = answer {
+            self.answer(sh, a);
+        }
+    }
+
+    // One egui frame: the menu under `picker` (in points) and the question, if open.
+    fn run_egui(&mut self, picker: egui::Rect) -> (EguiFrame, Option<String>, Option<Answer>) {
+        let ctx = self.egui.egui_ctx().clone();
+        let input = self.egui.take_egui_input(&self.window);
+        let items = if self.menu { self.menu_items() } else { Vec::new() };
+        let (mut picked, mut answer) = (None, None);
+        let out = ctx.run_pass(input, |ctx| {
+            if self.menu {
+                picked = ui::device_menu(ctx, picker, &items, self.udid.as_deref());
+            }
+            if self.ask.is_some() {
+                answer = ui::ask(ctx, &self.ask_names.0, &self.ask_names.1);
+            }
+        });
+        self.egui.handle_platform_output(&self.window, out.platform_output);
+        // egui asks for another frame while it animates; with nothing open there's nothing to animate.
+        if self.popup() && out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero()) {
+            self.redraw();
+        }
+        let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
+        (EguiFrame { jobs, textures: out.textures_delta, pixels_per_point: out.pixels_per_point }, picked, answer)
     }
 
     pub fn resized(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
@@ -392,10 +415,11 @@ impl Viewer {
 
     // ---- the device menu and the question --------------------------------------
 
-    fn menu_items(&self) -> Vec<chrome::MenuItem> {
+    fn menu_items(&self) -> Vec<ui::MenuItem> {
         self.devices
             .iter()
-            .map(|d| chrome::MenuItem {
+            .map(|d| ui::MenuItem {
+                udid: d.udid.clone(),
                 name: d.name.clone(),
                 note: if d.taken {
                     " · open in another window"
@@ -405,32 +429,36 @@ impl Viewer {
                     ""
                 },
                 runtime: d.runtime.clone(),
-                current: self.udid.as_ref() == Some(&d.udid),
             })
             .collect()
     }
 
-    fn menu_hit(&self, x: f32, y: f32) -> Option<usize> {
-        let m = self.menu.as_ref()?;
-        let (w, h) = self.size();
-        let (picker, _) = chrome::toolbar(w, self.scale);
-        let (_, first, shown) = chrome::menu_geometry(picker, self.devices.len(), w, h, self.scale);
-        if x < first.left || x >= first.right || y < first.top {
-            return None;
+    fn set_menu(&mut self, open: bool) {
+        self.menu = open;
+        self.redraw();
+    }
+
+    // A device picked in the menu.
+    fn pick(&mut self, sh: &Shared, udid: String) {
+        self.set_menu(false);
+        if self.udid.as_ref() != Some(&udid) {
+            sh.out(Out::Choose { win: self.id, udid });
         }
-        let i = ((y - first.top) / first.height()) as usize;
-        (i < shown).then_some(i + m.scroll).filter(|i| *i < self.devices.len())
     }
 
     pub fn open_ask(&mut self, sh: &Shared, udid: String) {
         let new = sh.devices.iter().find(|d| d.udid == udid).map(|d| d.name.clone()).unwrap_or_default();
         self.ask_names = (self.device_name(sh), new);
         self.ask = Some(udid);
-        self.menu = None;
-        self.redraw();
+        self.set_menu(false);
     }
 
-    fn answer(&mut self, sh: &Shared, choice: Choice) {
+    fn answer(&mut self, sh: &Shared, a: Answer) {
+        let choice = match a {
+            Answer::ThisWindow => Choice::ThisWindow,
+            Answer::NewWindow => Choice::NewWindow,
+            Answer::Cancel => Choice::Cancel,
+        };
         if let Some(udid) = self.ask.take() {
             sh.out(Out::Answer { win: self.id, udid, choice });
         }
@@ -782,10 +810,6 @@ impl Viewer {
 
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
         let (w, _) = self.size();
-        if self.ask.is_some() {
-            // The dialog's buttons, from the geometry last drawn (it needs text measuring).
-            return self.ask_rects.iter().find(|(_, r)| r.contains(x, y)).map(|(h, _)| *h);
-        }
         let (picker, buttons) = chrome::toolbar(w, self.scale);
         if picker.contains(x, y) {
             return Some(Hit::Picker);
@@ -795,10 +819,7 @@ impl Viewer {
 
     fn activate(&mut self, sh: &Shared, hit: Hit) {
         match hit {
-            Hit::Picker => {
-                self.menu = Some(Menu { scroll: 0, hover: None });
-                self.redraw();
-            }
+            Hit::Picker => self.set_menu(true),
             Hit::Home => {
                 let mut out = Vec::new();
                 self.input.online = sh.mac == Mac::Online;
@@ -809,23 +830,19 @@ impl Viewer {
             Hit::Dark => self.toggle_appearance(sh),
             Hit::Shot => self.screenshot(sh),
             Hit::Record => self.toggle_recording(sh),
-            Hit::MenuItem(i) => {
-                self.menu = None;
-                if let Some(d) = self.devices.get(i) {
-                    if self.udid.as_ref() != Some(&d.udid) {
-                        sh.out(Out::Choose { win: self.id, udid: d.udid.clone() });
-                    }
-                }
-                self.redraw();
-            }
-            Hit::AskThis => self.answer(sh, Choice::ThisWindow),
-            Hit::AskNew => self.answer(sh, Choice::NewWindow),
-            Hit::AskCancel => self.answer(sh, Choice::Cancel),
         }
     }
 
     // Returns true when the window should close.
     pub fn on_event(&mut self, sh: &Shared, gpu: &mut Gpu, ev: WindowEvent) -> bool {
+        let r = self.egui.on_window_event(&self.window, &ev);
+        // Only the menu and the question are egui's, so nothing to redraw without them.
+        if r.repaint && self.popup() {
+            self.redraw();
+        }
+        if r.consumed {
+            return false;
+        }
         match ev {
             WindowEvent::Resized(size) => self.resized(gpu, size),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -861,15 +878,7 @@ impl Viewer {
                     MouseScrollDelta::LineDelta(x, y) => (-x * 100.0 * s, -y * 100.0 * s),
                     MouseScrollDelta::PixelDelta(p) => (-p.x as f32, -p.y as f32),
                 };
-                if let Some(m) = &mut self.menu {
-                    let rows = self.devices.len();
-                    if dy > 0.0 && m.scroll + 1 < rows {
-                        m.scroll += 1;
-                    } else if dy < 0.0 && m.scroll > 0 {
-                        m.scroll -= 1;
-                    }
-                    self.redraw();
-                } else if self.ask.is_none() {
+                if !self.popup() {
                     let v = self.video_area();
                     let (x, y) = (self.cursor.0 - v.left, self.cursor.1 - v.top);
                     self.feed(sh, InputEvent::Wheel { x, y, dx, dy });
@@ -881,16 +890,14 @@ impl Viewer {
         false
     }
 
+    // The menu or the question is up: pointer and keys are egui's.
+    fn popup(&self) -> bool {
+        self.menu || self.ask.is_some()
+    }
+
     fn pointer_moved(&mut self, sh: &Shared, x: f32, y: f32) {
         self.cursor = (x, y);
-        if self.menu.is_some() {
-            let hover = self.menu_hit(x, y);
-            if let Some(m) = &mut self.menu {
-                if m.hover != hover {
-                    m.hover = hover;
-                    self.redraw();
-                }
-            }
+        if self.popup() {
             return;
         }
         if self.on_video {
@@ -909,20 +916,17 @@ impl Viewer {
     fn mouse(&mut self, sh: &Shared, state: ElementState, button: MouseButton) {
         let (x, y) = self.cursor;
         let down = state == ElementState::Pressed;
-        if self.menu.is_some() {
-            if button == MouseButton::Left && down {
-                match self.menu_hit(x, y) {
-                    Some(i) => self.activate(sh, Hit::MenuItem(i)),
-                    None => {
-                        self.menu = None;
-                        self.redraw();
-                    }
-                }
+        if self.popup() {
+            // A press outside the menu closes it. egui's own "consumed" lags a
+            // frame behind the pointer, so ask egui what's under it now.
+            let s = self.scale;
+            if self.menu && down && self.egui.egui_ctx().layer_id_at(egui::pos2(x / s, y / s)).is_none() {
+                self.set_menu(false);
             }
             return;
         }
         if button == MouseButton::Right {
-            if down && self.ask.is_none() && self.hit(x, y) == Some(Hit::Rotate) {
+            if down && self.hit(x, y) == Some(Hit::Rotate) {
                 self.rotate(sh, "right");
             }
             return;
@@ -932,7 +936,7 @@ impl Viewer {
         }
         if down {
             let hit = self.hit(x, y);
-            if hit.is_some() || self.ask.is_some() {
+            if hit.is_some() {
                 self.pressed = hit;
                 self.redraw();
                 return;
@@ -963,20 +967,10 @@ impl Viewer {
     fn key(&mut self, sh: &Shared, ev: KeyEvent) -> bool {
         let PhysicalKey::Code(code) = ev.physical_key else { return false };
         let down = ev.state == ElementState::Pressed;
-        if self.ask.is_some() {
-            if down {
-                match code {
-                    KeyCode::Escape => self.answer(sh, Choice::Cancel),
-                    KeyCode::Enter | KeyCode::NumpadEnter => self.answer(sh, Choice::NewWindow),
-                    _ => {}
-                }
-            }
-            return false;
-        }
-        if self.menu.is_some() {
-            if down && code == KeyCode::Escape {
-                self.menu = None;
-                self.redraw();
+        if self.popup() {
+            // The question answers its own keys (ui::ask); Escape closes the menu.
+            if self.menu && down && code == KeyCode::Escape {
+                self.set_menu(false);
             }
             return false;
         }
@@ -1117,23 +1111,41 @@ impl Viewer {
         sh.saves.borrow_mut().push(task);
     }
 
-    // Debug builds: IOSWAY_VIEW_SCRIPT drives the same handlers the OS events
-    // do (coordinates in points from the window's top left), for checking the
-    // window where nothing can click it. Steps: move X Y, down, up, tap X Y,
-    // type TEXT, key HID [cmd] [shift] [alt].
+    // Debug builds: IOSWAY_VIEW_SCRIPT drives the window through the same path
+    // the OS events take (egui first; coordinates in points from the window's
+    // top left), for checking the window where nothing can click it. Steps:
+    // move X Y, down, up, tap X Y, type TEXT, key HID [cmd] [shift] [alt];
+    // menu (opens the device menu), pick N (its Nth row, from 1), answer
+    // this|new|cancel (the question), which call what the egui answers call.
     #[cfg(debug_assertions)]
-    pub fn script(&mut self, sh: &Shared, step: &str) {
+    pub fn script(&mut self, sh: &Shared, gpu: &mut Gpu, step: &str) {
         let w: Vec<&str> = step.split_whitespace().collect();
-        let n = |i: usize| w.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) * self.scale;
+        let n = |i: usize| w.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) * self.scale as f64;
+        let device_id = winit::event::DeviceId::dummy();
+        let moved = |x, y| WindowEvent::CursorMoved { device_id, position: PhysicalPosition::new(x, y) };
+        let button = |state| WindowEvent::MouseInput { device_id, state, button: MouseButton::Left };
         match w.first().copied() {
-            Some("move") => self.pointer_moved(sh, n(1), n(2)),
-            Some("down") => self.mouse(sh, ElementState::Pressed, MouseButton::Left),
-            Some("up") => self.mouse(sh, ElementState::Released, MouseButton::Left),
+            Some("move") => _ = self.on_event(sh, gpu, moved(n(1), n(2))),
+            Some("down") => _ = self.on_event(sh, gpu, button(ElementState::Pressed)),
+            Some("up") => _ = self.on_event(sh, gpu, button(ElementState::Released)),
             Some("tap") => {
-                self.pointer_moved(sh, n(1), n(2));
-                self.mouse(sh, ElementState::Pressed, MouseButton::Left);
-                self.mouse(sh, ElementState::Released, MouseButton::Left);
+                for ev in [moved(n(1), n(2)), button(ElementState::Pressed), button(ElementState::Released)] {
+                    self.on_event(sh, gpu, ev);
+                }
             }
+            Some("menu") => self.activate(sh, Hit::Picker),
+            Some("pick") => {
+                let row = w.get(1).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
+                match self.devices.get(row.wrapping_sub(1)).map(|d| d.udid.clone()) {
+                    Some(udid) if self.menu => self.pick(sh, udid),
+                    _ => eprintln!("iosway-agent: script: no menu row {row}"),
+                }
+            }
+            Some("answer") if self.ask.is_some() => match w.get(1).copied() {
+                Some("this") => self.answer(sh, Answer::ThisWindow),
+                Some("new") => self.answer(sh, Answer::NewWindow),
+                _ => self.answer(sh, Answer::Cancel),
+            },
             Some("type") => self.feed(sh, InputEvent::Text(w[1..].join(" "))),
             Some("key") => {
                 let hid = w.get(1).and_then(|v| v.parse().ok()).unwrap_or(0);

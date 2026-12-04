@@ -1,7 +1,7 @@
 // What a window looks like: the same toolbar, footer, phone frame, toasts and
-// colours as the Win32 window (win/viewer.rs, win/video.rs), plus the device
-// menu, the "this window or a new one" question and tooltips, which Windows
-// draws itself there. Icons are Lucide's, from a font cut to the ones used. All sizes are points times `s`.
+// colours as the Win32 window (win/viewer.rs, win/video.rs), plus tooltips,
+// which Windows draws itself there (the device menu and the question are
+// egui, gpu/ui.rs). Icons are Lucide's, from a font cut to the ones used. All sizes are points times `s`.
 
 use crate::core::layout::{Layout, RectF, Rgb, Theme};
 
@@ -24,10 +24,6 @@ pub enum Hit {
     Dark,
     Shot,
     Record,
-    MenuItem(usize),
-    AskThis,
-    AskNew,
-    AskCancel,
 }
 
 pub const BUTTONS: [Hit; 5] = [Hit::Home, Hit::Rotate, Hit::Dark, Hit::Shot, Hit::Record];
@@ -41,7 +37,6 @@ pub fn tooltip_text(h: Hit) -> String {
         Hit::Dark => "Toggle dark mode".into(),
         Hit::Shot => format!("Screenshot ({cmd}S)"),
         Hit::Record => "Record the screen (saved to Downloads)".into(),
-        _ => String::new(),
     }
 }
 
@@ -75,7 +70,6 @@ const SUN_MOON: &str = "\u{E2B2}";
 const CAMERA: &str = "\u{E064}";
 const PHONE: &str = "\u{E163}"; // smartphone
 const CHEVRON_DOWN: &str = "\u{E06D}";
-const CHECK: &str = "\u{E06C}";
 
 // One icon centred on (cx, cy).
 fn glyph(sc: &mut Scene, g: &str, font: Font, cx: f32, cy: f32, size: f32, c: [f32; 4]) {
@@ -282,112 +276,7 @@ fn panel(sc: &mut Scene, f: &mut Fonts, text: &str, font: Font, cx: f32, y: f32,
     sc.para(text, font, RectF::new(r.left + 16.0 * s, r.top + 8.0 * s, tw + 2.0, th + 4.0), rgba(fg, 1.0), Align::Center);
 }
 
-// ---- popups ------------------------------------------------------------------
-
-pub struct MenuItem {
-    pub name: String,
-    pub note: &'static str,
-    pub runtime: String,
-    pub current: bool,
-}
-
-pub const MENU_ROW: f32 = 30.0;
-
-// Where the device menu's rows go: the card, the first row's rect, and how
-// many rows fit.
-pub fn menu_geometry(picker: RectF, rows: usize, w: f32, h: f32, s: f32) -> (RectF, RectF, usize) {
-    let (pad, row) = (6.0 * s, (MENU_ROW * s).round());
-    let width = picker.width().max(300.0 * s).min(w - 16.0 * s);
-    let top = picker.bottom + 6.0 * s;
-    let fit = (((h - top - 12.0 * s - 2.0 * pad) / row).floor() as usize).max(1);
-    let shown = rows.max(1).min(fit);
-    let card = RectF::new(picker.left.min(w - 8.0 * s - width), top, width, shown as f32 * row + 2.0 * pad);
-    (card, RectF::new(card.left + pad, card.top + pad, width - 2.0 * pad, row), shown)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn menu(sc: &mut Scene, t: &Theme, s: f32, picker: RectF, items: &[MenuItem], scroll: usize, hover: Option<usize>, w: f32, h: f32) {
-    sc.layer = 1;
-    let (cardr, first, shown) = menu_geometry(picker, items.len(), w, h, s);
-    card(sc, cardr, 10.0 * s, t, s);
-    if items.is_empty() {
-        sc.text("No simulators on the Mac", Font::Body, first.inflate(-12.0 * s, 0.0), rgba(t.muted, 1.0), Align::Left);
-    }
-    for (i, it) in items.iter().enumerate().skip(scroll).take(shown) {
-        let r = first.offset(0.0, (i - scroll) as f32 * first.height());
-        if hover == Some(i) {
-            sc.round(r, 6.0 * s, rgba(t.accent, 1.0));
-        }
-        let (fg, muted) = if hover == Some(i) { ([1.0; 4], [1.0, 1.0, 1.0, 0.8]) } else { (rgba(t.text, 1.0), rgba(t.muted, 1.0)) };
-        let mid = (r.top + r.bottom) / 2.0;
-        if it.current {
-            glyph(sc, CHECK, Font::IconSmall, r.left + 13.0 * s, mid, 13.0 * s, fg);
-        }
-        let left = r.left + 28.0 * s;
-        let rw = 90.0 * s;
-        sc.text(&it.runtime, Font::Small, RectF { left: r.right - 10.0 * s - rw, top: r.top, right: r.right - 10.0 * s, bottom: r.bottom }, muted, Align::Right);
-        let label = format!("{}{}", it.name, it.note);
-        sc.text(&label, if it.current { Font::Strong } else { Font::Body }, RectF { left, top: r.top, right: r.right - 16.0 * s - rw, bottom: r.bottom }, fg, Align::Left);
-    }
-    sc.layer = 0;
-}
-
-// The question asked when a device is chosen for a window that already shows one.
-pub struct Ask<'a> {
-    pub new: &'a str,
-    pub current: &'a str,
-    pub hover: Option<Hit>,
-}
-
-pub fn ask_geometry(f: &mut Fonts, a: &Ask, w: f32, h: f32, s: f32) -> (RectF, [RectF; 3], f32) {
-    let width = (420.0 * s).min(w - 32.0 * s);
-    let pad = 20.0 * s;
-    let (_, body_h) = f.wrapped(&ask_body(a), Font::Body, width - 2.0 * pad);
-    let title = 22.0 * s;
-    let btn = 52.0 * s;
-    let cancel = 30.0 * s;
-    let height = pad + title + 6.0 * s + body_h + 16.0 * s + 2.0 * btn + 8.0 * s + 16.0 * s + cancel + pad;
-    let card = RectF::new(((w - width) / 2.0).round(), ((h - height) / 2.0).max(8.0 * s).round(), width, height);
-    let y = card.top + pad + title + 6.0 * s + body_h + 16.0 * s;
-    let this = RectF::new(card.left + pad, y, width - 2.0 * pad, btn);
-    let new = this.offset(0.0, btn + 8.0 * s);
-    let cw = 90.0 * s;
-    let cancel_r = RectF::new(card.right - pad - cw, new.bottom + 16.0 * s, cw, cancel);
-    (card, [this, new, cancel_r], body_h)
-}
-
-fn ask_body(a: &Ask) -> String {
-    format!("This window shows {}. Each window shows one simulator.", a.current)
-}
-
-pub fn ask(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, a: &Ask, w: f32, h: f32) {
-    sc.layer = 1;
-    sc.rect(RectF::new(0.0, 0.0, w, h), [0.0, 0.0, 0.0, if t.dark { 0.45 } else { 0.25 }]);
-    let (cardr, [this, new, cancel], body_h) = ask_geometry(f, a, w, h, s);
-    let pad = 20.0 * s;
-    card(sc, cardr, 14.0 * s, t, s);
-    sc.text(&format!("Open {}?", a.new), Font::Title, RectF::new(cardr.left + pad, cardr.top + pad, cardr.width() - 2.0 * pad, 22.0 * s), rgba(t.text, 1.0), Align::Left);
-    sc.para(&ask_body(a), Font::Body, RectF::new(cardr.left + pad, cardr.top + pad + 28.0 * s, cardr.width() - 2.0 * pad, body_h + 4.0), rgba(t.muted, 1.0), Align::Left);
-    let choices = [
-        (Hit::AskThis, this, "Open in this window".to_string(), format!("Shuts down {} on the Mac", a.current)),
-        (Hit::AskNew, new, "Open in a new window".to_string(), format!("{} stays open here", a.current)),
-    ];
-    for (hit, r, line1, line2) in choices {
-        let hot = a.hover == Some(hit);
-        sc.round(r, 10.0 * s, rgba(if hot { t.fill_hover } else { t.fill }, 1.0));
-        if hit == Hit::AskNew {
-            // The default (Return).
-            sc.stroke(r, 10.0 * s, 1.5 * s, rgba(t.accent, 0.9));
-        }
-        let x = r.left + 14.0 * s;
-        sc.text(&line1, Font::Strong, RectF::new(x, r.top + 7.0 * s, r.width() - 28.0 * s, 20.0 * s), rgba(t.accent, 1.0), Align::Left);
-        sc.text(&line2, Font::Small, RectF::new(x, r.top + 26.0 * s, r.width() - 28.0 * s, 18.0 * s), rgba(t.muted, 1.0), Align::Left);
-    }
-    let hot = a.hover == Some(Hit::AskCancel);
-    sc.round(cancel, cancel.height() / 2.0, rgba(if hot { t.fill_hover } else { t.fill }, 1.0));
-    sc.text("Cancel", Font::Body, cancel, rgba(t.text, 1.0), Align::Center);
-    sc.layer = 0;
-}
+// ---- tooltips ----------------------------------------------------------------
 
 pub fn tooltip(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, text: &str, under: RectF, w: f32) {
     sc.layer = 1;

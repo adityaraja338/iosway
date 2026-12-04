@@ -22,6 +22,12 @@ glyphon = "0.12"
 wgpu = "30"
 # Fallback-mode JPEGs, decoded in Rust so no system library is needed.
 zune-jpeg = "0.4"
+# The device menu, the question and later screens (the phone frame and video
+# stay custom-drawn). egui's default fonts until it uses the system's; no
+# clipboard, links or extra wgpu/winit features (the window has its own).
+egui = { version = "0.38", features = ["default_fonts"] }
+egui-winit = { version = "0.38", default-features = false }
+egui-wgpu = { version = "0.38", default-features = false }
 
 # Linux's decoders are loaded at runtime (nothing H.264 is linked).
 [target.'cfg(target_os = "linux")'.dependencies]
