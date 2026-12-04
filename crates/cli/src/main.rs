@@ -11,6 +11,8 @@
 mod args;
 mod cmd;
 mod help;
+#[allow(dead_code)] // Task 6 uses this
+mod mcp;
 mod out;
 mod platform;
 

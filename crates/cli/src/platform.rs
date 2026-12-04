@@ -263,6 +263,130 @@ pub fn kill(pid: u32) -> io::Result<()> {
     }
 }
 
+/// A started process and everything it starts, ended together by [`Tree::kill`]
+/// (`npx.cmd` → `node` on Windows, `npx` → `node` elsewhere): a job object
+/// that ends the tree when closed (also when this process dies) on Windows,
+/// its own process group on Unix.
+pub struct Tree {
+    pub child: std::process::Child,
+    #[cfg(windows)]
+    job: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(not(windows))]
+    ended: bool,
+}
+
+// SAFETY: the job handle is only used through &mut self or on drop.
+#[cfg(windows)]
+unsafe impl Send for Tree {}
+
+/// Starts `cmd` as a [`Tree`].
+#[cfg(windows)]
+pub fn spawn_tree(cmd: &mut Command) -> io::Result<Tree> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    // SAFETY: plain Win32 calls on handles checked and owned here; the struct
+    // is plain data, zeroed then filled.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let set = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if set == 0 {
+            let err = io::Error::last_os_error();
+            CloseHandle(job);
+            return Err(err);
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                CloseHandle(job);
+                return Err(e);
+            }
+        };
+        // ponytail: assigned right after spawn, not CREATE_SUSPENDED; npx.cmd
+        // takes far longer than this to start node.
+        if AssignProcessToJobObject(job, child.as_raw_handle()) == 0 {
+            let err = io::Error::last_os_error();
+            let _ = child.kill();
+            let _ = child.wait();
+            CloseHandle(job);
+            return Err(err);
+        }
+        Ok(Tree { child, job })
+    }
+}
+
+/// Starts `cmd` as a [`Tree`].
+#[cfg(not(windows))]
+pub fn spawn_tree(cmd: &mut Command) -> io::Result<Tree> {
+    use std::os::unix::process::CommandExt;
+    Ok(Tree {
+        child: cmd.process_group(0).spawn()?,
+        ended: false,
+    })
+}
+
+impl Tree {
+    /// Ends the whole tree and waits for the first process.
+    #[cfg(windows)]
+    pub fn kill(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        if !self.job.is_null() {
+            // SAFETY: the handle is open until closed here, once.
+            unsafe {
+                TerminateJobObject(self.job, 1);
+                CloseHandle(self.job);
+            }
+            self.job = std::ptr::null_mut();
+        }
+        let _ = self.child.wait();
+    }
+
+    /// Ends the whole tree and waits for the first process: SIGTERM to the
+    /// group, up to 3 s for the first process to exit, then SIGKILL to
+    /// whatever is left in the group.
+    #[cfg(not(windows))]
+    pub fn kill(&mut self) {
+        if std::mem::replace(&mut self.ended, true) {
+            return;
+        }
+        let group = self.child.id() as libc::pid_t;
+        if self.child.try_wait().ok().flatten().is_none() {
+            // SAFETY: plain signal calls on the group this child leads.
+            unsafe { libc::killpg(group, libc::SIGTERM) };
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while self.child.try_wait().ok().flatten().is_none()
+                && std::time::Instant::now() < until
+            {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+        // SAFETY: as above; an empty group just fails with ESRCH.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
 /// A `Command` for npx: `npx.cmd` on Windows (Rust runs .cmd files through
 /// cmd.exe with safe quoting), `npx` elsewhere. Used by `run android`.
 pub fn npx() -> Command {
