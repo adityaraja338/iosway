@@ -44,6 +44,8 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+2026-12-04: mcp fixes from the Windows check: run_app waits for the JS bundle, the dev-client menu and onboarding sheet no longer cover the app at launch, quieter steps.
+
 ### 2026-12-04: the simulator window is now `iosway-agent`; the Mac side is called the host everywhere
 
 The window binary and crate `iosway-view` (`desktop/`) are now `iosway-agent` (`iosway-agent.exe`), in the client's launcher, installers, packaging, CI and docs; `iosway view` keeps its name, as do the test-only `IOSWAY_VIEW_*` variables. `iosway-agent --version` prints the version without opening a window.

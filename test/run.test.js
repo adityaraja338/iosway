@@ -78,6 +78,16 @@ describe('expo-cng: first run', () => {
     assert.ok(open.at - launch.at >= LAUNCH_SETTLE_MS, `openurl came ${open.at - launch.at} ms after launch`);
   });
 
+  test('turns the dev menu at launch and its onboarding off in the app\'s defaults before launching', () => {
+    const launchAt = first.calls.findIndex((c) => label(c) === 'simctl launch');
+    for (const [key, value] of [['EXDevMenuShowsAtLaunch', 'false'], ['EXDevMenuIsOnboardingFinished', 'true']]) {
+      const at = first.calls.findIndex((c) => c.args.includes(key));
+      assert.ok(at >= 0, `no ${key} write`);
+      assert.deepEqual(first.calls[at].args, ['simctl', 'spawn', IPHONE, 'defaults', 'write', 'com.iosway.test.cng', key, '-bool', value]);
+      assert.ok(at < launchAt, `${key} written after launch`);
+    }
+  });
+
   test('builds the prebuilt workspace for the simulator', () => {
     const xb = first.calls.find((c) => c.cmd === 'xcodebuild');
     const arg = (name) => xb.args[xb.args.indexOf(name) + 1];

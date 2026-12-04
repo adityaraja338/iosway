@@ -61,6 +61,7 @@ Failures come back as tool errors that say what to do next ("No element labelled
 - **Metro you started yourself** is used as is and never stopped. Its output is in your terminal, so `logs` with `metro` can't return it. Metro the server started stops when the agent closes the server.
 - **Expo only**, like `iosway run ios`.
 - Labels come from the accessibility tree: give elements an `accessibilityLabel` or `testID` when their text isn't unique.
+- `describe_ui` lists interactable elements by default (`all: true` for static text too), while `wait_for` with `text` matches any element. `run_app` and `reload_app` wait (up to 90 s) for the JS bundle to load; if it's still loading, the screen comes back with `notReady`.
 - Not in it yet: video recording, push notifications, location, permissions, appearance, erase/reset, files from the app's container, crash reports, the "an agent is controlling this simulator" banner in the window, a read-only mode, and `iosway ui …` commands. Use the matching `iosway sim …` commands yourself meanwhile.
 
 ## Troubleshooting

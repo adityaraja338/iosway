@@ -78,8 +78,18 @@ export const terminate = (udid, bundleId) => run('xcrun', ['simctl', 'terminate'
 export const enableAccessibility = (udid) => run('xcrun', [
   'simctl', 'spawn', udid, 'defaults', 'write', 'com.apple.Accessibility', 'ApplicationAccessibilityEnabled', '-bool', 'true',
 ]);
+// expo-dev-menu (expo-dev-client) covers the app at launch with its menu
+// (EXDevMenuShowsAtLaunch defaults to true on iOS) and, the first time, an
+// onboarding sheet. Both off in the app's defaults (the same route as
+// RCT_jsLocation below), so the app itself is what's on screen.
+export async function quietDevMenu(udid, bundleId) {
+  for (const [key, value] of [['EXDevMenuShowsAtLaunch', 'false'], ['EXDevMenuIsOnboardingFinished', 'true']]) {
+    await run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'write', bundleId, key, '-bool', value]);
+  }
+}
 export async function launch(udid, bundleId) {
   await enableAccessibility(udid);
+  await quietDevMenu(udid, bundleId);
   return runOk('xcrun', ['simctl', 'launch', udid, bundleId]);
 }
 export const openUrl = (udid, url) => runOk('xcrun', ['simctl', 'openurl', udid, url]);

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use iosway_core::metro::{metro_running, reload};
 use iosway_core::sync::{find_project_root, project_id};
@@ -13,7 +14,7 @@ use serde_json::{json, Value};
 
 use super::metro::{MetroState, OwnedMetro, Ring};
 use crate::cmd::ready_with;
-use crate::cmd::run::{run_ios_with, IosOptions, RunLine};
+use crate::cmd::run::{run_ios_with, IosOptions, RunLine, Style};
 
 /// Lines `logs` returns per call; the rest wait for the next call.
 const MAX_LINES: usize = 200;
@@ -23,6 +24,13 @@ const SCREENSHOT_WIDTH: u32 = 400;
 const SETTLE_MS: u64 = 10_000;
 /// Run output lines `run_app` returns.
 const STEPS_SHOWN: usize = 30;
+/// Labels Expo's loading screens start with while the JS bundle loads.
+const LOADING: [&str; 2] = ["Bundling", "Loading from"];
+/// How long `settled_screen` waits for the bundle, looking this often.
+#[cfg(not(test))]
+const BUNDLE_WAIT: (Duration, Duration) = (Duration::from_secs(90), Duration::from_millis(500));
+#[cfg(test)]
+const BUNDLE_WAIT: (Duration, Duration) = (Duration::from_millis(300), Duration::from_millis(20));
 const THEIR_METRO: &str = "Metro was started outside iosway mcp; its output is in that terminal.";
 
 /// The tools as `tools/list` gives them.
@@ -247,14 +255,10 @@ impl Tools {
         } else {
             Value::Null
         };
-        let steps: Vec<&str> = lines[lines.len().saturating_sub(STEPS_SHOWN)..]
-            .iter()
-            .map(|l| l.text.trim())
-            .collect();
         Ok(result(
             json!({
                 "ok": done.ok,
-                "steps": steps,
+                "steps": steps(&lines),
                 "errors": errors,
                 "metro": if ours { "ours" } else { "yours" },
                 "screen": screen,
@@ -310,10 +314,30 @@ impl Tools {
         }
     }
 
-    /// Waits for the UI to settle (up to 10 s), then describes it.
+    /// Waits for the UI to settle (up to 10 s) and the JS bundle to load (up
+    /// to 90 s: the idle wait sees Expo's "Bundling 99%…" as quiet), then
+    /// describes it.
     async fn settled_screen(&self, req: UiDescribe) -> Result<UiScreen> {
         let client = self.screen_client().await?;
         self.settle(&client).await;
+        let (wait, every) = BUNDLE_WAIT;
+        let end = Instant::now() + wait;
+        let all = UiDescribe {
+            all: true,
+            ..UiDescribe::default()
+        };
+        loop {
+            let mut screen = self.screen(&client, all.clone()).await?;
+            let Some(label) = loading_label(&screen) else {
+                break;
+            };
+            if Instant::now() >= end {
+                screen.not_ready =
+                    Some(format!("The JavaScript bundle is still loading ({label})."));
+                return Ok(screen);
+            }
+            tokio::time::sleep(every).await;
+        }
         self.screen(&client, req).await
     }
 
@@ -552,6 +576,27 @@ fn message(e: &Error) -> String {
         .join("\n")
 }
 
+/// The label of an Expo loading screen's text, while one shows.
+fn loading_label(screen: &UiScreen) -> Option<String> {
+    screen
+        .elements
+        .iter()
+        .filter_map(|e| e.label.as_deref())
+        .find(|l| LOADING.iter().any(|p| l.starts_with(p)))
+        .map(str::to_string)
+}
+
+/// The last run lines a person reads as structure (steps, info, results),
+/// without the build output (`Style::Plain`: xcodebuild's excerpts).
+fn steps(lines: &[RunLine]) -> Vec<&str> {
+    let kept: Vec<&str> = lines
+        .iter()
+        .filter(|l| l.style != Style::Plain)
+        .map(|l| l.text.trim())
+        .collect();
+    kept[kept.len().saturating_sub(STEPS_SHOWN)..].to_vec()
+}
+
 fn texts(lines: &[RunLine]) -> String {
     lines
         .iter()
@@ -694,6 +739,78 @@ pub(super) mod tests {
         let r = tools.call("run_app", &json!({})).await.unwrap();
         assert_eq!(r["isError"], true);
         assert!(tools.metro.is_none());
+    }
+
+    /// A protocol 3 Mac whose describe answers `screens(n)` for the nth call.
+    fn bundling(method: &str, path: &str, n: usize, screen: fn(usize) -> Value) -> (u16, Value) {
+        match (method, path) {
+            ("GET", "/health") => (200, json!({ "ok": true, "protocol": 3 })),
+            ("POST", "/ui/idle") => (200, json!({ "ok": true })),
+            ("POST", "/ui/describe") => (200, screen(n)),
+            _ => (404, json!({ "error": "No route" })),
+        }
+    }
+
+    fn loading_screen() -> Value {
+        json!({ "device": "iPhone", "elements": [
+            { "role": "application", "label": "Application" },
+            { "role": "staticText", "label": "Bundling 99%…" },
+        ]})
+    }
+
+    #[tokio::test]
+    async fn settled_screen_waits_for_the_bundle() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn agent(method: &str, path: &str) -> (u16, Value) {
+            let n = if path == "/ui/describe" {
+                CALLS.fetch_add(1, Ordering::SeqCst)
+            } else {
+                0
+            };
+            bundling(method, path, n, |n| match n {
+                0 | 1 => loading_screen(),
+                _ => {
+                    json!({ "device": "iPhone", "elements": [{ "role": "button", "label": "Sign in" }] })
+                }
+            })
+        }
+        let (_home, tools) = paired(mock_agent(agent));
+        let s = tools.settled_screen(UiDescribe::default()).await.unwrap();
+        assert_eq!(s.not_ready, None);
+        assert_eq!(s.elements[0].label.as_deref(), Some("Sign in"));
+    }
+
+    #[tokio::test]
+    async fn settled_screen_says_when_the_bundle_never_loads() {
+        fn agent(method: &str, path: &str) -> (u16, Value) {
+            bundling(method, path, 0, |_| loading_screen())
+        }
+        let (_home, tools) = paired(mock_agent(agent));
+        let s = tools.settled_screen(UiDescribe::default()).await.unwrap();
+        assert_eq!(
+            s.not_ready.as_deref(),
+            Some("The JavaScript bundle is still loading (Bundling 99%…).")
+        );
+    }
+
+    #[test]
+    fn steps_leave_out_build_output() {
+        let lines = vec![
+            RunLine::new(Style::Cyan, "▸ Building with xcodebuild"),
+            RunLine::new(Style::Plain, "    19 | \"Redirect is not allowed…\""),
+            RunLine::new(Style::Plain, "    17 | NSError *error,"),
+            RunLine::new(Style::Dim, "  iPhone 17 Pro"),
+            RunLine::new(Style::Green, "✓ Running on the simulator (3.0s)."),
+        ];
+        assert_eq!(
+            steps(&lines),
+            [
+                "▸ Building with xcodebuild",
+                "iPhone 17 Pro",
+                "✓ Running on the simulator (3.0s)."
+            ]
+        );
     }
 
     #[test]
