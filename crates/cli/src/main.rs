@@ -66,6 +66,7 @@ fn dispatch(argv: Vec<String>) -> Result<i32> {
     match cmd.as_str() {
         "pair" => block_on(cmd::pair::run(rest)),
         "unpair" => block_on(cmd::unpair::run(rest)),
+        "macs" => block_on(cmd::macs::run(rest)),
         "reverse" => block_on(cmd::reverse::run(rest)),
         "tunnel" => block_on(cmd::tunnel::run(rest)),
         "wake" => block_on(cmd::wake::run(rest)),

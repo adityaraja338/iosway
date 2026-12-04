@@ -244,6 +244,11 @@ async fn with_code(
         let err = match pairing::pair_with_code(store, req).await {
             Ok(outcome) => {
                 print(&outcome);
+                if store.macs().len() > 1 {
+                    if let Some(cfg) = store.load() {
+                        println!("{}", super::macs::now_using(&cfg));
+                    }
+                }
                 return Ok(0);
             }
             Err(e) => e,

@@ -23,7 +23,9 @@ On this computer (inside your project):
   iosway pair <mac-ip>             The same, for the Mac at this address
       --code <digits>               Give the code here instead of typing it
       --force                       Take the Mac over even if another PC is using it
-  iosway unpair                    Forget the Mac, on this PC and on the Mac
+  iosway macs                      List the paired Macs (● the one in use)
+  iosway macs use <name>           Use this Mac from now on
+  iosway unpair [<name>]           Forget the Mac in use (or this one), on this PC and on the Mac
   iosway doctor                    Check the Mac, Metro and the network
   iosway devices                   List iOS simulators on the Mac
   iosway sync                      Copy changed project files to the Mac

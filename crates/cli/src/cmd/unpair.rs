@@ -1,20 +1,35 @@
-//! `iosway unpair`: `pairing::unpair` (`DELETE /pair`, then this PC forgets
-//! the Mac), then the tunnel helper is stopped. Prints "Unpaired from
+//! `iosway unpair [<name>]`: `pairing::unpair` of the current Mac, or the one
+//! called `<name>` (`DELETE /pair`, then this PC forgets the Mac); when that
+//! was the current Mac, the tunnel helper is stopped. Prints "Unpaired from
 //! {macName}. Run iosway pair to pair again." or, when the Mac couldn't be
 //! reached, "Forgot {macName} on this PC; the Mac still lists it
 //! (iosway-host unpair on the Mac removes it)."
 
+use iosway_core::config::key;
 use iosway_core::pairing::{self, Unpaired};
-use iosway_core::{ConfigStore, Result};
+use iosway_core::{ConfigStore, Error, Result};
 
 use crate::args;
 use crate::out;
 
 pub async fn run(args: Vec<String>) -> Result<i32> {
-    args::parse(&args, &[], false)?;
+    let p = args::parse(&args, &[], true)?;
+    let name = match p.positionals.as_slice() {
+        [] => None,
+        [name] => Some(name.as_str()),
+        _ => return Err(Error::Usage("Usage: iosway unpair [<name>]".into())),
+    };
     let store = ConfigStore::from_env();
-    let done = pairing::unpair(&store, None).await?;
-    super::tunnel::stop_helper(&store).await?;
+    // The tunnel helper serves the current Mac only.
+    let current = name.is_none_or(|n| {
+        store
+            .find_mac(n)
+            .is_ok_and(|c| store.current_key() == Some(key(&c)))
+    });
+    let done = pairing::unpair(&store, name).await?;
+    if current {
+        super::tunnel::stop_helper(&store).await?;
+    }
     println!("{}", message(&done));
     Ok(0)
 }

@@ -6,6 +6,7 @@
 pub mod devices;
 pub mod doctor;
 pub mod logs;
+pub mod macs;
 pub mod pair;
 pub mod reverse;
 pub mod run;

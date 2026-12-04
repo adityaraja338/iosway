@@ -505,8 +505,9 @@ fn agent_command(repo: &Path, tmp: &Path, args: &[&str]) -> Command {
 impl TestAgent {
     /// Starts an agent. `env` adds to (or overrides) its environment; without
     /// `IOSWAY_TUNNEL_PORT_OFFSET` there, it gets an offset that puts Metro's
-    /// 8081 on a free port.
-    fn start(repo: &Path, env: &[(&str, &str)]) -> TestAgent {
+    /// 8081 on a free port. The Mac is called `name` (the fake scutil's
+    /// `computerName`; "Test Mac" by default).
+    fn start_named(repo: &Path, env: &[(&str, &str)], name: &str) -> TestAgent {
         let tmp = tempfile::Builder::new()
             .prefix("iosway-e2e-")
             .tempdir()
@@ -514,6 +515,10 @@ impl TestAgent {
             .keep();
         let home = tmp.join("home");
         fs::create_dir_all(&home).unwrap();
+        if name != "Test Mac" {
+            let state = serde_json::json!({ "computerName": name });
+            fs::write(tmp.join("fake-state.json"), state.to_string()).unwrap();
+        }
         let mut cmd = agent_command(repo, &tmp, &["serve", "--port", "0"]);
         let offset = match env.iter().find(|(k, _)| *k == "IOSWAY_TUNNEL_PORT_OFFSET") {
             Some((_, v)) => v.parse().unwrap(),
@@ -551,11 +556,10 @@ impl TestAgent {
             .unwrap();
         let end = Instant::now() + Duration::from_secs(20);
         // Until the fake scutil answers, the agent calls itself by this
-        // machine's host name; wait for "Test Mac".
-        while !http_get(agent.port, "/health")
-            .is_some_and(|r| r.contains("\"macName\":\"Test Mac\""))
-        {
-            assert!(Instant::now() < end, "/health never said Test Mac");
+        // machine's host name; wait for `name`.
+        let said = format!("\"macName\":\"{name}\"");
+        while !http_get(agent.port, "/health").is_some_and(|r| r.contains(&said)) {
+            assert!(Instant::now() < end, "/health never said {name}");
             thread::sleep(Duration::from_millis(50));
         }
         agent
@@ -649,9 +653,14 @@ impl World {
     }
 
     fn with_env(repo: &Path, env: &[(&str, &str)]) -> World {
+        World::named(repo, env, "Test Mac")
+    }
+
+    /// A world whose Mac is called `name`.
+    fn named(repo: &Path, env: &[(&str, &str)], name: &str) -> World {
         World {
             repo: repo.to_path_buf(),
-            agent: TestAgent::start(repo, env),
+            agent: TestAgent::start_named(repo, env, name),
             projects: Mutex::new(Vec::new()),
         }
     }
@@ -2876,4 +2885,100 @@ fn normalisers() {
         mask_digits_on("a 1\nb 2 (12.5). 3x4\n", "b"),
         "a 1\nb # (#). #x#\n"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Several Macs (`macs`, `macs use`, `unpair <name>`)
+// ---------------------------------------------------------------------------
+
+/// Two Macs, "Studio" then "Mac mini", paired from one PC (in `studio`'s
+/// folder), so "Mac mini" is current.
+fn two_macs(repo: &Path) -> (World, World, PathBuf) {
+    let studio = World::named(repo, &[], "Studio");
+    let mini = World::named(repo, &[], "Mac mini");
+    let pc = studio.pc("pc");
+    let out = studio.pair(&pc, &[]);
+    assert!(!out.stdout.contains("Now using"), "{}", out.stdout);
+    let out = mini.pair(&pc, &[]);
+    assert!(
+        out.stdout.ends_with("Now using Mac mini.\n"),
+        "{}",
+        out.stdout
+    );
+    (studio, mini, pc)
+}
+
+#[test]
+fn macs_lists_current_first() {
+    let Some(repo) = ready() else { return };
+    let (studio, mini, pc) = two_macs(&repo);
+    let here = studio.outside();
+    let out = studio.run(&studio.pc("none"), &here, &["macs"]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(out.stdout, "No Macs paired yet. Run iosway pair.\n");
+    let out = studio.run(&pc, &here, &["macs"]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(
+        strip_ansi(&out.stdout),
+        format!(
+            "● Mac mini  127.0.0.1:{}\n○ Studio    127.0.0.1:{}\n",
+            mini.agent.port, studio.agent.port
+        )
+    );
+}
+
+#[test]
+fn macs_use_switches_and_devices_uses_it() {
+    let Some(repo) = ready() else { return };
+    let (studio, mini, pc) = two_macs(&repo);
+    let here = studio.outside();
+    let out = studio.run(&pc, &here, &["macs", "use", "studio"]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(strip_ansi(&out.stdout), "Now using Studio.\n");
+    // With Mac mini gone, `devices` still works: it asks Studio.
+    mini.agent.kill();
+    let out = studio.run(&pc, &here, &["devices"]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(out.stdout.contains("iPhone 17 Pro"), "{}", out.stdout);
+}
+
+#[test]
+fn macs_use_unknown_name_is_exit_1() {
+    let Some(repo) = ready() else { return };
+    let (studio, _mini, pc) = two_macs(&repo);
+    let out = studio.run(&pc, &studio.outside(), &["macs", "use", "Laptop"]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.starts_with("✗ No paired Mac called Laptop."),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(current_mac(&pc)["macName"], "Mac mini");
+}
+
+#[test]
+fn unpair_by_name_keeps_the_other() {
+    let Some(repo) = ready() else { return };
+    let (studio, mini, pc) = two_macs(&repo);
+    let here = studio.outside();
+    let out = studio.run(&pc, &here, &["unpair", "Studio"]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(
+        strip_ansi(&out.stdout),
+        "Unpaired from Studio. Run iosway pair to pair again.\n"
+    );
+    let cfg = read_json(&pc.join("config.json"));
+    let macs = cfg["macs"].as_array().unwrap();
+    assert_eq!(macs.len(), 1, "{cfg}");
+    assert_eq!(current_mac(&pc)["macName"], "Mac mini");
+    let out = studio.run(&pc, &here, &["devices"]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    // No name: the current one, as before.
+    let out = studio.run(&pc, &here, &["unpair"]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(
+        strip_ansi(&out.stdout),
+        "Unpaired from Mac mini. Run iosway pair to pair again.\n"
+    );
+    drop(mini);
 }

@@ -60,7 +60,9 @@ Everything the keys do is also a command, for scripts or when you prefer them:
 | `iosway reverse 3000` | Make `localhost:3000` on the Mac reach port 3000 on this computer (see [Your backend](backend-ports.md)) |
 | `iosway tunnel` | Show the tunnel to the Mac and its ports (`iosway tunnel stop` ends it) |
 | `iosway wake` | Wake the Mac with Wake-on-LAN |
-| `iosway unpair` | Forget the Mac, here and on the Mac |
+| `iosway macs` | List the paired Macs, the one in use first (●) |
+| `iosway macs use Studio` | Use the Mac called Studio from now on |
+| `iosway unpair` | Forget the Mac in use, here and on the Mac (`iosway unpair Studio` forgets that one) |
 | `iosway devices` | List simulators on the Mac |
 | `iosway sim dark` / `light` | Switch appearance |
 | `iosway sim url myapp://profile/42` | Open a deep link |
