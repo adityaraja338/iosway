@@ -415,7 +415,7 @@ export const CHECKS = [
     },
     fix: {
       sudo: false,
-      what: 'Start the agent at login (the LaunchAgent)',
+      what: 'Start the host at login (the LaunchAgent)',
       settleMs: 15000, // the agent takes a moment to answer /health
       // install writes the plist and (re)loads it:
       // also the cure for a loaded job that exited because another agent held the port.

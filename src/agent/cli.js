@@ -26,8 +26,8 @@ Getting started:
   doctor                     Check everything, change nothing
 
 Running the host:
-  serve [--port N]           Run the agent in this terminal (the LaunchAgent runs it for you)
-  install [--port N]         Run the agent at login, as a LaunchAgent (setup does this)
+  serve [--port N]           Run the host in this terminal (the LaunchAgent runs it for you)
+  install [--port N]         Run the host at login, as a LaunchAgent (setup does this)
   uninstall                  Remove that LaunchAgent
   logs [-f] [-n N]           Show the host's log (-f keeps following it)
 
@@ -43,7 +43,7 @@ Options:
   --help                     Show this help
   --version                  Print the version
 
-setup starts the agent at login as a LaunchAgent (com.iosway.host).
+setup starts the host at login as a LaunchAgent (com.iosway.host).
 Log: ${LOG_FILE}
 `;
 
@@ -565,7 +565,7 @@ async function logsCmd(args) {
       fs.closeSync(fd);
     }
   } else if (!values.follow) {
-    console.error(`No log yet at ${LOG_FILE}. The agent writes it when its LaunchAgent runs it (iosway-host setup).`);
+    console.error(`No log yet at ${LOG_FILE}. The host writes it when its LaunchAgent runs it (iosway-host setup).`);
     return 1;
   }
   if (!values.follow) return 0;

@@ -458,9 +458,13 @@ jobs:
     env:
       IOSWAY_PORT: '7878'
       CI: '1'
+      # The runner's whole VM stalls for 20-45 s (no CPU used) while the
+      # simulator boots, longer than the 20 s heartbeat, so the client gave
+      # up mid-run. Both sides read this; real Macs keep 20 s.
+      IOSWAY_HEARTBEAT_TIMEOUT_MS: '120000'
     steps:
       # The runner context isn't available in job-level env, so set these here.
-      - name: Temp folders for the agent, the client and the app
+      - name: Temp folders for the host, the client and the app
         run: |
           echo "IOSWAY_HOME=$RUNNER_TEMP/iosway-host" >> "$GITHUB_ENV"
           echo "IOSWAY_CLIENT_HOME=$RUNNER_TEMP/iosway-client" >> "$GITHUB_ENV"
