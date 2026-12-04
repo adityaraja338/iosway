@@ -25,8 +25,6 @@ use std::time::Duration;
 use iosway_core::session::{Session, SessionState};
 use iosway_core::{Config, ConfigStore, Error, Result};
 
-use crate::out;
-
 /// A port option as Node reads it with `Number(value || default)`: missing or
 /// empty gives `default`; surrounding whitespace is fine. Where Node would go on
 /// with NaN (or a port out of range) and fail later, this is a usage error.
@@ -45,8 +43,13 @@ pub(crate) fn port_arg(value: Option<&str>, name: &str, default: u16) -> Result<
 /// instead of `store.require()`: it re-finds a moved Mac, wakes a sleeping one
 /// and rotates this PC's token when due. Its notes are printed dim.
 pub(crate) async fn ready(store: &ConfigStore) -> Result<Config> {
+    ready_with(store, &mut run::print).await
+}
+
+/// [`ready`] with its notes sent to `sink`.
+pub(crate) async fn ready_with(store: &ConfigStore, sink: &mut run::Sink<'_>) -> Result<Config> {
     iosway_core::pairing::ensure_ready(store, |note| {
-        println!("{}", out::dim(note.message()));
+        sink(run::RunLine::new(run::Style::Dim, note.message()));
     })
     .await
 }
@@ -81,33 +84,54 @@ pub(crate) async fn while_connected<T, F>(
 where
     F: Future<Output = Result<T>>,
 {
-    let report = |state: SessionState| {
-        let msg = state
-            .node_message(&cfg.host, cfg.port, true)
-            .unwrap_or_default();
-        println!("{}", out::red(format!("\n✗ {msg}")));
-        if let Some(hint) = hint {
-            println!("{}", out::dim(format!("  {hint}")));
+    match until_lost(session, work).await? {
+        Ok(t) => Ok(Some(t)),
+        Err(state) => {
+            lost_lines(state, cfg, hint)
+                .into_iter()
+                .for_each(run::print);
+            Ok(None)
         }
-    };
+    }
+}
+
+/// [`while_connected`] without the printing: `work`'s result, or `Err` with
+/// the session's state when the Mac was lost first.
+pub(crate) async fn until_lost<T, F>(
+    session: &Session,
+    work: F,
+) -> Result<std::result::Result<T, SessionState>>
+where
+    F: Future<Output = Result<T>>,
+{
     tokio::select! {
         r = work => match r {
             Err(e) if is_connection_error(&e) => {
                 match tokio::time::timeout(LOSS_GRACE, session.lost()).await {
-                    Ok(state) => {
-                        report(state);
-                        Ok(None)
-                    }
+                    Ok(state) => Ok(Err(state)),
                     Err(_) => Err(e),
                 }
             }
-            r => r.map(Some),
+            r => r.map(Ok),
         },
-        state = session.lost() => {
-            report(state);
-            Ok(None)
-        }
+        state = session.lost() => Ok(Err(state)),
     }
+}
+
+/// What [`while_connected`] says on a loss: red "\n✗ {msg}", then dim "  {hint}".
+pub(crate) fn lost_lines(
+    state: SessionState,
+    cfg: &Config,
+    hint: Option<&str>,
+) -> Vec<run::RunLine> {
+    let msg = state
+        .node_message(&cfg.host, cfg.port, true)
+        .unwrap_or_default();
+    let mut lines = vec![run::RunLine::new(run::Style::Red, format!("\n✗ {msg}"))];
+    if let Some(hint) = hint {
+        lines.push(run::RunLine::new(run::Style::Dim, format!("  {hint}")));
+    }
+    lines
 }
 
 /// Errors that can come from a broken connection, rather than from the agent

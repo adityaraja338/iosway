@@ -67,19 +67,24 @@ pub async fn metro_running(port: u16) -> bool {
 /// when its package.json lists `expo-dev-client` in dependencies or
 /// devDependencies, else `npx expo start` (also without a project).
 pub fn expo_start_command(root: Option<&std::path::Path>) -> &'static str {
-    let dev_client = root
-        .and_then(|r| std::fs::read(r.join("package.json")).ok())
+    if root.is_some_and(has_dev_client) {
+        "npx expo start --dev-client"
+    } else {
+        "npx expo start"
+    }
+}
+
+/// Whether the project at `root` lists `expo-dev-client` in its package.json
+/// dependencies or devDependencies (so Metro starts with `--dev-client`).
+pub fn has_dev_client(root: &std::path::Path) -> bool {
+    std::fs::read(root.join("package.json"))
+        .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .is_some_and(|pkg| {
             ["dependencies", "devDependencies"]
                 .iter()
                 .any(|k| pkg[k].get("expo-dev-client").is_some())
-        });
-    if dev_client {
-        "npx expo start --dev-client"
-    } else {
-        "npx expo start"
-    }
+        })
 }
 
 /// `http://<host>:<port>`, the `devServerUrl` sent to `/run`.

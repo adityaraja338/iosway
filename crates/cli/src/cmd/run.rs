@@ -156,22 +156,59 @@ async fn android(root: &Path, rest: &[String]) -> Result<i32> {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct IosOptions {
-    device: Option<String>,
-    rebuild: bool,
-    clean: bool,
-    metro_port: u16,
-    metro_host: Option<String>,
-    verbose: bool,
-    skip_sync: bool,
-    show_mac: bool,
+pub(crate) struct IosOptions {
+    pub device: Option<String>,
+    pub rebuild: bool,
+    pub clean: bool,
+    pub metro_port: u16,
+    pub metro_host: Option<String>,
+    pub verbose: bool,
+    pub skip_sync: bool,
+    pub show_mac: bool,
     /// `--direct` (also `--metro-host` and `IOSWAY_NETWORK=direct`).
-    direct: bool,
+    pub direct: bool,
+}
+
+/// Where `run ios` output goes: a terminal ([`print`]) or `iosway mcp`.
+pub(crate) type Sink<'a> = dyn FnMut(RunLine) + Send + 'a;
+
+/// One line of `run ios` output and how it's coloured.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RunLine {
+    pub style: Style,
+    pub text: String,
+}
+
+impl RunLine {
+    pub(crate) fn new(style: Style, text: impl Into<String>) -> Self {
+        RunLine {
+            style,
+            text: text.into(),
+        }
+    }
+}
+
+/// The terminal sink: the line, coloured, on stdout.
+pub(crate) fn print(line: RunLine) {
+    println!("{}", line.style.paint(line.text));
 }
 
 async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
+    Ok(match run_ios_with(root, opts, &mut print).await? {
+        Some((done, _)) if done.ok => 0,
+        _ => 1,
+    })
+}
+
+/// `run ios` with every line it would print sent to `sink` instead. None when
+/// the Mac was lost on the way (said in the sink, as `while_connected` does).
+pub(crate) async fn run_ios_with(
+    root: &Path,
+    opts: IosOptions,
+    sink: &mut Sink<'_>,
+) -> Result<Option<(RunDone, Recent)>> {
     let store = ConfigStore::from_env();
-    let cfg = super::ready(&store).await?;
+    let cfg = super::ready_with(&store, sink).await?;
     // A Mac that doesn't answer fails here, before any Metro warning, as in
     // Node (whose first request fails before it looks at Metro).
     let health = Client::new(cfg.clone())
@@ -180,37 +217,41 @@ async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
         .await?;
     let metro_up = metro::metro_running(opts.metro_port).await;
     if !metro_up {
-        println!(
-            "{}",
-            out::yellow(format!(
+        sink(RunLine::new(
+            Style::Yellow,
+            format!(
                 "! Metro isn't running on port {}. Start it in another terminal: {}",
                 opts.metro_port,
                 metro::expo_start_command(Some(root))
-            ))
-        );
+            ),
+        ));
     }
     let tunneled = if wants_direct(&opts, direct_from_env()) {
         None
     } else {
-        tunnel_url(&store, &cfg, &health, opts.metro_port).await?
+        tunnel_url(&store, &cfg, &health, opts.metro_port, sink).await?
     };
     let metro_url = match tunneled {
         Some(url) => url,
-        None => direct_url(&cfg, &opts, metro_up).await?,
+        None => direct_url(&cfg, &opts, metro_up, sink).await?,
     };
 
     let mut session = Session::hold(&cfg).await?;
-    let work = build(&cfg, &store, root, &opts, metro_url);
-    let Some((done, recent)) =
-        super::while_connected(&session, &cfg, Some(LOST_HINT), work).await?
-    else {
-        return Ok(1);
+    let work = build(&cfg, &store, root, &opts, metro_url, sink);
+    let (done, recent) = match super::until_lost(&session, work).await? {
+        Ok(r) => r,
+        Err(state) => {
+            super::lost_lines(state, &cfg, Some(LOST_HINT))
+                .into_iter()
+                .for_each(&mut *sink);
+            return Ok(None);
+        }
     };
     session.close();
     for (style, line) in result_lines(&done, &recent, opts.verbose) {
-        println!("{}", style.paint(line));
+        sink(RunLine::new(style, line));
     }
-    Ok(if done.ok { 0 } else { 1 })
+    Ok(Some((done, recent)))
 }
 
 /// Whether the command line or `IOSWAY_NETWORK` (`env`, from
@@ -229,6 +270,7 @@ async fn tunnel_url(
     cfg: &Config,
     health: &Health,
     port: u16,
+    sink: &mut Sink<'_>,
 ) -> Result<Option<String>> {
     let agent_id = cfg
         .agent_id
@@ -236,7 +278,7 @@ async fn tunnel_url(
         .or(health.agent_id.clone())
         .filter(|id| !id.is_empty());
     let Some(agent_id) = agent_id else {
-        not_up("the Mac didn't say who it is");
+        sink(not_up("the Mac didn't say who it is"));
         return Ok(None);
     };
     let spec = PortSpec {
@@ -248,24 +290,22 @@ async fn tunnel_url(
     let wait = match super::tunnel::ensure_helper(store) {
         Ok(h) => (h, super::tunnel::wait_for_port(store, cfg, h, port).await),
         Err(e) => {
-            not_up(&e.to_string());
+            sink(not_up(&e.to_string()));
             return Ok(None);
         }
     };
     match wait {
         (h, PortWait::Listening(p)) => {
             let mac_port = if p.mac_port != 0 { p.mac_port } else { port };
-            println!(
-                "{}",
-                out::dim(format!(
-                    "  Metro tunnel: localhost:{mac_port} on the Mac → port {port} on this PC"
-                ))
-            );
+            sink(RunLine::new(
+                Style::Dim,
+                format!("  Metro tunnel: localhost:{mac_port} on the Mac → port {port} on this PC"),
+            ));
             if h.started {
-                println!(
-                    "{}",
-                    out::dim("  (runs in the background; iosway tunnel stop ends it)")
-                );
+                sink(RunLine::new(
+                    Style::Dim,
+                    "  (runs in the background; iosway tunnel stop ends it)",
+                ));
             }
             Ok(Some(metro::tunnel_url(mac_port)))
         }
@@ -278,20 +318,18 @@ async fn tunnel_url(
             )))
         }
         (_, PortWait::TimedOut(why)) => {
-            not_up(&why);
+            sink(not_up(&why));
             Ok(None)
         }
     }
 }
 
 /// "! The tunnel didn't come up ({detail}); using the direct connection this time."
-fn not_up(why: &str) {
-    println!(
-        "{}",
-        out::yellow(format!(
-            "! The tunnel didn't come up ({why}); using the direct connection this time."
-        ))
-    );
+fn not_up(why: &str) -> RunLine {
+    RunLine::new(
+        Style::Yellow,
+        format!("! The tunnel didn't come up ({why}); using the direct connection this time."),
+    )
 }
 
 /// The error when the Mac can't listen on the Metro port.
@@ -306,7 +344,12 @@ fn busy_port(port: u16, error: &str) -> String {
 /// Metro directly: `--metro-host`, else the PC address the Mac reaches Metro on
 /// (`metro::direct_host`, which checks through the Mac when Metro runs; its
 /// problem is printed yellow), else the route to the Mac.
-async fn direct_url(cfg: &Config, opts: &IosOptions, metro_up: bool) -> Result<String> {
+async fn direct_url(
+    cfg: &Config,
+    opts: &IosOptions,
+    metro_up: bool,
+    sink: &mut Sink<'_>,
+) -> Result<String> {
     let port = opts.metro_port;
     let host = match &opts.metro_host {
         Some(h) => h.clone(),
@@ -320,7 +363,7 @@ async fn direct_url(cfg: &Config, opts: &IosOptions, metro_up: bool) -> Result<S
                     } else {
                         line.to_string()
                     };
-                    println!("{}", out::yellow(line));
+                    sink(RunLine::new(Style::Yellow, line));
                 }
             }
             picked.ip
@@ -338,12 +381,13 @@ async fn build(
     root: &Path,
     opts: &IosOptions,
     metro_url: String,
+    sink: &mut Sink<'_>,
 ) -> Result<(RunDone, Recent)> {
     let client = Client::new(cfg.clone());
     let (id, cng) = if opts.skip_sync {
         (project_id(root), detect_cng(root))
     } else {
-        let (r, cng) = super::sync::do_sync(&client, store, root).await?;
+        let (r, cng) = super::sync::do_sync(&client, store, root, sink).await?;
         (r.id, cng)
     };
     let req = RunRequest {
@@ -363,7 +407,7 @@ async fn build(
             recent.push(line.clone());
         }
         if let Some((style, line)) = event_line(&ev, opts.verbose) {
-            println!("{}", style.paint(line));
+            sink(RunLine::new(style, line));
         }
         if let RunEvent::Done(done) = ev {
             result = Some(done);
@@ -376,19 +420,26 @@ async fn build(
 
 /// How a line is coloured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Style {
+pub(crate) enum Style {
     Plain,
     Cyan,
     Dim,
     Yellow,
     Green,
     Red,
+    /// A leading "✓ " in green, the rest plain (`iosway sync`'s line).
+    Ok,
 }
 
 impl Style {
-    fn paint(self, s: String) -> String {
+    pub(crate) fn paint(self, s: String) -> String {
         match self {
             Style::Plain => out::marks(s),
+            Style::Ok => format!(
+                "{} {}",
+                out::green("✓"),
+                out::marks(s.strip_prefix("✓ ").unwrap_or(&s))
+            ),
             Style::Cyan => out::cyan(s),
             Style::Dim => out::dim(s),
             Style::Yellow => out::yellow(s),

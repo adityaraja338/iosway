@@ -10,6 +10,7 @@ use iosway_core::sync::{
 };
 use iosway_core::{Client, Result};
 
+use super::run::{print, RunLine, Sink, Style};
 use crate::out;
 
 /// Takes no options and ignores its arguments, as in Node. Requires the config,
@@ -23,29 +24,31 @@ pub async fn run(_args: Vec<String>) -> Result<i32> {
     let store = ConfigStore::from_env();
     let cfg = super::ready(&store).await?;
     let root = find_project_root(&super::cwd()?)?;
-    do_sync(&Client::new(cfg), &store, &root).await?;
+    do_sync(&Client::new(cfg), &store, &root, &mut print).await?;
     Ok(0)
 }
 
 /// Node's `doSync`, plus a yellow warning first when the project is inside
 /// OneDrive (its online-only files are skipped). Returns the result and `cng`.
-pub async fn do_sync(
+/// Its lines go to `sink`.
+pub(crate) async fn do_sync(
     client: &Client,
     store: &ConfigStore,
     root: &Path,
+    sink: &mut Sink<'_>,
 ) -> Result<(SyncResult, bool)> {
     if let Some(onedrive) = onedrive_root(root) {
-        println!("{}", out::yellow(onedrive_warning(&onedrive)));
+        sink(RunLine::new(Style::Yellow, onedrive_warning(&onedrive)));
     }
     let cng = detect_cng(root);
     let t = Instant::now();
     let r = sync_project(client, store, root, SyncOptions { cng }, |ev| match ev {
-        SyncEvent::Uploading { count } => println!("{}", out::dim(uploading(count))),
+        SyncEvent::Uploading { count } => sink(RunLine::new(Style::Dim, uploading(count))),
     })
     .await?;
     // Node: Date.now() differences, so whole milliseconds.
     let secs = t.elapsed().as_millis() as f64 / 1000.0;
-    println!("{} {}", out::green("✓"), synced(&r, secs));
+    sink(RunLine::new(Style::Ok, format!("✓ {}", synced(&r, secs))));
     Ok((r, cng))
 }
 
