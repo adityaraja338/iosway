@@ -2982,3 +2982,22 @@ fn unpair_by_name_keeps_the_other() {
     );
     drop(mini);
 }
+
+/// Plain `iosway` starts the server only at a terminal; from a script or a
+/// pipe it prints the help, in any folder (no host needed).
+#[test]
+fn plain_iosway_without_a_terminal_prints_help() {
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_iosway"));
+    clean_env(&mut cmd);
+    let out = cmd
+        .env("IOSWAY_CLIENT_HOME", home.path())
+        .current_dir(home.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.starts_with("iosway "), "{text}");
+    assert!(text.contains("iosway pair"), "{text}");
+}

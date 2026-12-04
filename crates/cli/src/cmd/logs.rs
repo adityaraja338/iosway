@@ -1,6 +1,7 @@
 //! `iosway logs [--all] [-d <device>]` (`logsCmd`).
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use iosway_core::config::ConfigStore;
 use iosway_core::session::Session;
@@ -20,10 +21,19 @@ const LOGS_HINT: &str = "These are the app's native logs. JavaScript console.log
 /// exits 1, no hint), then prints [`LOGS_HINT`] dim and streams `client.logs(…)`
 /// to stdout byte for byte until the body ends or Ctrl+C.
 pub async fn run(args: Vec<String>) -> Result<i32> {
+    run_in(args, None).await
+}
+
+/// [`run`] for the project at `root` (None: the one in the current folder).
+pub(crate) async fn run_in(args: Vec<String>, root: Option<PathBuf>) -> Result<i32> {
     let p = args::parse(&args, SPEC, false)?;
     let cfg = super::ready(&ConfigStore::from_env()).await?;
+    let root = match root {
+        Some(root) => root,
+        None => find_project_root(&super::cwd()?)?,
+    };
     let query = LogsQuery {
-        project: project_id(&find_project_root(&super::cwd()?)?),
+        project: project_id(&root),
         device: p.value("device").map(str::to_string),
         all: p.flag("all"),
     };

@@ -193,7 +193,7 @@ pub(crate) fn print(line: RunLine) {
     println!("{}", line.style.paint(line.text));
 }
 
-async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
+pub(crate) async fn ios(root: &Path, opts: IosOptions) -> Result<i32> {
     Ok(match run_ios_with(root, opts, &mut print).await? {
         Some((done, _)) if done.ok => 0,
         _ => 1,

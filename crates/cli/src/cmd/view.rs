@@ -100,6 +100,15 @@ fn candidates(env: Option<OsString>, current_exe: Option<PathBuf>) -> Vec<PathBu
     out
 }
 
+/// The window exe: `IOSWAY_AGENT_EXE`, else iosway-agent(.exe) next to
+/// iosway(.exe); missing: an error with install hints.
+pub(crate) fn agent_exe() -> Result<PathBuf> {
+    find_exe(&candidates(
+        std::env::var_os("IOSWAY_AGENT_EXE"),
+        std::env::current_exe().ok(),
+    ))
+}
+
 /// The first candidate that exists, or the error listing them.
 fn find_exe(candidates: &[PathBuf]) -> Result<PathBuf> {
     candidates
@@ -230,10 +239,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     }
     let store = ConfigStore::from_env();
     let cfg = super::ready(&store).await?;
-    let exe = find_exe(&candidates(
-        std::env::var_os("IOSWAY_AGENT_EXE"),
-        std::env::current_exe().ok(),
-    ))?;
+    let exe = agent_exe()?;
 
     // One device per window. A device that's already open comes to the front;
     // otherwise, if windows are open, ask whether to switch the most recent one

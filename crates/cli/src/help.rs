@@ -13,11 +13,12 @@ pub fn help() -> String {
 On the Mac, install the host with:
   curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash
 
-In your project, run iosway with no command for a session driven by keys:
+Run iosway with no command, in any folder: it opens the window (find and pair
+a Mac, the simulator, Expo noticed) and keeps a small server in this terminal:
  i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit
 Metro keeps running in its own terminal.
 
-On this computer (inside your project):
+On this computer (commands that run a project, inside it):
   iosway pair                      Find the Mac on this network and pair with the code that
                                     \"iosway-host pair\" shows on the Mac
   iosway pair <mac-ip>             The same, for the Mac at this address
