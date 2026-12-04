@@ -3,19 +3,19 @@
 // starting it again hands the request (device, quality, what to do) to the
 // running process.
 //
-// core/ is the OS-free part (layout, the connection, input gestures); win/ is
-// the Win32 + Direct3D window; gpu/ is the winit + wgpu window used on macOS
-// and Linux.
+// core/ is the OS-free part (layout, the connection, input gestures); gpu/ is
+// the winit + wgpu window used everywhere; win/ is the old Win32 + Direct3D
+// window, kept building but unused until it's deleted.
 
 #![windows_subsystem = "windows"]
 
 mod core;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod decode;
-#[cfg(not(windows))]
 mod gpu;
 mod keys;
 #[cfg(windows)]
+#[allow(dead_code)]
 mod win;
 
 fn main() {
@@ -24,8 +24,5 @@ fn main() {
         return;
     }
     let req = core::Request::from_args(std::env::args().skip(1));
-    #[cfg(windows)]
-    win::main(req);
-    #[cfg(not(windows))]
     gpu::main(req);
 }

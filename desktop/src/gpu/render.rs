@@ -233,6 +233,12 @@ struct Pipelines {
     dummy: wgpu::TextureView,
 }
 
+// The GPU's adapter, then the software one (WARP on Windows: a VM or a PC
+// without a working driver still gets a window).
+fn adapter_attempts() -> [bool; 2] {
+    [false, true]
+}
+
 // The GPU and what every window shares.
 pub struct Gpu {
     instance: wgpu::Instance,
@@ -247,9 +253,14 @@ pub struct Gpu {
 impl Gpu {
     pub fn new(instance: wgpu::Instance, window: Arc<Window>, rt: &tokio::runtime::Runtime) -> Result<(Gpu, Surface), String> {
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let adapter = rt
-            .block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() }))
-            .map_err(|e| format!("no graphics adapter: {e}"))?;
+        let adapter = adapter_attempts().into_iter().find_map(|fallback| {
+            let opts = wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), force_fallback_adapter: fallback, ..Default::default() };
+            rt.block_on(instance.request_adapter(&opts)).ok()
+        });
+        let Some(adapter) = adapter else {
+            super::platform::error_box("iosway couldn't start its window: no graphics adapter, not even the software one (WARP). Update the graphics driver.");
+            std::process::exit(1);
+        };
         let (device, queue) = rt.block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(|e| e.to_string())?;
         let cache = Cache::new(&device);
         let mut gpu = Gpu { instance, adapter, device, queue, cache, pipes: None, fonts: Fonts::new() };
@@ -640,6 +651,15 @@ pub struct Surface {
 fn bytes<T: Copy>(v: &[T]) -> &[u8] {
     // SAFETY: only used with padding-free #[repr(C)] types made of 4-byte fields.
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
+}
+
+#[cfg(test)]
+mod adapter_tests {
+    // The normal adapter first, then the software one (WARP on Windows).
+    #[test]
+    fn adapter_order() {
+        assert_eq!(super::adapter_attempts(), [false, true]);
+    }
 }
 
 #[cfg(test)]

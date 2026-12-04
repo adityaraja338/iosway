@@ -1,4 +1,4 @@
-// The winit + wgpu window (macOS and Linux): the process, one connection to the
+// The winit + wgpu window (Windows, macOS and Linux): the process, one connection to the
 // Mac shared by every window, the device list, routing of background events to
 // the right window, and the rules for one device per window. The same rules as
 // win/app.rs; the device menu and the "this window or a new one" question are
@@ -11,7 +11,9 @@ mod video;
 mod viewer;
 
 use std::cell::{Cell, RefCell};
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
@@ -103,21 +105,36 @@ pub fn is_dark(window: &Window) -> bool {
 }
 
 // ---- one copy at a time ----------------------------------------------------------
-// The first copy listens on a socket named after the pairing's folder; later
-// launches hand it their request and exit.
+// The first copy listens on a socket (a named pipe on Windows) named after the
+// pairing's folder; later launches hand it their request and exit.
 
-fn socket_path() -> PathBuf {
+fn agent_hash() -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     config::windows_file().hash(&mut h);
-    std::env::temp_dir().join(format!("iosway-agent-{:016x}.sock", h.finish()))
+    format!("{:016x}", h.finish())
 }
 
+#[cfg_attr(windows, allow(dead_code))]
+fn socket_path() -> PathBuf {
+    std::env::temp_dir().join(format!("iosway-agent-{}.sock", agent_hash()))
+}
+
+#[cfg_attr(unix, allow(dead_code))]
+fn pipe_name() -> String {
+    format!(r"\\.\pipe\iosway-agent-{}", agent_hash())
+}
+
+#[cfg(windows)]
+use pipe::{forward_to_running, listen};
+
+#[cfg(unix)]
 fn forward_to_running(path: &PathBuf, req: &Request) -> bool {
     let Ok(mut s) = UnixStream::connect(path) else { return false };
     s.write_all(req.to_json().to_string().as_bytes()).is_ok()
 }
 
+#[cfg(unix)]
 fn listen(path: PathBuf, ui: UiSink) -> Option<()> {
     // Nobody answered, so a socket file left here is from a copy that died.
     let _ = std::fs::remove_file(&path);
@@ -138,22 +155,105 @@ fn listen(path: PathBuf, ui: UiSink) -> Option<()> {
     Some(())
 }
 
+// Windows: a named pipe instead of the socket. Remote clients are refused, and
+// the default ACL lets only this user (and admins) write to it.
+#[cfg(windows)]
+mod pipe {
+    use std::fs::{File, OpenOptions};
+    use std::io::{Read, Write};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use std::time::Duration;
+
+    use serde_json::Value;
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND};
+    use windows::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+
+    use crate::core::ui::{UiEvent, UiSink};
+    use crate::core::Request;
+
+    pub fn forward_to_running(name: &str, req: &Request) -> bool {
+        // "All pipe instances are busy" lasts only until the running copy makes the next one.
+        let mut pipe = None;
+        for _ in 0..20 {
+            match OpenOptions::new().write(true).open(name) {
+                Ok(f) => {
+                    pipe = Some(f);
+                    break;
+                }
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => return false,
+            }
+        }
+        let Some(mut f) = pipe else { return false };
+        let mut pid = 0u32;
+        unsafe {
+            // We were just started by the user, so we may pass on the right to come to the front.
+            if GetNamedPipeServerProcessId(HANDLE(f.as_raw_handle()), &mut pid).is_ok() {
+                let _ = AllowSetForegroundWindow(pid);
+            }
+        }
+        f.write_all(req.to_json().to_string().as_bytes()).is_ok()
+    }
+
+    // One pipe instance, as a raw handle so the listening thread can own it.
+    fn instance(name: &HSTRING, first: bool) -> Option<isize> {
+        let open = if first { PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE } else { PIPE_ACCESS_INBOUND };
+        let h = unsafe { CreateNamedPipeW(name, open, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 0, 64 * 1024, 0, None) };
+        (!h.is_invalid() && h != INVALID_HANDLE_VALUE).then_some(h.0 as isize)
+    }
+
+    pub fn listen(name: String, ui: UiSink) -> Option<()> {
+        let name = HSTRING::from(name.as_str());
+        // Fails if another copy already has the pipe.
+        let mut h = instance(&name, true)?;
+        std::thread::Builder::new()
+            .name("iosway-requests".into())
+            .spawn(move || loop {
+                let pipe = HANDLE(h as *mut _);
+                let connected = unsafe { ConnectNamedPipe(pipe, None) }.map_or_else(|e| e.code() == ERROR_PIPE_CONNECTED.to_hresult(), |_| true);
+                // The next instance exists before this one is read, so a launch
+                // never finds no pipe and starts a second copy.
+                let next = instance(&name, false);
+                let mut f = unsafe { File::from_raw_handle(pipe.0) };
+                let mut buf = Vec::new();
+                if connected && f.read_to_end(&mut buf).is_ok() {
+                    if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
+                        ui.send(UiEvent::Request(Request::from_json(&v)));
+                    }
+                }
+                drop(f);
+                let Some(n) = next else { return };
+                h = n;
+            })
+            .ok()?;
+        Some(())
+    }
+}
+
 pub fn main(req: Request) {
+    #[cfg(unix)]
     let sock = socket_path();
+    #[cfg(windows)]
+    let sock = pipe_name();
     if forward_to_running(&sock, &req) {
         return;
     }
     let cfg = match config::load() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("iosway-agent: {e}");
+            platform::error_box(&format!("iosway-agent: {e}"));
             std::process::exit(1);
         }
     };
     let event_loop = match EventLoop::new() {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("iosway couldn't open its window: {e}");
+            platform::error_box(&format!("iosway couldn't open its window: {e}"));
             std::process::exit(1);
         }
     };
@@ -165,6 +265,12 @@ pub fn main(req: Request) {
         let _ = proxy.send_event(());
     }));
     if listen(sock.clone(), ui.clone()).is_none() {
+        // Another copy started at the same moment and has the pipe: hand it the request.
+        #[cfg(windows)]
+        if forward_to_running(&sock, &req) {
+            return;
+        }
+        #[cfg(unix)]
         eprintln!("iosway-agent: couldn't listen on {} (later launches will open their own copy)", sock.display());
     }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
@@ -209,6 +315,7 @@ pub fn main(req: Request) {
         let _ = app.sh.rt.block_on(tokio::time::timeout_at(deadline, task));
     }
     let _ = std::fs::remove_file(config::windows_file());
+    #[cfg(unix)]
     let _ = std::fs::remove_file(&sock);
     app.sh.rt.shutdown_background();
 }
@@ -425,7 +532,7 @@ impl App {
                 let msg = format!("Couldn't open a window: {e}");
                 match self.recent() {
                     Some(r) => self.viewers[r].toast(msg, true),
-                    None => eprintln!("iosway-agent: {msg}"),
+                    None => platform::error_box(&format!("iosway-agent: {msg}")),
                 }
             }
         }
@@ -588,5 +695,19 @@ impl App {
             .collect();
         let state = json!({ "pid": std::process::id(), "windows": windows });
         let _ = std::fs::write(config::windows_file(), serde_json::to_string_pretty(&state).unwrap_or_default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pipe_name_matches_socket_hash() {
+        let pipe = super::pipe_name();
+        let sock = super::socket_path();
+        let stem = sock.file_stem().unwrap().to_str().unwrap();
+        let hash = stem.strip_prefix("iosway-agent-").unwrap();
+        assert_eq!(hash.len(), 16);
+        assert!(pipe.starts_with(r"\\.\pipe\iosway-agent-"));
+        assert!(pipe.ends_with(hash));
     }
 }

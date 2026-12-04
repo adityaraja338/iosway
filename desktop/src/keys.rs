@@ -69,7 +69,6 @@ pub fn hid_from_scancode(scan: u32, extended: bool) -> Option<u32> {
 
 // winit's physical key (named after the US layout position) to the same table,
 // by way of its PC scan code.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn hid_from_winit(key: winit::keyboard::KeyCode) -> Option<u32> {
     use winit::keyboard::KeyCode as K;
     let (scan, ext) = match key {

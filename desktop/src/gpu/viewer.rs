@@ -157,6 +157,8 @@ impl Viewer {
             ask_rects: Vec::new(),
             last_active: SystemTime::now(),
         };
+        #[cfg(windows)]
+        platform::title_bar(&v.window, v.theme.bar, v.theme.text);
         v.relayout();
         v
     }
@@ -283,6 +285,8 @@ impl Viewer {
 
     pub fn apply_theme(&mut self) {
         self.theme = Theme::new(super::is_dark(&self.window));
+        #[cfg(windows)]
+        platform::title_bar(&self.window, self.theme.bar, self.theme.text);
         self.redraw();
     }
 
@@ -1168,6 +1172,18 @@ pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<
     {
         use winit::platform::macos::WindowAttributesExtMacOS;
         a = a.with_titlebar_transparent(true).with_fullsize_content_view(true);
+    }
+    #[cfg(windows)]
+    {
+        // The exe's icon (resource 1) at the sizes Windows asks for, so the
+        // title bar gets the 16 px design rather than a shrunk one.
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON};
+        use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+        let icon = |w, h| {
+            let size = unsafe { winit::dpi::PhysicalSize::new(GetSystemMetrics(w) as u32, GetSystemMetrics(h) as u32) };
+            winit::window::Icon::from_resource(1, Some(size)).ok()
+        };
+        a = a.with_window_icon(icon(SM_CXSMICON, SM_CYSMICON)).with_taskbar_icon(icon(SM_CXICON, SM_CYICON));
     }
     a
 }

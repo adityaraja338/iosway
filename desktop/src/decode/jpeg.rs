@@ -1,9 +1,8 @@
 // Fallback mode's JPEG pictures, decoded in Rust (zune-jpeg) so they need no
-// system library on macOS or Linux. Windows' Win32 window decodes them with WIC.
+// system library.
 
 use super::Frame;
 
-#[cfg(not(windows))]
 pub fn decode_jpeg(data: &[u8]) -> Result<Frame, String> {
     use super::{FrameData, Plane};
     use zune_jpeg::zune_core::{colorspace::ColorSpace, options::DecoderOptions};
@@ -18,13 +17,7 @@ pub fn decode_jpeg(data: &[u8]) -> Result<Frame, String> {
     Ok(Frame { width: w as u32, height: h as u32, data: FrameData::Bgra(Plane { data: pixels, stride: w * 4 }) })
 }
 
-#[cfg(windows)]
-#[allow(dead_code)]
-pub fn decode_jpeg(_data: &[u8]) -> Result<Frame, String> {
-    Err("the Windows window decodes JPEGs with WIC".into())
-}
-
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod tests {
     use crate::decode::FrameData;
 

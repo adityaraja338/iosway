@@ -1,19 +1,25 @@
 // The few things the window needs from the OS that winit doesn't cover: the
-// clipboard, the Downloads folder, the local time for file names, and (on
-// Linux, where winit often can't tell) whether the desktop is dark.
-// ponytail: the clipboard goes through the OS's own command-line tools
-// (pbcopy, wl-copy, xclip, xsel); a clipboard crate if one of them proves flaky.
+// clipboard, the Downloads folder, the local time for file names, whether the
+// desktop is dark (when winit can't tell), and an error box for startup.
+// ponytail: on macOS and Linux the clipboard goes through the OS's own
+// command-line tools (pbcopy, wl-copy, xclip, xsel); a clipboard crate if one
+// of them proves flaky. Windows uses Win32 (as win/ did).
 
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
 fn run_with_input(cmd: &str, args: &[&str], input: &str) -> bool {
     let Ok(mut child) = Command::new(cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
     let wrote = child.stdin.take().is_some_and(|mut s| s.write_all(input.as_bytes()).is_ok());
     wrote && child.wait().is_ok_and(|s| s.success())
 }
 
+#[cfg(unix)]
 fn output(cmd: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -38,6 +44,7 @@ pub fn clipboard() -> Option<String> {
     GET.iter().find_map(|(cmd, args)| output(cmd, args))
 }
 
+#[cfg(unix)]
 pub fn downloads_dir() -> PathBuf {
     #[cfg(all(unix, not(target_os = "macos")))]
     if let Some(p) = output("xdg-user-dir", &["DOWNLOAD"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
@@ -94,6 +101,141 @@ pub fn desktop_dark() -> bool {
 #[cfg(target_os = "macos")]
 pub fn desktop_dark() -> bool {
     output("defaults", &["read", "-g", "AppleInterfaceStyle"]).is_some_and(|s| s.contains("Dark"))
+}
+
+// A startup problem the user must see. The Windows exe has no console
+// (windows_subsystem = "windows"), so stderr would be lost there.
+#[cfg(unix)]
+pub fn error_box(msg: &str) {
+    eprintln!("{msg}");
+}
+
+#[cfg(windows)]
+pub use win32::*;
+
+#[cfg(windows)]
+mod win32 {
+    use std::ffi::c_void;
+    use std::path::PathBuf;
+
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{GlobalFree, COLORREF, HANDLE, HGLOBAL, HWND};
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Downloads, KF_FLAG_DEFAULT};
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+    use crate::core::layout::Rgb;
+
+    const CF_UNICODETEXT: u32 = 13;
+
+    pub fn error_box(msg: &str) {
+        unsafe {
+            MessageBoxW(None, &HSTRING::from(msg), w!("iosway"), MB_OK | MB_ICONERROR);
+        }
+    }
+
+    pub fn set_clipboard(text: &str) -> bool {
+        let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            let ok = (|| {
+                EmptyClipboard().ok()?;
+                let g = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2).ok()?;
+                let p = GlobalLock(g) as *mut u16;
+                if p.is_null() {
+                    let _ = GlobalFree(g);
+                    return None;
+                }
+                std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
+                let _ = GlobalUnlock(g);
+                // The clipboard owns the memory once this succeeds.
+                if SetClipboardData(CF_UNICODETEXT, HANDLE(g.0)).is_err() {
+                    let _ = GlobalFree(g);
+                    return None;
+                }
+                Some(())
+            })()
+            .is_some();
+            let _ = CloseClipboard();
+            ok
+        }
+    }
+
+    pub fn clipboard() -> Option<String> {
+        unsafe {
+            OpenClipboard(None).ok()?;
+            let text = (|| {
+                let h = GetClipboardData(CF_UNICODETEXT).ok()?;
+                let g = HGLOBAL(h.0);
+                let p = GlobalLock(g) as *const u16;
+                if p.is_null() {
+                    return None;
+                }
+                let s = PCWSTR(p).to_string().ok();
+                let _ = GlobalUnlock(g);
+                s
+            })();
+            let _ = CloseClipboard();
+            text
+        }
+    }
+
+    pub fn downloads_dir() -> PathBuf {
+        unsafe {
+            if let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) {
+                let s = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as *const c_void));
+                if !s.is_empty() {
+                    return s.into();
+                }
+            }
+        }
+        std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads")).unwrap_or_else(|| ".".into())
+    }
+
+    pub fn timestamp() -> String {
+        let t = unsafe { GetLocalTime() };
+        format!("{:04}-{:02}-{:02} at {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    }
+
+    // The title bar takes the toolbar's colour so the two read as one bar
+    // (Windows 11; earlier versions ignore it). winit makes it dark or light.
+    pub fn title_bar(window: &winit::window::Window, bar: Rgb, text: Rgb) {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(h) = window.window_handle() else { return };
+        let RawWindowHandle::Win32(h) = h.as_raw() else { return };
+        let hwnd = HWND(h.hwnd.get() as *mut c_void);
+        for (attr, c) in [(DWMWA_CAPTION_COLOR, bar), (DWMWA_TEXT_COLOR, text)] {
+            let c = COLORREF(c.colorref());
+            unsafe {
+                let _ = DwmSetWindowAttribute(hwnd, attr, &c as *const COLORREF as *const c_void, std::mem::size_of::<COLORREF>() as u32);
+            }
+        }
+    }
+
+    pub fn desktop_dark() -> bool {
+        let mut value = 1u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                w!("AppsUseLightTheme"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some(&mut value as *mut u32 as *mut c_void),
+                Some(&mut size),
+            )
+        };
+        r.is_ok() && value == 0
+    }
 }
 
 // Primary modifier names for tooltips.
