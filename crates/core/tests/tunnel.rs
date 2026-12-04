@@ -126,7 +126,7 @@ async fn bytes_flow_both_ways_and_the_bytes_after_the_101_are_kept() {
     assert_eq!(header(req, "connection"), Some("Upgrade"));
     assert_eq!(header(req, "authorization"), Some("Bearer test-token"));
     assert_eq!(header(req, "x-iosway-client"), Some(support::CLIENT_ID));
-    assert_eq!(header(req, "x-iosway-protocol"), Some("3"));
+    assert_eq!(header(req, "x-iosway-protocol"), Some("4"));
     assert_eq!(
         header(req, "host"),
         Some(format!("127.0.0.1:{}", agent.port).as_str())
@@ -386,8 +386,8 @@ async fn refused_upgrades_and_protocol_mismatches_are_final() {
         ),
         (ControlPlan::Refuse(404, None), OLDER_AGENT.to_string()),
         (
-            ControlPlan::Hello(json!({ "t": "hello", "version": "9.0.0", "protocol": 4 })),
-            format!("This PC runs iosway {VERSION} but the Mac expects protocol 4. Update iosway on this PC."),
+            ControlPlan::Hello(json!({ "t": "hello", "version": "9.0.0", "protocol": 5 })),
+            format!("This PC runs iosway {VERSION} but the Mac expects protocol 5. Update iosway on this PC."),
         ),
     ];
     for (plan, expected) in cases {
@@ -398,8 +398,8 @@ async fn refused_upgrades_and_protocol_mismatches_are_final() {
         tokio::time::sleep(Duration::from_millis(1200)).await;
         assert_eq!(agent.controls(), 1);
     }
-    let h = serde_json::from_value(json!({ "ok": true, "protocol": 4 })).unwrap();
-    assert!(pc_too_old(&h).contains("protocol 4"));
+    let h = serde_json::from_value(json!({ "ok": true, "protocol": 5 })).unwrap();
+    assert!(pc_too_old(&h).contains("protocol 5"));
 }
 
 #[tokio::test]

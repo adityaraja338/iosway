@@ -23,8 +23,8 @@ test('the Cargo workspace version equals package.json', () => {
   assert.equal(version[1], pkg.version);
 });
 
-test('PROTOCOL is 3: the /ui routes', () => {
-  assert.equal(PROTOCOL, 3);
+test('PROTOCOL is 4: long press, grant, crashes, the caller header', () => {
+  assert.equal(PROTOCOL, 4);
 });
 
 test('PROTOCOL in crates/core/src/version.rs equals PROTOCOL in src/common.js', () => {

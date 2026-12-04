@@ -279,10 +279,28 @@ async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, d
 
 // ---- simulator actions ---------------------------------------------------
 
-async function simAction(body) {
-  const { action, device, value, project } = body;
+// One host-log line for each change an agent (iosway mcp, which sends
+// x-iosway-caller: mcp) makes. Never typed text or a push payload.
+function logAgent(req, what, target, device) {
+  if (req.headers['x-iosway-caller'] !== 'mcp') return;
+  console.log(`[${new Date().toISOString()}] ${what} '${target ?? ''}' on ${device} (agent)`);
+}
+
+// The app under test: `bundleId`, else the one the project's last run launched.
+function appOf({ bundleId, project }) {
+  const id = bundleId || (isValidProjectId(project) ? loadState(project).lastRun?.bundleId : null);
+  if (!id) throw new HttpError(409, 'Run the app first, so iosway knows which app this is.', { code: 'no-app' });
+  return id;
+}
+
+async function simAction(req, body) {
+  const { action, device, value } = body;
   const dev = await sim.resolveDevice(device);
-  const lastBundle = isValidProjectId(project) ? loadState(project).lastRun?.bundleId : null;
+  if (action === 'grant' && !sim.PRIVACY_SERVICES.includes(value)) {
+    throw new HttpError(400, `Unknown service "${value}". One of: ${sim.PRIVACY_SERVICES.join(', ')}`);
+  }
+  const app = ['push', 'grant'].includes(action) ? appOf(body) : null;
+  logAgent(req, `/sim ${action}`, app ?? (['url', 'location'].includes(action) ? value : ''), dev.name);
   switch (action) {
     case 'boot': await sim.boot(dev.udid); break;
     case 'shutdown': await sim.shutdown(dev.udid); break;
@@ -301,12 +319,8 @@ async function simAction(body) {
       else if (/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(value || '')) await sim.setLocation(dev.udid, value);
       else throw new HttpError(400, 'Location must be "lat,lon" or "clear"');
       break;
-    case 'push': {
-      const bundleId = body.bundleId || lastBundle;
-      if (!bundleId) throw new HttpError(400, 'No bundle id. Run the app once first, or pass --bundle.');
-      await sim.push(dev.udid, bundleId, value || { aps: { alert: 'Hello from iosway' } });
-      break;
-    }
+    case 'push': await sim.push(dev.udid, app, value || { aps: { alert: 'Hello from iosway' } }); break;
+    case 'grant': await sim.grant(dev.udid, value, app); break;
     default: throw new HttpError(400, `Unknown action "${action}"`);
   }
   return { ok: true, device: dev };
@@ -453,8 +467,19 @@ export function startAgent({ port } = {}) {
         }
         case 'POST /sync/manifest': return sendJson(res, 200, await syncManifest(await readJson(req)));
         case 'POST /sync/upload': return sendJson(res, 200, await syncUpload(req, url.searchParams.get('project')));
-        case 'POST /run': return await runIos(req, res, await readJson(req));
-        case 'POST /sim': return sendJson(res, 200, await simAction(await readJson(req)));
+        case 'POST /run': {
+          const body = await readJson(req);
+          logAgent(req, '/run run', body.project, body.device || 'the default simulator');
+          return await runIos(req, res, body);
+        }
+        case 'POST /sim': return sendJson(res, 200, await simAction(req, await readJson(req)));
+        case 'GET /crashes': {
+          const q = url.searchParams;
+          const since = q.get('since') ? new Date(q.get('since')) : null;
+          if (since && Number.isNaN(since.getTime())) throw new HttpError(400, 'since must be an ISO 8601 date and time');
+          const bundleId = appOf({ bundleId: q.get('bundleId'), project: q.get('project') });
+          return sendJson(res, 200, { crashes: sim.listCrashes(bundleId, { since, max: 5 }) });
+        }
         case 'GET /screenshot': {
           const dev = await sim.resolveDevice(url.searchParams.get('device'));
           const width = url.searchParams.get('width');
@@ -477,6 +502,7 @@ export function startAgent({ port } = {}) {
         case 'POST /record': {
           const body = await readJson(req);
           const dev = await sim.resolveDevice(body.device);
+          logAgent(req, `/record ${body.action}`, '', dev.name);
           if (body.action === 'start') {
             await record.startRecording(dev.udid);
             return sendJson(res, 200, { ok: true });
@@ -494,6 +520,8 @@ export function startAgent({ port } = {}) {
           const ev = await readJson(req, 64 * 1024);
           try { screen.checkInput(ev); } catch (err) { throw new HttpError(400, err.message); }
           const dev = await sim.resolveDevice(ev.device);
+          // Never what is typed.
+          logAgent(req, `/input ${ev.kind}`, ev.button ?? ev.key ?? (ev.nx != null ? `${ev.nx},${ev.ny}` : ''), dev.name);
           await screen.sendInput(dev.udid, ev);
           return sendJson(res, 200, { ok: true });
         }

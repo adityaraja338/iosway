@@ -14,6 +14,7 @@
 //                                          keeps running until killed, like the real one;
 //                                          with state logStreamExits it exits 0 instead
 //   spawn <udid> defaults write ...        exits 0 (the scheme approval)
+//   privacy <udid> grant <service> <bundle> exits 0
 //   install, boot, launch, ...             as before
 import fs from 'node:fs';
 import path from 'node:path';
@@ -175,7 +176,7 @@ switch (sub) {
     if (!fs.existsSync(path.join(rest[1] || '', 'Info.plist'))) fail(`no app at ${rest[1]}`);
     break;
   case 'boot': case 'bootstatus': case 'shutdown': case 'erase': case 'launch':
-  case 'terminate': case 'openurl': case 'ui': case 'location': case 'push':
+  case 'terminate': case 'openurl': case 'ui': case 'location': case 'push': case 'privacy':
     break;
   default:
     fail(`unsupported simctl ${sub}`);

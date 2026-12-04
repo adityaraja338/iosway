@@ -224,12 +224,13 @@ async function markerTap(device, el, full) {
 const STEP = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const OPPOSITE = { up: 'down', down: 'up', left: 'right', right: 'left' };
 
-// tap | type | scroll | swipe, at an element (label, id or text, + index) or a
-// point (x, y, in points). scroll's direction is where the content goes (down
-// shows what's below); swipe's is where the finger goes. amount: a fraction of the screen.
+// tap | longpress | type | scroll | swipe, at an element (label, id or text, +
+// index) or a point (x, y, in points). longpress holds for `seconds` (default 1,
+// 0.3 to 5). scroll's direction is where the content goes (down shows what's
+// below); swipe's is where the finger goes. amount: a fraction of the screen.
 export async function act(udid, req = {}, device = null) {
   const { action } = req;
-  if (!['tap', 'type', 'scroll', 'swipe'].includes(action)) throw new HttpError(400, 'action must be tap, type, scroll or swipe');
+  if (!['tap', 'longpress', 'type', 'scroll', 'swipe'].includes(action)) throw new HttpError(400, 'action must be tap, longpress, type, scroll or swipe');
   device ??= await liveDevice(udid);
   // For type, text is what to type, not a target.
   const target = { label: req.label, id: req.id, text: action === 'type' ? undefined : req.text, index: req.index };
@@ -253,6 +254,12 @@ export async function act(udid, req = {}, device = null) {
       if (!centre) throw new HttpError(400, 'tap needs a label, id or text, or x and y');
       await tapCentre();
       break;
+    case 'longpress': {
+      if (!centre) throw new HttpError(400, 'longpress needs a label, id or text, or x and y');
+      const ms = Math.round(Math.min(5, Math.max(0.3, Number(req.seconds ?? 1) || 1)) * 1000);
+      await send(device, { kind: 'longpress', nx: centre[0] / pts.width, ny: centre[1] / pts.height, ms });
+      break;
+    }
     case 'type':
       if (typeof req.text !== 'string' || !req.text) throw new HttpError(400, 'type needs text');
       if (centre) await tapCentre();

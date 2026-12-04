@@ -9,17 +9,18 @@ import { WebSocket } from 'ws';
 import { MIN_CLIENT_PROTOCOL, PROTOCOL, PROTOCOL_HEADER, negotiateProtocol } from '../src/common.js';
 import { rawRequest, startTestAgent } from './helpers/agent.js';
 
-test('the constants: the agent speaks 2 and 3', () => {
-  assert.equal(PROTOCOL, 3);
+test('the constants: the agent speaks 2 to 4', () => {
+  assert.equal(PROTOCOL, 4);
   assert.equal(MIN_CLIENT_PROTOCOL, 2);
   assert.equal(PROTOCOL_HEADER, 'x-iosway-protocol');
 });
 
 test('negotiation: min(header, max); missing, malformed or below the range reports max', () => {
-  // Protocol-2 clients keep 2; newer ones hear 3, older ones too (told to update).
+  // Protocol-2 and -3 clients keep theirs; newer ones hear 4, older ones too (told to update).
   for (const header of ['2', ' 2 ', ['2', '1']]) assert.equal(negotiateProtocol(header), 2, `header ${JSON.stringify(header)}`);
-  for (const header of [undefined, '', '1', '3', '9', '0', 'abc', '1.5', '-1']) {
-    assert.equal(negotiateProtocol(header), 3, `header ${JSON.stringify(header)}`);
+  assert.equal(negotiateProtocol('3'), 3);
+  for (const header of [undefined, '', '1', '4', '9', '0', 'abc', '1.5', '-1']) {
+    assert.equal(negotiateProtocol(header), 4, `header ${JSON.stringify(header)}`);
   }
   // The same with the range given explicitly.
   assert.equal(negotiateProtocol(undefined, { min: 2, max: 3 }), 3);
@@ -53,11 +54,11 @@ describe('against a real agent', () => {
 
   test('/health reports the negotiated protocol and the range', async () => {
     const none = await health();
-    assert.equal(none.protocol, 3); // a client too old to send the header: told to update
+    assert.equal(none.protocol, 4); // a client too old to send the header: told to update
     assert.equal(none.protocolMin, 2);
-    assert.equal(none.protocolMax, 3);
+    assert.equal(none.protocolMax, 4);
     assert.equal(none.name, 'iosway-host');
-    for (const [header, want] of [['1', 3], ['2', 2], ['3', 3], ['9', 3], ['0', 3], ['x', 3]]) {
+    for (const [header, want] of [['1', 4], ['2', 2], ['3', 3], ['4', 4], ['9', 4], ['0', 4], ['x', 4]]) {
       assert.equal((await health({ [PROTOCOL_HEADER]: header })).protocol, want, `header ${header}`);
     }
   });
@@ -68,7 +69,7 @@ describe('against a real agent', () => {
     assert.equal(node.t, 'hello');
     assert.equal(node.protocol, 2); // the Node client sends 2
     assert.equal((await hello(cfg, { [PROTOCOL_HEADER]: '2' })).protocol, 2);
-    assert.equal((await hello(cfg, { [PROTOCOL_HEADER]: '7' })).protocol, 3);
+    assert.equal((await hello(cfg, { [PROTOCOL_HEADER]: '7' })).protocol, 4);
   });
 
   test('the W0 tunnel hooks: /tunnel/ports answers, /tunnel/data is refused', async () => {

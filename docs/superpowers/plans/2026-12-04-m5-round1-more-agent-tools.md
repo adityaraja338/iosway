@@ -21,7 +21,7 @@
 
 ## Review Focus
 
-1. `send_push`, `grant_permission`, `crashes` before the app was ever run (no bundle id known) → `isError` "Run the app first (run_app)", not a 500.
+1. `send_push`, `grant_permission`, `crashes` before the app was ever run (no bundle id known) → `isError` "Run the app first (iosway run ios, or run_app …)", not a 500.
 2. `record_stop` with no recording, `record_start` twice → clear `isError`, the server keeps going.
 3. `--read-only`: the changing tools are absent from `tools/list` **and** refused when called by name.
 4. `long_press` on a missing or ambiguous label → the same lists of what's on screen as `tap`.
@@ -68,7 +68,7 @@
   - `Client::crashes(&self, q: &CrashQuery) -> Result<Vec<CrashReport>>`; `CrashQuery { device: Option<String>, project: Option<String>, bundle_id: Option<String>, since: Option<String> }`; `CrashReport { file: String, time: String, exception: Option<String>, reason: Option<String>, frames: Vec<String> }`.
   - `UiAction` gains `seconds: Option<f64>` (serialized only when set); `"longpress"` is a valid `action`.
   - `version::PROTOCOL = 4`; `version::agent_tools_2_supported(health: &Health) -> bool` (agent protocol ≥ 4); `pub const AGENT_TOOLS_2_HOST_TOO_OLD: &str = "The Mac's iosway-host is too old for this tool. Update it on the Mac: npm i -g iosway-host@latest"`.
-  - A 409 `no-app` maps to `Error::Other("Run the app first (run_app), so iosway knows which app this is.")`.
+  - A 409 `no-app` maps to `Error::Other("Run the app first (iosway run ios, or run_app from an AI agent), so iosway knows which app this is.")`.
 - [ ] **Step 1: Failing tests** (mock agent pattern in `protocol.rs`): `with_caller sends the header`; `crashes parses the list`; `crashes 409 no-app gives the run-first message`; `ui_action longpress sends seconds`; `agent_tools_2_supported is false for protocol 3`; update any test asserting `PROTOCOL == 3`.
 - [ ] **Step 2: Run** `cargo test -p iosway-core` → those fail.
 - [ ] **Step 3: Implement.**

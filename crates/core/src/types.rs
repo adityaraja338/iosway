@@ -395,7 +395,7 @@ pub struct UiScreen {
 pub struct UiAction {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
-    /// tap | type | scroll | swipe
+    /// tap | longpress | type | scroll | swipe
     pub action: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -416,6 +416,9 @@ pub struct UiAction {
     pub direction: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amount: Option<f64>,
+    /// How long a longpress holds (the host: default 1, 0.3 to 5; protocol 4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
 }
 
 /// `POST /ui/action` → `{ ok, element? }`.
@@ -494,6 +497,35 @@ pub struct LogsQuery {
     pub project: String,
     pub device: Option<String>,
     pub all: bool,
+}
+
+/// Query of `GET /crashes` (protocol 4); `None` fields are left out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CrashQuery {
+    pub device: Option<String>,
+    pub project: Option<String>,
+    pub bundle_id: Option<String>,
+    /// ISO 8601: older reports are left out.
+    pub since: Option<String>,
+}
+
+/// One crash report's summary from `GET /crashes`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CrashReport {
+    pub file: String,
+    pub time: String,
+    #[serde(default)]
+    pub exception: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// The crashed thread's top frames.
+    #[serde(default)]
+    pub frames: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CrashesResponse {
+    pub crashes: Vec<CrashReport>,
 }
 
 /// The agent's error body for status >= 400: `{ error, tail?, code? }`.

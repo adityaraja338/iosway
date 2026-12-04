@@ -1540,7 +1540,7 @@ fn transcript_devices_and_sim() {
             "$ iosway sim location 51.5,-0.12\n[exit 0]\nout| ✓ location on iPhone 17 Pro\n",
             "$ iosway sim location clear\n[exit 0]\nout| ✓ location on iPhone 17 Pro\n",
             "$ iosway sim location nowhere\n[exit 1]\nerr| ✗ Location must be \"lat,lon\" or \"clear\"\n",
-            "$ iosway sim push\n[exit 1]\nerr| ✗ No bundle id. Run the app once first, or pass --bundle.\n",
+            "$ iosway sim push\n[exit 1]\nerr| ✗ Run the app first (iosway run ios, or run_app from an AI agent), so iosway knows which app this is.\n",
             "$ iosway sim erase -d AAAAAAAA-0000-4000-8000-000000000003\n[exit 0]\nout| ✓ erase on iPhone 16\n",
             "$ iosway sim shutdown\n[exit 0]\nout| ✓ shutdown on iPhone 17 Pro\n",
             "$ iosway sim frobnicate\n[exit 1]\nerr| ✗ Unknown action \"frobnicate\"\n",
@@ -1833,7 +1833,7 @@ fn transcript_doctor() {
             &[
                 "]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
                  out| ✓ Host 0.12.0 on macOS 26.0 (<ARCH>)\n\
-                 out| ✓ Protocol 3 on the Mac and on this PC\n",
+                 out| ✓ Protocol 4 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM",
                 "out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\

@@ -1,0 +1,30 @@
+{"app_name":"cng","timestamp":"2026-12-03 10:15:42.00 +0000","app_version":"1.0.0","bundleID":"com.iosway.test.cng","bug_type":"309","os_version":"iPhone OS 26.0 (23A343)","incident_id":"0F3A2C1E-1111-4C1D-9A55-3B2E6E0C0001"}
+{
+  "exception": {"type": "EXC_CRASH", "signal": "SIGABRT", "codes": "0x0000000000000000, 0x0000000000000000"},
+  "asi": {"libsystem_c.dylib": ["abort() called"]},
+  "faultingThread": 1,
+  "threads": [
+    {"id": 1001, "queue": "com.apple.main-thread", "frames": [{"imageOffset": 4660, "symbol": "mach_msg2_trap", "imageIndex": 0}]},
+    {"id": 1002, "triggered": true, "frames": [
+      {"imageOffset": 37540, "symbol": "__pthread_kill", "imageIndex": 0},
+      {"imageOffset": 25196, "symbol": "pthread_kill", "imageIndex": 1},
+      {"imageOffset": 492020, "symbol": "abort", "imageIndex": 2},
+      {"imageOffset": 81920, "imageIndex": 3},
+      {"imageOffset": 1052, "symbol": "facebook::react::ObjCTurboModule::performVoidMethodInvocation", "imageIndex": 3},
+      {"imageOffset": 2048, "symbol": "_dispatch_call_block_and_release", "imageIndex": 4},
+      {"imageOffset": 2100, "symbol": "_dispatch_client_callout", "imageIndex": 4},
+      {"imageOffset": 2200, "symbol": "_dispatch_lane_serial_drain", "imageIndex": 4},
+      {"imageOffset": 2300, "symbol": "_dispatch_lane_invoke", "imageIndex": 4},
+      {"imageOffset": 2400, "symbol": "_dispatch_root_queue_drain_deferred_wlh", "imageIndex": 4},
+      {"imageOffset": 2500, "symbol": "_dispatch_workloop_worker_thread", "imageIndex": 4},
+      {"imageOffset": 2600, "symbol": "_pthread_wqthread", "imageIndex": 1}
+    ]}
+  ],
+  "usedImages": [
+    {"name": "libsystem_kernel.dylib", "base": 4294967296, "size": 245760},
+    {"name": "libsystem_pthread.dylib", "base": 4295229440, "size": 49152},
+    {"name": "libsystem_c.dylib", "base": 4295278592, "size": 524288},
+    {"name": "cng.debug.dylib", "base": 4295802880, "size": 8388608},
+    {"name": "libdispatch.dylib", "base": 4304191488, "size": 278528}
+  ]
+}

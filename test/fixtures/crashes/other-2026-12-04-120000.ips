@@ -1,0 +1,7 @@
+{"app_name":"Other","timestamp":"2026-12-04 12:00:00.00 +0000","app_version":"2.0","bundleID":"com.example.other","bug_type":"309","os_version":"iPhone OS 26.0 (23A343)","incident_id":"0F3A2C1E-1111-4C1D-9A55-3B2E6E0C0003"}
+{
+  "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP"},
+  "faultingThread": 0,
+  "threads": [{"id": 3001, "triggered": true, "frames": [{"imageOffset": 100, "symbol": "main", "imageIndex": 0}]}],
+  "usedImages": [{"name": "Other", "base": 4294967296, "size": 4096}]
+}

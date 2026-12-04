@@ -21,10 +21,10 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::run::{RunRequest, RunStream};
 use crate::types::{
-    CodePairResponse, Device, DevicesResponse, Health, Info, LogsQuery, ManifestRequest,
-    ManifestResponse, PairResponse, Pasteboard, Probe, RotateResponse, Screen, SimRequest,
-    SimResponse, TunnelPorts, UiAction, UiActionResult, UiDescribe, UiIdle, UiIdleResult, UiScreen,
-    UploadResponse,
+    CodePairResponse, CrashQuery, CrashReport, CrashesResponse, Device, DevicesResponse, Health,
+    Info, LogsQuery, ManifestRequest, ManifestResponse, PairResponse, Pasteboard, Probe,
+    RotateResponse, Screen, SimRequest, SimResponse, TunnelPorts, UiAction, UiActionResult,
+    UiDescribe, UiIdle, UiIdleResult, UiScreen, UploadResponse,
 };
 use crate::version::{PROTOCOL, PROTOCOL_HEADER};
 
@@ -67,7 +67,12 @@ pub struct Client {
     cfg: Config,
     http: reqwest::Client,
     json_timeout: Duration,
+    /// Sent as `x-iosway-caller` ([`Client::with_caller`]).
+    caller: Option<&'static str>,
 }
+
+/// What the host's 409 `no-app` (no app run yet, so no bundle id) becomes.
+pub const RUN_APP_FIRST: &str = "Run the app first (iosway run ios, or run_app from an AI agent), so iosway knows which app this is.";
 
 /// A request body for [`Client::request`].
 #[derive(Debug)]
@@ -90,6 +95,7 @@ impl Client {
             cfg,
             http,
             json_timeout: CLI_JSON_TIMEOUT,
+            caller: None,
         }
     }
 
@@ -101,6 +107,16 @@ impl Client {
             cfg,
             http,
             json_timeout: CLI_JSON_TIMEOUT,
+            caller: None,
+        }
+    }
+
+    /// Marks every request with `x-iosway-caller: <caller>` (`iosway mcp`
+    /// sends `mcp`, and the host logs those actions).
+    pub fn with_caller(self, caller: &'static str) -> Client {
+        Client {
+            caller: Some(caller),
+            ..self
         }
     }
 
@@ -145,6 +161,9 @@ impl Client {
             .request(method, format!("{}{path}", self.cfg.base_url()));
         if let Some(t) = timeout {
             req = req.timeout(t);
+        }
+        if let Some(c) = self.caller {
+            req = req.header("x-iosway-caller", c);
         }
         req = match body {
             Body::None => req,
@@ -293,6 +312,29 @@ impl Client {
     pub async fn sim(&self, req: &SimRequest) -> Result<SimResponse> {
         self.json(Method::POST, "/sim", Some(serde_json::to_value(req)?))
             .await
+    }
+
+    /// `GET /crashes` (protocol 4: check `version::agent_tools_2_supported`
+    /// first): the app's crash reports, newest first. Query order and encoding
+    /// as `URLSearchParams`.
+    pub async fn crashes(&self, q: &CrashQuery) -> Result<Vec<CrashReport>> {
+        let params = [
+            ("device", &q.device),
+            ("project", &q.project),
+            ("bundleId", &q.bundle_id),
+            ("since", &q.since),
+        ];
+        let query: Vec<String> = params
+            .iter()
+            .filter_map(|(k, v)| v.as_ref().map(|v| format!("{k}={}", form_encode(v))))
+            .collect();
+        let path = if query.is_empty() {
+            "/crashes".to_string()
+        } else {
+            format!("/crashes?{}", query.join("&"))
+        };
+        let r: CrashesResponse = self.json(Method::GET, &path, None).await?;
+        Ok(r.crashes)
     }
 
     /// `GET /screenshot[?device=]` → PNG bytes. Status >= 400 is an [`Error::Agent`]
@@ -577,13 +619,17 @@ pub async fn agent_error(resp: reqwest::Response) -> Error {
     error_from_body(status, &bytes)
 }
 
-/// [`agent_error`] for a body already read.
+/// [`agent_error`] for a body already read. A 409 `no-app` is
+/// [`Error::Other`]\([`RUN_APP_FIRST`]).
 fn error_from_body(status: u16, body: &[u8]) -> Error {
     let text = String::from_utf8_lossy(body);
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
         // Node: `data = { error: text }`
         return Error::agent(status, Some(text.into_owned()), vec![], None);
     };
+    if status == 409 && v["code"] == "no-app" {
+        return Error::Other(RUN_APP_FIRST.to_string());
+    }
     let message = v["error"].as_str().map(str::to_string);
     let tail = v["tail"]
         .as_array()

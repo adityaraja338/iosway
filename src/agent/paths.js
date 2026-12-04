@@ -6,6 +6,8 @@ import { agentHome } from './state.js';
 const home = os.homedir();
 
 export const LOG_FILE = process.env.IOSWAY_LOG_FILE || path.join(home, 'Library', 'Logs', 'iosway-host.log');
+// Crash reports (*.ips), the simulator's apps' included: GET /crashes.
+export const CRASH_DIR = process.env.IOSWAY_CRASH_DIR || path.join(home, 'Library', 'Logs', 'DiagnosticReports');
 export const STATUS_FILE = path.join(agentHome, 'agent-status.json');
 // Tools setup installs without Homebrew (idb_companion). On the agent's PATH
 // through agent.json extraPath (addExtraPath in checks.js).

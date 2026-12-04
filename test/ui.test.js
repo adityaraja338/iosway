@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { inputEvents } from '../src/agent/screen.js';
 import { act, describe, find, idle, isErrorScreen, normalise } from '../src/agent/ui.js';
 
 // The /ui routes' logic against captured idb_companion trees (test/fixtures/ax,
@@ -197,6 +198,39 @@ test('scroll down swipes the finger up from the centre', async () => {
   assert.equal(ev.kind, 'swipe');
   assert.deepEqual([ev.nx, ev.nx2], [0.5, 0.5]);
   assert.ok(ev.ny > ev.ny2, 'finger moves up');
+});
+
+test('longpress on a label presses its centre for 1 s', async () => {
+  const dev = fakeDevice({ action: async () => ({}) });
+  const res = await act('UDID', { action: 'longpress', label: 'General' }, dev);
+  assert.equal(res.element.label, 'General');
+  assert.deepEqual(dev.calls.action, [], 'never the companion\'s tap');
+  const ev = { kind: 'longpress', nx: (16 + 185) / 402, ny: (304 + 28) / 874, ms: 1000 };
+  assert.deepEqual(dev.calls.input, [ev]);
+  // What the companion receives for it: down, a 1 s wait, up, at the centre.
+  const [down, wait, up] = inputEvents(ev, { width: 402, height: 874 });
+  assert.equal(down.press.action.touch.point.x, 201);
+  assert.equal(down.press.action.touch.point.y, 332);
+  assert.equal(down.press.direction, 'DOWN');
+  assert.equal(wait.delay.duration, 1);
+  assert.equal(up.press.direction, 'UP');
+});
+
+test('longpress seconds are clamped to 0.3-5', async () => {
+  const dev = fakeDevice();
+  await act('UDID', { action: 'longpress', x: 201, y: 437, seconds: 9 }, dev);
+  await act('UDID', { action: 'longpress', x: 201, y: 437, seconds: 0.01 }, dev);
+  assert.deepEqual(dev.calls.input.map((e) => e.ms), [5000, 300]);
+});
+
+test('longpress on a missing label is 404 not-found with the visible list', async () => {
+  await assert.rejects(act('UDID', { action: 'longpress', label: 'Log out' }, fakeDevice()), (err) => {
+    assert.equal(err.status, 404);
+    assert.equal(err.body.code, 'not-found');
+    assert.deepEqual(labels(err.body.visible), SETTINGS_BUTTONS);
+    return true;
+  });
+  await assert.rejects(act('UDID', { action: 'longpress' }, fakeDevice()), { status: 400 });
 });
 
 // ---- idle -------------------------------------------------------------------------

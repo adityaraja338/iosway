@@ -406,6 +406,7 @@ impl Tools {
             value: None,
             direction: str_arg(args, "direction"),
             amount: args["amount"].as_f64(),
+            seconds: None,
         };
         let done = client.ui_action(&req).await?;
         Ok(result(serde_json::to_value(done)?, false))

@@ -10,7 +10,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The newest protocol this client speaks, sent as [`PROTOCOL_HEADER`] with every
 /// request and upgrade. Must match `PROTOCOL` in `src/common.js`, the agent's
 /// newest (test/version.test.js checks it). See docs/protocol.md.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// The oldest agent protocol this client works with: an agent reporting a
 /// `protocol` in `[MIN_AGENT_PROTOCOL, PROTOCOL]` is fine ([`protocol_problem`]).
@@ -79,6 +79,14 @@ pub fn ui_supported(msg: &Health) -> bool {
 /// The message when [`ui_supported`] is false.
 pub const UI_HOST_TOO_OLD: &str = "The Mac's iosway-host is too old for agent tools. Update it on the Mac: npm i -g iosway-host@latest";
 
+/// Whether the agent has long press, `grant` and `/crashes` (protocol 4).
+pub fn agent_tools_2_supported(msg: &Health) -> bool {
+    agent_protocol(msg) >= 4
+}
+
+/// The message when [`agent_tools_2_supported`] is false.
+pub const AGENT_TOOLS_2_HOST_TOO_OLD: &str = "The Mac's iosway-host is too old for this tool. Update it on the Mac: npm i -g iosway-host@latest";
+
 /// None when this PC can work with the agent: its protocol (from `/health` or a
 /// hello) is in `[MIN_AGENT_PROTOCOL, PROTOCOL]`. Below that, including 0 or
 /// missing: [`mac_too_old`].
@@ -127,8 +135,8 @@ mod tests {
         );
     }
 
-    /// 2 and 3 are fine; 1, 0, missing or anything below is "update the Mac";
-    /// above 3 is "update this PC".
+    /// 2 to 4 are fine; 1, 0, missing or anything below is "update the Mac";
+    /// above 4 is "update this PC".
     #[test]
     fn protocol_problem_table() {
         let mac = |v: &str, p: i64| {
@@ -167,8 +175,12 @@ mod tests {
                 None,
             ),
             (
-                json!({ "ok": true, "version": "9.0.0", "protocol": 4 }),
-                Some(pc(4)),
+                json!({ "ok": true, "version": "0.12.0", "protocol": 4 }),
+                None,
+            ),
+            (
+                json!({ "ok": true, "version": "9.0.0", "protocol": 5 }),
+                Some(pc(5)),
             ),
             (
                 json!({ "ok": true, "version": "9.0.0", "protocol": 99 }),
@@ -180,7 +192,7 @@ mod tests {
         }
         assert_eq!(
             (MIN_AGENT_PROTOCOL, PROTOCOL, MIN_CLIENT_PROTOCOL),
-            (2, 3, 2)
+            (2, 4, 2)
         );
         assert_eq!(PROTOCOL_HEADER, "x-iosway-protocol");
     }

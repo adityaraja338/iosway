@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { agentEnv, run, runOk } from './exec.js';
+import { CRASH_DIR } from './paths.js';
 
 function runtimeLabel(id) {
   const m = /SimRuntime\.([A-Za-z]+)-(\d+)-(\d+)(?:-(\d+))?$/.exec(id);
@@ -146,4 +147,52 @@ export async function screenshot(udid, width = null) {
   } finally {
     fs.rmSync(file, { force: true });
   }
+}
+
+// What `simctl privacy grant` takes.
+export const PRIVACY_SERVICES = ['all', 'calendar', 'contacts', 'location', 'location-always', 'photos', 'photos-add',
+  'media-library', 'microphone', 'motion', 'reminders', 'siri', 'camera'];
+export const grant = (udid, service, bundleId) => runOk('xcrun', ['simctl', 'privacy', udid, 'grant', service, bundleId]);
+
+// "2026-12-04 09:10:02.00 +0000" (an .ips header's timestamp) -> a Date.
+const ipsTime = (t) => new Date(String(t).replace(' ', 'T').replace(/ ([+-]\d\d)(\d\d)$/, '$1:$2'));
+
+// One .ips report (a JSON header line, then a JSON body) -> a short summary:
+// the exception, a reason, and the crashed thread's top 10 frames.
+function summarise(file, header, body) {
+  const ex = body.exception || {};
+  const reason = ex.subtype ?? Object.values(body.asi || {}).flat()[0] ?? body.termination?.indicator ?? null;
+  const thread = body.threads?.[body.faultingThread] ?? body.threads?.find((t) => t.triggered);
+  const images = body.usedImages || [];
+  const frames = (thread?.frames || []).slice(0, 10).map((f) => {
+    const image = images[f.imageIndex]?.name ?? '?';
+    return f.symbol ? `${f.symbol} (${image})` : `${image} + 0x${Number(f.imageOffset).toString(16)}`;
+  });
+  return {
+    file,
+    time: ipsTime(header.timestamp).toISOString(),
+    exception: ex.type ? `${ex.type}${ex.signal ? ` (${ex.signal})` : ''}` : null,
+    reason: reason == null ? null : String(reason),
+    frames,
+  };
+}
+
+// The app's crash reports in CRASH_DIR, newest first: those whose header names
+// `bundleId`, from `since` (a Date) on, at most `max`.
+// ponytail: reads every .ips header each call; the folder is small (macOS trims it).
+export function listCrashes(bundleId, { since = null, max = 5 } = {}) {
+  let names;
+  try { names = fs.readdirSync(CRASH_DIR).filter((n) => n.endsWith('.ips')); } catch { return []; }
+  const out = [];
+  for (const name of names) {
+    try {
+      const text = fs.readFileSync(path.join(CRASH_DIR, name), 'utf8');
+      const nl = text.indexOf('\n');
+      const header = JSON.parse(text.slice(0, nl));
+      if (header.bundleID !== bundleId) continue;
+      if (since && ipsTime(header.timestamp) < since) continue;
+      out.push(summarise(name, header, JSON.parse(text.slice(nl + 1))));
+    } catch { /* not a report we can read */ }
+  }
+  return out.sort((a, b) => b.time.localeCompare(a.time)).slice(0, max);
 }

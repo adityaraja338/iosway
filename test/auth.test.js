@@ -63,12 +63,12 @@ const close = async (s) => {
   await s.closed;
 };
 
-test('negotiation: no header gets protocol 3 (so the PC updates), 2 gets 2, 9 gets 3 (in /health and the session hello)', async () => {
-  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health')).body).protocol, 3);
+test('negotiation: no header gets protocol 4 (so the PC updates), 2 gets 2, 9 gets 4 (in /health and the session hello)', async () => {
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health')).body).protocol, 4);
   assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '2' })).body).protocol, 2);
-  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '9' })).body).protocol, 3);
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '9' })).body).protocol, 4);
   const pc = await agent.pairWithCode({ name: 'NEGOTIATE' });
-  for (const [header, want] of [[null, 3], ['2', 2], ['9', 3]]) {
+  for (const [header, want] of [[null, 4], ['2', 2], ['9', 4]]) {
     const s = await session(pc.cfg, { protocol: header });
     assert.equal(s.hello.protocol, want, String(header));
     await close(s);

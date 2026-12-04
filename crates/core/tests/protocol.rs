@@ -10,9 +10,10 @@ use iosway_core::client::Client;
 use iosway_core::mjpeg::PartParser;
 use iosway_core::run::{RunDone, RunEvent, RunRequest};
 use iosway_core::session::{Session, SessionState};
-use iosway_core::types::{LogsQuery, SimRequest, UiAction, UiDescribe, UiIdle};
+use iosway_core::types::{CrashQuery, LogsQuery, SimRequest, UiAction, UiDescribe, UiIdle};
 use iosway_core::version::{
-    mac_too_old, pc_too_old, protocol_problem, ui_supported, UI_HOST_TOO_OLD,
+    agent_tools_2_supported, mac_too_old, pc_too_old, protocol_problem, ui_supported,
+    AGENT_TOOLS_2_HOST_TOO_OLD, UI_HOST_TOO_OLD,
 };
 use iosway_core::ws::{self, check_hello, connect_ws, ConnectError, Hello, OLDER_AGENT};
 use iosway_core::{metro, Error, VERSION};
@@ -33,25 +34,26 @@ fn health(protocol: Option<i64>) -> impl Fn(&support::Request) -> Reply {
 }
 
 #[tokio::test]
-async fn health_with_protocol_4_is_pc_too_old() {
-    let agent = MockAgent::http(health(Some(4))).await;
+async fn health_with_protocol_5_is_pc_too_old() {
+    let agent = MockAgent::http(health(Some(5))).await;
     let h = Client::new(agent.config()).health().await.unwrap();
     assert_eq!(h.name.as_deref(), Some("iosway-host"));
     let problem = protocol_problem(&h).expect("a problem");
     assert_eq!(problem, pc_too_old(&h));
     assert_eq!(
         problem,
-        format!("This PC runs iosway {VERSION} but the Mac expects protocol 4. Update iosway on this PC.")
+        format!("This PC runs iosway {VERSION} but the Mac expects protocol 5. Update iosway on this PC.")
     );
 }
 
 #[tokio::test]
-async fn health_with_protocol_2_or_3_is_fine_and_1_0_or_none_is_mac_too_old() {
-    for protocol in [2, 3] {
+async fn health_with_protocol_2_to_4_is_fine_and_1_0_or_none_is_mac_too_old() {
+    for protocol in [2, 3, 4] {
         let agent = MockAgent::http(health(Some(protocol))).await;
         let h = Client::new(agent.config()).health().await.unwrap();
         assert_eq!(protocol_problem(&h), None);
-        assert_eq!(ui_supported(&h), protocol == 3);
+        assert_eq!(ui_supported(&h), protocol >= 3);
+        assert_eq!(agent_tools_2_supported(&h), protocol >= 4);
     }
     for protocol in [Some(1), Some(0), None] {
         let agent = MockAgent::http(health(protocol)).await;
@@ -77,7 +79,7 @@ async fn requests_carry_the_iosway_headers() {
     assert_eq!(req.header("authorization"), Some("Bearer test-token"));
     assert_eq!(req.header("x-iosway-client"), Some(support::CLIENT_ID));
     assert_eq!(req.header("x-iosway-client-name"), Some("TEST-PC"));
-    assert_eq!(req.header("x-iosway-protocol"), Some("3"));
+    assert_eq!(req.header("x-iosway-protocol"), Some("4"));
 }
 
 #[tokio::test]
@@ -211,7 +213,7 @@ async fn ui_routes_send_what_the_host_expects() {
         .await
         .unwrap();
     let req = agent.last_request();
-    assert_eq!(req.header("x-iosway-protocol"), Some("3"));
+    assert_eq!(req.header("x-iosway-protocol"), Some("4"));
     assert_eq!(
         req.json(),
         json!({ "device": "iPhone 17 Pro", "match": "log" })
@@ -311,6 +313,134 @@ async fn ui_routes_send_what_the_host_expects() {
     assert_eq!(agent.last_request().path, "/screenshot?width=400");
     client.screenshot_scaled(None, None).await.unwrap();
     assert_eq!(agent.last_request().path, "/screenshot");
+}
+
+#[tokio::test]
+async fn with_caller_sends_the_header() {
+    let agent = MockAgent::http(|req| match req.path.as_str() {
+        "/info" => Reply::json(200, json!({})),
+        _ => support::not_found(req),
+    })
+    .await;
+    Client::new(agent.config()).info().await.unwrap();
+    assert_eq!(agent.last_request().header("x-iosway-caller"), None);
+    let client = Client::new(agent.config()).with_caller("mcp");
+    client.info().await.unwrap();
+    assert_eq!(agent.last_request().header("x-iosway-caller"), Some("mcp"));
+    // Kept by the other builders, and on streamed calls too.
+    let client = client.with_json_timeout(Duration::from_secs(5));
+    let _ = client
+        .run(&RunRequest {
+            project: "p".into(),
+            ..RunRequest::default()
+        })
+        .await;
+    assert_eq!(agent.last_request().path, "/run");
+    assert_eq!(agent.last_request().header("x-iosway-caller"), Some("mcp"));
+}
+
+#[tokio::test]
+async fn crashes_parses_the_list() {
+    let agent = MockAgent::http(|req| match req.path.split('?').next().unwrap() {
+        "/crashes" => Reply::json(
+            200,
+            json!({ "crashes": [
+            { "file": "cng-2026-12-04-091002.ips", "time": "2026-12-04T09:10:02.000Z",
+              "exception": "EXC_BAD_ACCESS (SIGSEGV)", "reason": null,
+              "frames": ["objc_msgSend (libobjc.A.dylib)", "cng.debug.dylib + 0x14000"] }
+        ] }),
+        ),
+        _ => support::not_found(req),
+    })
+    .await;
+    let client = Client::new(agent.config());
+    let crashes = client
+        .crashes(&CrashQuery {
+            project: Some("my app-1".into()),
+            since: Some("2026-12-04T00:00:00Z".into()),
+            ..CrashQuery::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.last_request().path,
+        "/crashes?project=my+app-1&since=2026-12-04T00%3A00%3A00Z"
+    );
+    assert_eq!(crashes.len(), 1);
+    let c = &crashes[0];
+    assert_eq!(c.file, "cng-2026-12-04-091002.ips");
+    assert_eq!(c.time, "2026-12-04T09:10:02.000Z");
+    assert_eq!(c.exception.as_deref(), Some("EXC_BAD_ACCESS (SIGSEGV)"));
+    assert_eq!(c.reason, None);
+    assert_eq!(c.frames.len(), 2);
+    client.crashes(&CrashQuery::default()).await.unwrap();
+    assert_eq!(agent.last_request().path, "/crashes");
+    client
+        .crashes(&CrashQuery {
+            device: Some("iPhone 17".into()),
+            bundle_id: Some("com.x".into()),
+            ..CrashQuery::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.last_request().path,
+        "/crashes?device=iPhone+17&bundleId=com.x"
+    );
+}
+
+#[tokio::test]
+async fn crashes_409_no_app_gives_the_run_first_message() {
+    let no_app = json!({ "error": "Run the app first, so iosway knows which app this is.", "code": "no-app" });
+    let agent = MockAgent::http(move |req| match req.path.split('?').next().unwrap() {
+        "/crashes" | "/sim" => Reply::json(409, no_app.clone()),
+        _ => support::not_found(req),
+    })
+    .await;
+    let client = Client::new(agent.config());
+    let run_first = "Run the app first (iosway run ios, or run_app from an AI agent), so iosway knows which app this is.";
+    let e = client.crashes(&CrashQuery::default()).await.unwrap_err();
+    assert!(matches!(e, Error::Other(_)), "{e:?}");
+    assert_eq!(e.to_string(), run_first);
+    let push = SimRequest {
+        action: "push".into(),
+        ..SimRequest::default()
+    };
+    assert_eq!(client.sim(&push).await.unwrap_err().to_string(), run_first);
+}
+
+#[tokio::test]
+async fn ui_action_longpress_sends_seconds() {
+    let agent = MockAgent::http(|req| match req.path.as_str() {
+        "/ui/action" => Reply::json(200, json!({ "ok": true, "element": login_button() })),
+        _ => support::not_found(req),
+    })
+    .await;
+    let client = Client::new(agent.config());
+    client
+        .ui_action(&UiAction {
+            action: "longpress".into(),
+            label: Some("Log in".into()),
+            seconds: Some(2.5),
+            ..UiAction::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.last_request().json(),
+        json!({ "action": "longpress", "label": "Log in", "seconds": 2.5 })
+    );
+}
+
+#[test]
+fn agent_tools_2_supported_is_false_for_protocol_3() {
+    let h = |p: i64| serde_json::from_value(json!({ "ok": true, "protocol": p })).unwrap();
+    assert!(!agent_tools_2_supported(&h(3)));
+    assert!(agent_tools_2_supported(&h(4)));
+    assert_eq!(
+        AGENT_TOOLS_2_HOST_TOO_OLD,
+        "The Mac's iosway-host is too old for this tool. Update it on the Mac: npm i -g iosway-host@latest"
+    );
 }
 
 #[tokio::test]
@@ -698,11 +828,11 @@ async fn run_stream_bad_line_and_refusal() {
 }
 
 #[tokio::test]
-async fn hello_with_protocol_4_is_a_mismatch() {
-    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(4)), Then::Serve)).await;
+async fn hello_with_protocol_5_is_a_mismatch() {
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(5)), Then::Serve)).await;
     let mut ws = connect_ws(&agent.config(), "/session").await.unwrap();
     let expected = format!(
-        "This PC runs iosway {VERSION} but the Mac expects protocol 4. Update iosway on this PC."
+        "This PC runs iosway {VERSION} but the Mac expects protocol 5. Update iosway on this PC."
     );
     assert_eq!(
         check_hello(&mut ws).await,
@@ -1176,7 +1306,7 @@ async fn pair_with_code_saves_this_pcs_own_token() {
 
     // /health with the protocol header; the code as typed, with the client id.
     let health = &requests_to(&agent, "GET", "/health")[0];
-    assert_eq!(health.header("x-iosway-protocol"), Some("3"));
+    assert_eq!(health.header("x-iosway-protocol"), Some("4"));
     let code = &requests_to(&agent, "POST", "/pair/code")[0];
     assert_eq!(code.json(), json!({ "code": "482 913", "force": false }));
     assert_eq!(code.header("x-iosway-client"), Some("kept-client-id-1"));
@@ -1241,7 +1371,7 @@ async fn pair_with_code_against_other_agents() {
             None,
             "The Mac runs iosway 0.6.2 (protocol 0). Update it on the Mac",
         ),
-        (Some(4), "This PC runs iosway"),
+        (Some(5), "This PC runs iosway"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
         let e = pair_with_code(&store, code_request(agent.port, "123456", false))
@@ -1354,7 +1484,7 @@ async fn ensure_ready_refuses_other_protocols() {
     for (protocol, start) in [
         (Some(1), "The Mac runs iosway 0.6.2 (protocol 1)."),
         (Some(0), "The Mac runs iosway 0.6.2 (protocol 0)."),
-        (Some(4), "This PC runs iosway"),
+        (Some(5), "This PC runs iosway"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
         let (_dir, store) = bare_pairing(&agent);
