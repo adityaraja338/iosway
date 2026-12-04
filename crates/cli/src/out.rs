@@ -72,7 +72,10 @@ fn marks_for(s: &str, console: bool, windows: bool) -> String {
             '→' => r.push_str("->"),
             '…' => r.push_str("..."),
             '▸' | '›' => r.push('>'),
-            '—' => r.push('-'),
+            '—' | '–' => r.push('-'),
+            // Names from the Mac: macOS writes "Aditya’s Mac mini".
+            '’' | '‘' => r.push('\''),
+            '“' | '”' => r.push('"'),
             c => r.push(c),
         }
     }
@@ -206,8 +209,11 @@ mod tests {
 
     #[test]
     fn ascii_marks_in_windows_pipes() {
-        let s = "✓ Paired → Studio… ✗ 😀";
-        assert_eq!(marks_for(s, false, true), "+ Paired -> Studio... x 😀");
+        let s = "✓ Paired → Aadi’s “Studio”… ✗ 😀";
+        assert_eq!(
+            marks_for(s, false, true),
+            "+ Paired -> Aadi's \"Studio\"... x 😀"
+        );
         assert_eq!(marks_for(s, true, true), s);
         assert_eq!(marks_for(s, false, false), s);
     }
