@@ -1,6 +1,5 @@
 // One window: one device, its stream, the toolbar and footer, and the device
-// menu and question (egui, gpu/ui.rs) drawn inside it. The same behaviour as
-// win/viewer.rs; input on the picture goes through core::input::ViewerState.
+// menu and question (egui, gpu/ui.rs) drawn inside it. Input on the picture goes through core::input::ViewerState.
 // Window events reach egui first; what egui takes never reaches the simulator.
 
 use std::sync::atomic::Ordering;
@@ -191,9 +190,8 @@ impl Viewer {
     }
 
     // ---- window shape ----------------------------------------------------------
-    // Like the Win32 window: it takes the device's shape when the picture's shape
-    // changes. ponytail: unlike Win32 there's no aspect lock while dragging an
-    // edge (winit has no portable hook for it); the phone just fits the space.
+    // The window takes the device's shape when the picture's shape changes.
+    // ponytail: there's no aspect lock while dragging an edge (winit has no portable hook for it); the phone just fits the space.
 
     fn aspect(&self) -> Option<f32> {
         let f = self.input.frame;

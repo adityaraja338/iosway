@@ -133,7 +133,7 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [client] `doctor` on a Mac or Linux client says "This PC" and shows a Wake-on-LAN address of 02:00:00:00:00:00 when host and client are the same Mac.
 - [ ] [host] setup marks the iOS runtime and simulator "Waiting for: Xcode components" even when runtimes are installed; the Mac block's Xcode line shows /Applications/Xcode.app when another Xcode is selected.
 - [ ] [client] The Metro firewall hint (`crates/core/src/metro.rs`, `doctor.rs`) gives the Windows PowerShell rule on every OS; on macOS and Linux name the system firewall instead (the Node golden is Windows-only).
-- [ ] [view] Move Windows onto the winit + wgpu renderer (`desktop/src/gpu/`, as macOS and Linux since 0.8): Media Foundation behind `Decoder`, the clipboard and single instance; then delete `win/` and Direct2D. Needs a person on Windows.
+- [x] [view] Move Windows onto the winit + wgpu renderer (`desktop/src/gpu/`, as macOS and Linux since 0.8): Media Foundation behind `Decoder`, the clipboard and single instance; then delete `win/` and Direct2D. Needs a person on Windows.
 - [ ] [gui] First-run wizard: find the Mac, pair with the code, run the checks with a fix button for each, pick the project, first build.
 - [ ] [gui] Build progress by stage (dependencies, prebuild, pods, compile) instead of raw output, explaining that the first build takes several minutes.
 - [ ] [gui] Mac status: versions, Xcode, idb_companion, disk space, connected PC, log tail. Offer missing installs through the agent where no sudo is needed ("idb_companion is missing: Install").

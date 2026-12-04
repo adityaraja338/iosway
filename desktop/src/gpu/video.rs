@@ -44,7 +44,6 @@ pub fn spawn(win: u32, window: Arc<Window>, slot: Slot, stats: Arc<Stats>, ui: U
                         window.request_redraw();
                         continue;
                     }
-                    VideoCmd::Resize(..) | VideoCmd::Redraw => continue,
                     VideoCmd::Frame { gen: g, data } if g == gen && !data.is_empty() => {
                         let key = data[0] == 1;
                         if waiting_key && !key {

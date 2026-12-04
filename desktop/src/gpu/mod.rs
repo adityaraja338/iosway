@@ -1,7 +1,6 @@
 // The winit + wgpu window (Windows, macOS and Linux): the process, one connection to the
 // Mac shared by every window, the device list, routing of background events to
-// the right window, and the rules for one device per window. The same rules as
-// win/app.rs; the device menu and the "this window or a new one" question are
+// the right window, and the rules for one device per window. The device menu and the "this window or a new one" question are
 // drawn inside the window with egui (gpu/ui.rs) instead of being OS popups.
 
 mod chrome;

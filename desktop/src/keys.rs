@@ -140,24 +140,7 @@ pub fn hid_from_winit(key: winit::keyboard::KeyCode) -> Option<u32> {
     hid_from_scancode(scan, ext)
 }
 
-// Keys the fallback (POST /input) mode (Windows virtual-key codes) sends as key presses rather than typed text.
-#[cfg(windows)]
-pub fn fallback_key(vk: u16) -> Option<u32> {
-    match vk {
-        0x0D => Some(40), // Enter
-        0x1B => Some(41), // Escape
-        0x08 => Some(42), // Backspace
-        0x09 => Some(43), // Tab
-        0x2E => Some(76), // Delete
-        0x27 => Some(79), // Right
-        0x25 => Some(80), // Left
-        0x28 => Some(81), // Down
-        0x26 => Some(82), // Up
-        _ => None,
-    }
-}
-
-// The same keys by HID code, for windows that read physical keys directly.
+// Keys the fallback (POST /input) mode sends as key presses rather than typed text, by HID code.
 pub fn fallback_hid(hid: u32) -> Option<u32> {
     matches!(hid, 40..=43 | 76 | 79..=82).then_some(hid)
 }

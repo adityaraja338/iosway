@@ -4,8 +4,7 @@
 // running process.
 //
 // core/ is the OS-free part (layout, the connection, input gestures); gpu/ is
-// the winit + wgpu window used everywhere; win/ is the old Win32 + Direct3D
-// window, kept building but unused until it's deleted.
+// the winit + wgpu window, used on every OS.
 
 #![windows_subsystem = "windows"]
 
@@ -14,9 +13,6 @@ mod core;
 mod decode;
 mod gpu;
 mod keys;
-#[cfg(windows)]
-#[allow(dead_code)]
-mod win;
 
 fn main() {
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {

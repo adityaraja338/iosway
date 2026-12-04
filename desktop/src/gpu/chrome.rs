@@ -1,7 +1,5 @@
-// What a window looks like: the same toolbar, footer, phone frame, toasts and
-// colours as the Win32 window (win/viewer.rs, win/video.rs), plus tooltips,
-// which Windows draws itself there (the device menu and the question are
-// egui, gpu/ui.rs). Icons are Lucide's, from a font cut to the ones used. All sizes are points times `s`.
+// What a window looks like: the toolbar, footer, phone frame, toasts,
+// colours and tooltips (the device menu and the question are egui, gpu/ui.rs). Icons are Lucide's, from a font cut to the ones used. All sizes are points times `s`.
 
 use crate::core::layout::{Layout, RectF, Rgb, Theme};
 

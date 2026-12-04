@@ -209,7 +209,7 @@ fn wheel_becomes_one_scroll() {
     let c = s.tick(ms(t, 70));
     let HostCall::Live(v) = &c[0] else { panic!() };
     assert_eq!(v["t"], json!("scroll"));
-    // As the Win32 window always sent it: scrolling down is a positive dy in points.
+    // Scrolling down is a positive dy in points.
     assert!(v["dy"].as_f64().unwrap() > 100.0);
     // Off the screen: ignored.
     assert!(s.handle_at(InputEvent::Wheel { x: 1.0, y: 1.0, dx: 0.0, dy: 100.0 }, t).is_empty());

@@ -2,7 +2,7 @@
 // and text on top in two layers (the chrome, then tooltips), then egui (the
 // device menu and the question, gpu/ui.rs). Colours are the
 // theme's sRGB values written straight to a non-sRGB surface, so they blend
-// like Direct2D does on Windows and match the Win32 window.
+// the same on every OS.
 
 use std::sync::Arc;
 

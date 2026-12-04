@@ -14,7 +14,7 @@ Expo is the only supported framework today. The project is young, so bug reports
 | `Cargo.toml`, `Cargo.lock` | The Rust workspace: `crates/core`, `crates/cli` and `desktop`. Builds go to `target/` |
 | `crates/core/` | `iosway-core`: the Rust client (config, pairing, doctor, session, sync, run, devices, discovery, netif, wake, tunnel and tunnel_files). No OS-only code |
 | `crates/cli/` | `iosway-cli`, which builds `iosway` (`iosway.exe` on Windows): pairing, `doctor`, `run`, `reverse`, `tunnel`, `wake`, the interactive session and the rest |
-| `desktop/` | `iosway-agent`, the simulator window for Windows, macOS and Linux, built on the core. `src/core/` is shared; Windows uses its Win32 + Direct3D 11 renderer in `src/win/`, macOS and Linux use winit + wgpu in `src/gpu/` |
+| `desktop/` | `iosway-agent`, the simulator window for Windows, macOS and Linux, built on the core. `src/core/` is shared; every OS uses the winit + wgpu window in `src/gpu/` |
 | `proto/` | `idb.proto`, copied from Meta's idb, for talking to idb_companion |
 | `packaging/` | The Windows installer and zip README (`packaging/windows/install.ps1`, `README.txt`) |
 | `scripts/` | `test.mjs` (runs the tests) and `client-golden.mjs` (what `test/client/sync.js` sees, for the Rust golden tests) |

@@ -73,7 +73,7 @@ iosway CLI (Rust)                                        ├─ native build: ex
  ├─ run ios ──── HTTP: sync, build, install, launch ──────▶ ├─ simctl / devicectl: boot, install, launch, settings
  ├─ logs, sim, doctor, stream-test ─── HTTP ──────────────▶ ├─ live view: idb_companion per simulator (gRPC)
  └─ view: starts iosway-agent.exe (Rust, desktop/)        │    ├─ video_stream (H.264 from the simulator framebuffer)
-      └─ native window (Direct3D, hardware H.264 decode)    │    └─ hid (touch, keys, buttons)
+      └─ native window (wgpu, Media Foundation H.264)       │    └─ hid (touch, keys, buttons)
            ├─ WebSocket /live, direct ─────────────────────▶│
            │    ◀── H.264 frames      input events ──▶      └─ fallback view: simctl screenshots    
            └─ HTTP (fallback stream, screenshots, settings)

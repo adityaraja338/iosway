@@ -3,7 +3,7 @@
 // desktop is dark (when winit can't tell), and an error box for startup.
 // ponytail: on macOS and Linux the clipboard goes through the OS's own
 // command-line tools (pbcopy, wl-copy, xclip, xsel); a clipboard crate if one
-// of them proves flaky. Windows uses Win32 (as win/ did).
+// of them proves flaky. Windows uses Win32.
 
 #[cfg(unix)]
 use std::io::Write;

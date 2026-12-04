@@ -140,118 +140,11 @@ mod tests {
     }
 }
 
-// Resizing the window by an edge or corner while keeping the device's shape.
-pub mod sizing {
-    // Which edge is being dragged, as WM_SIZING numbers them (WMSZ_*).
-    pub const LEFT: u32 = 1;
-    pub const RIGHT: u32 = 2;
-    pub const TOP: u32 = 3;
-    pub const TOP_LEFT: u32 = 4;
-    pub const TOP_RIGHT: u32 = 5;
-    pub const BOTTOM: u32 = 6;
-    pub const BOTTOM_LEFT: u32 = 7;
-    #[allow(dead_code)] // the default case
-    pub const BOTTOM_RIGHT: u32 = 8;
-
-    // `rect` is the proposed window [left, top, right, bottom]. `extra` is the
-    // window size minus the device screen's, `min` the smallest screen, and `a`
-    // the screen's width / height. The dragged side follows the mouse; the other
-    // follows the shape. The edges opposite the drag stay put.
-    pub fn keep_aspect(edge: u32, rect: [i32; 4], a: f32, extra: (f32, f32), min: (f32, f32)) -> [i32; 4] {
-        let [mut left, mut top, mut right, mut bottom] = rect;
-        let mut sw = ((right - left) as f32 - extra.0).max(1.0);
-        let mut sh = ((bottom - top) as f32 - extra.1).max(1.0);
-        match edge {
-            LEFT | RIGHT => sh = sw / a,
-            TOP | BOTTOM => sw = sh * a,
-            _ if sw / a > sh => sh = sw / a,
-            _ => sw = sh * a,
-        }
-        if sw < min.0 || sh < min.1 {
-            (sw, sh) = min;
-        }
-        let (w, h) = ((sw + extra.0).ceil() as i32, (sh + extra.1).ceil() as i32);
-        if matches!(edge, LEFT | TOP_LEFT | BOTTOM_LEFT) {
-            left = right - w;
-        } else {
-            right = left + w;
-        }
-        if matches!(edge, TOP | TOP_LEFT | TOP_RIGHT) {
-            top = bottom - h;
-        } else {
-            bottom = top + h;
-        }
-        [left, top, right, bottom]
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        const EXTRA: (f32, f32) = (100.0, 150.0);
-        const MIN: (f32, f32) = (180.0, 240.0);
-
-        fn screen(r: [i32; 4]) -> (f32, f32) {
-            ((r[2] - r[0]) as f32 - EXTRA.0, (r[3] - r[1]) as f32 - EXTRA.1)
-        }
-
-        #[test]
-        fn every_edge_keeps_the_shape() {
-            // An iPad window (3:4 screen, 600x800) at (100, 50), each edge dragged out by 120.
-            let start = [100, 50, 800, 1000];
-            let cases = [
-                (LEFT, [-20, 50, 800, 1000]),
-                (RIGHT, [100, 50, 920, 1000]),
-                (TOP, [100, -70, 800, 1000]),
-                (BOTTOM, [100, 50, 800, 1120]),
-                (TOP_LEFT, [-20, -70, 800, 1000]),
-                (TOP_RIGHT, [100, -70, 920, 1000]),
-                (BOTTOM_LEFT, [-20, 50, 800, 1120]),
-                (BOTTOM_RIGHT, [100, 50, 920, 1120]),
-            ];
-            assert_eq!(screen(start), (600.0, 800.0));
-            for (edge, proposed) in cases {
-                let r = keep_aspect(edge, proposed, 0.75, EXTRA, MIN);
-                let (sw, sh) = screen(r);
-                assert!((sw / sh - 0.75).abs() < 0.005, "edge {edge}: {sw}x{sh}");
-                assert!(sw > 600.0, "edge {edge}: grew");
-                // The edges opposite the drag don't move.
-                if matches!(edge, LEFT | TOP_LEFT | BOTTOM_LEFT) {
-                    assert_eq!(r[2], 800, "edge {edge}: right fixed");
-                } else {
-                    assert_eq!(r[0], 100, "edge {edge}: left fixed");
-                }
-                if matches!(edge, TOP | TOP_LEFT | TOP_RIGHT) {
-                    assert_eq!(r[3], 1000, "edge {edge}: bottom fixed");
-                } else {
-                    assert_eq!(r[1], 50, "edge {edge}: top fixed");
-                }
-            }
-        }
-
-        #[test]
-        fn side_drags_follow_the_mouse_exactly() {
-            // Width dragged to a 720 wide screen: height becomes 960.
-            assert_eq!(screen(keep_aspect(RIGHT, [100, 50, 920, 1000], 0.75, EXTRA, MIN)), (720.0, 960.0));
-            // Height dragged to a 640 tall screen: width becomes 480.
-            assert_eq!(screen(keep_aspect(BOTTOM, [100, 50, 800, 840], 0.75, EXTRA, MIN)), (480.0, 640.0));
-        }
-
-        #[test]
-        fn landscape_and_minimum() {
-            // A landscape phone keeps its wide shape.
-            let (sw, sh) = screen(keep_aspect(BOTTOM_RIGHT, [0, 0, 1300, 700], 2.175, EXTRA, MIN));
-            assert!((sw / sh - 2.175).abs() < 0.01, "{sw}x{sh}");
-            // Dragging smaller than the minimum stops at the minimum.
-            assert_eq!(screen(keep_aspect(TOP_LEFT, [500, 500, 520, 520], 0.75, EXTRA, MIN)), MIN);
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
 impl Rgb {
+    #[cfg(windows)]
     pub fn colorref(self) -> u32 {
         self.0 as u32 | (self.1 as u32) << 8 | (self.2 as u32) << 16
     }
