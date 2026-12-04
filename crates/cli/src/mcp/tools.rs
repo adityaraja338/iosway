@@ -36,7 +36,7 @@ pub(super) fn list() -> Vec<Value> {
             "device": s("Simulator name or UDID, e.g. \"iPhone 17 Pro\" (default: the Mac's choice, then whatever was used last)."),
             "rebuild": b("Force a native build."),
         }), &[]),
-        tool("reload_app", "Reload the app's JavaScript (relaunches the app if Metro can't). Use it when Fast Refresh didn't pick a change up.", json!({}), &[]),
+        tool("reload_app", "Reload the app's JavaScript (relaunches the app if Metro can't). Use it when Fast Refresh didn't pick a change up; returns the screen once it settles.", json!({}), &[]),
         tool("screenshot", "A PNG of the simulator screen, 400 px wide unless full. Use it to see layout, colours and images that describe_ui can't tell you.", json!({
             "full": b("Full resolution instead of 400 px wide."),
         }), &[]),
@@ -276,15 +276,20 @@ impl Tools {
         Ok(matches!(self.metro, Some(MetroState::Ours(_))))
     }
 
+    /// Reloads, then waits for the screen to settle and returns it: read
+    /// straight after a reload, the tree is empty while the app redraws.
     async fn reload_app(&mut self) -> Result<Value> {
-        if reload(self.metro_port).await.is_ok() {
-            return Ok(result("Reloaded the JavaScript through Metro.", false));
-        }
-        self.relaunch().await?;
-        Ok(result(
-            "Metro didn't answer the reload; relaunched the app.",
-            false,
-        ))
+        let how = if reload(self.metro_port).await.is_ok() {
+            "Reloaded the JavaScript through Metro."
+        } else {
+            self.relaunch().await?;
+            "Metro didn't answer the reload; relaunched the app."
+        };
+        let screen = match self.settled_screen(UiDescribe::default()).await {
+            Ok(s) => serde_json::to_value(s)?,
+            Err(e) => json!(message(&e)),
+        };
+        Ok(result(json!({ "reloaded": how, "screen": screen }), false))
     }
 
     /// `run ios` without the sync: launches the app again.

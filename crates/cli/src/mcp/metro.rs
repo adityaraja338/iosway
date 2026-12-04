@@ -37,7 +37,9 @@ pub struct OwnedMetro {
 impl OwnedMetro {
     /// `Theirs` when something already answers as Metro on `port`; else starts
     /// `npx expo start [--dev-client] --port <port>` in `root` (`--dev-client` as
-    /// `metro::expo_start_command` decides), with `CI=1` so Expo doesn't prompt.
+    /// `metro::expo_start_command` decides). No `CI=1`: it turns off Metro's file
+    /// watching, so the agent's edits would never reach the app. Expo doesn't
+    /// prompt anyway: stdin is null and the output is piped.
     pub async fn ensure(root: &Path, port: u16) -> Result<MetroState> {
         if metro::metro_running(port).await {
             return Ok(MetroState::Theirs);
@@ -47,10 +49,7 @@ impl OwnedMetro {
         if metro::has_dev_client(root) {
             cmd.arg("--dev-client");
         }
-        cmd.arg("--port")
-            .arg(port.to_string())
-            .current_dir(root)
-            .env("CI", "1");
+        cmd.arg("--port").arg(port.to_string()).current_dir(root);
         Ok(MetroState::Ours(Self::spawn(cmd, port).await?))
     }
 
