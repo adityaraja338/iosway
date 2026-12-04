@@ -175,7 +175,7 @@ Pass → Task 3. Fail → fix in Task 2 before anything is deleted. Tasks 4–6 
 **Interfaces:**
 - `pub struct MacList { pub paired: Vec<MacRow>, pub nearby: Vec<FoundMac>, pub before: Vec<MacRow> }`; `pub struct MacRow { pub cfg: Config, pub current: bool }`.
 - `pub fn group(saved: Vec<Config>, current: Option<&str>, online: &HashSet<String>, found: Vec<FoundMac>) -> MacList` (pure): a saved Mac is `paired` if its key is in `online`, else `before`; a found Mac whose `agent_id` matches a saved entry is dropped from `nearby` (and counts as online — see `list`); sorted by name.
-- `pub async fn list(store: &ConfigStore) -> MacList`: in parallel, `Client::probe_health` on each saved address (1.5 s) and `discovery::browse(DEFAULT_TIMEOUT)`; a saved Mac that didn't answer but was found by `agentId` gets its new host/port saved (through `ConfigStore::save` **without** changing current — add `save_entry(&self, cfg) -> Result<()>` for that) and counts as online.
+- `pub async fn list(store: &ConfigStore) -> MacList`: in parallel, `Client::probe_health` on each saved address (1.5 s) and `discovery::browse(DEFAULT_TIMEOUT)`; a saved Mac that didn't answer but was found by `agentId` gets its new host/port saved (through `ConfigStore::update`, from Task 5, which changes that entry without changing current) and counts as online.
 
 - [ ] **Step 1: Failing tests:** `group_splits_online_and_offline`, `group_lists_a_found_paired_mac_once`, `group_sorts_by_name`; `list_moves_a_mac_found_at_a_new_address` (mock agent + `IOSWAY_MDNS_TARGET` fake answer, as the discovery tests do) → entry's host updated, current unchanged.
 - [ ] **Step 2: Run** `cargo test -p iosway-core macs` → fail.
