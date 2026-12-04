@@ -1263,6 +1263,21 @@ fn saved(store: &ConfigStore) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(store.file()).unwrap()).unwrap()
 }
 
+/// The current Mac's entry in config.json.
+fn saved_mac(store: &ConfigStore) -> serde_json::Value {
+    let v = saved(store);
+    let current = v["current"].as_str().unwrap().to_string();
+    v["macs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| {
+            iosway_core::config::key(&serde_json::from_value((*e).clone()).unwrap()) == current
+        })
+        .unwrap()
+        .clone()
+}
+
 fn requests_to(agent: &MockAgent, method: &str, path: &str) -> Vec<support::Request> {
     agent
         .requests()
@@ -1293,12 +1308,12 @@ async fn pair_with_code_saves_this_pcs_own_token() {
     assert_eq!(out.info.macos.as_deref(), Some("26.0"));
     assert_eq!(out.file, store.file());
 
-    let v = saved(&store);
+    assert_eq!(saved(&store)["clientId"], "kept-client-id-1");
+    let v = saved_mac(&store);
     assert_eq!(v["host"], "127.0.0.1");
     assert_eq!(v["port"], agent.port);
     assert_eq!(v["token"], "own-code-token");
     assert_eq!(v["tokenKind"], "pc");
-    assert_eq!(v["clientId"], "kept-client-id-1");
     assert_eq!(v["agentId"], "mac-1");
     assert_eq!(v["macName"], "Studio");
     assert_eq!(v["wake"], serde_json::to_value(wake_info()).unwrap());
@@ -1351,7 +1366,7 @@ async fn pair_with_code_errors_keep_their_codes() {
     pair_with_code(&store, code_request(agent.port, "444444", true))
         .await
         .unwrap();
-    assert_eq!(saved(&store)["token"], "own-code-token");
+    assert_eq!(saved_mac(&store)["token"], "own-code-token");
 }
 
 #[tokio::test]
@@ -1681,34 +1696,110 @@ async fn unpair_tells_the_mac_and_forgets_it() {
     )
     .unwrap();
 
-    let out = unpair(&store).await.unwrap();
+    let out = unpair(&store, None).await.unwrap();
     assert_eq!(out.mac_name, "Studio");
     assert!(out.mac_forgot);
     let del = &requests_to(&agent, "DELETE", "/pair")[0];
     assert_eq!(del.header("authorization"), Some("Bearer test-token"));
     let v = saved(&store);
-    assert_eq!(
-        v,
-        json!({ "host": "", "port": agent.port, "token": "", "clientId": "kept-client-id-1", "someKey": 1 })
-    );
+    assert_eq!(v, json!({ "clientId": "kept-client-id-1", "macs": [] }));
     assert!(matches!(store.require(), Err(Error::NotPaired)));
     // A running helper is told to stop, and the ports are gone.
     let t = tunnel_files::load(&store);
     assert!(t.stop && t.ports.is_empty());
 
     // Not paired any more.
-    assert!(matches!(unpair(&store).await, Err(Error::NotPaired)));
+    assert!(matches!(unpair(&store, None).await, Err(Error::NotPaired)));
 
     // A Mac that can't be reached: forgotten here only (the host is the name
     // when there's no macName).
     let (_dir, store) = temp_store();
     store.save(&support::config(closed_port())).unwrap();
-    let out = unpair(&store).await.unwrap();
+    let out = unpair(&store, None).await.unwrap();
     assert_eq!(
         (out.mac_name.as_str(), out.mac_forgot),
         ("127.0.0.1", false)
     );
     assert!(!tunnel_files::tunnel_file(&store).exists());
+}
+
+/// A second mock Mac ("mac-2", "Mini") that pairs with any code and forgets
+/// this PC on `DELETE /pair`.
+async fn second_mac() -> MockAgent {
+    MockAgent::http(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/health") => Reply::json(
+            200,
+            json!({ "ok": true, "name": "iosway-host", "version": "0.7.0", "platform": "darwin", "protocol": 2, "protocolMin": 2, "protocolMax": 2, "agentId": "mac-2", "macName": "Mini" }),
+        ),
+        ("POST", "/pair/code") => Reply::json(
+            200,
+            json!({ "ok": true, "token": "mini-token", "agentId": "mac-2", "macName": "Mini" }),
+        ),
+        ("GET", "/info") => Reply::json(200, json!({ "version": "0.7.0", "macos": "26.0" })),
+        ("DELETE", "/pair") => Reply::json(200, json!({ "ok": true })),
+        _ => support::not_found(req),
+    })
+    .await
+}
+
+#[tokio::test]
+async fn pairing_a_second_mac_keeps_the_first() {
+    let (studio, _) = mac_agent(Some(2)).await;
+    let mini = second_mac().await;
+    let (_dir, store) = temp_store();
+    pair_with_code(&store, code_request(studio.port, "123456", false))
+        .await
+        .unwrap();
+    let id = store.client_id().unwrap();
+    pair_with_code(&store, code_request(mini.port, "123456", false))
+        .await
+        .unwrap();
+    let macs = store.macs();
+    assert_eq!(
+        macs.iter()
+            .map(|m| m.mac_name.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["Studio", "Mini"]
+    );
+    assert_eq!(macs[0].token, "own-code-token");
+    assert_eq!(store.load().unwrap().token, "mini-token");
+    assert_eq!(store.current_key().as_deref(), Some("mac-2"));
+    // One client id for both Macs.
+    let code = &requests_to(&mini, "POST", "/pair/code")[0];
+    assert_eq!(code.header("x-iosway-client"), Some(id.as_str()));
+    assert!(macs.iter().all(|m| m.client_id == id));
+
+    // Rotation on the current Mac changes only its entry.
+    let cfg = ensure_ready(&store, |_| {}).await.unwrap();
+    assert_eq!(cfg.agent_id.as_deref(), Some("mac-2"));
+    assert_eq!(store.macs()[0].token, "own-code-token");
+}
+
+#[tokio::test]
+async fn unpair_by_name_removes_only_that_mac() {
+    let (studio, _) = mac_agent(Some(2)).await;
+    let mini = second_mac().await;
+    let (_dir, store) = temp_store();
+    pair_with_code(&store, code_request(studio.port, "123456", false))
+        .await
+        .unwrap();
+    pair_with_code(&store, code_request(mini.port, "123456", false))
+        .await
+        .unwrap();
+    let out = unpair(&store, Some("studio")).await.unwrap();
+    assert_eq!((out.mac_name.as_str(), out.mac_forgot), ("Studio", true));
+    let del = &requests_to(&studio, "DELETE", "/pair")[0];
+    assert_eq!(del.header("authorization"), Some("Bearer own-code-token"));
+    assert!(requests_to(&mini, "DELETE", "/pair").is_empty());
+    let left: Vec<_> = store
+        .macs()
+        .into_iter()
+        .map(|m| m.mac_name.unwrap())
+        .collect();
+    assert_eq!(left, ["Mini"]);
+    assert_eq!(store.load().unwrap().agent_id.as_deref(), Some("mac-2"));
+    let e = unpair(&store, Some("Studio")).await.unwrap_err();
+    assert_eq!(e.to_string(), "No paired Mac called Studio. Paired: Mini.");
 }
 
 #[tokio::test]

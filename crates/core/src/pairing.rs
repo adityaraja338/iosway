@@ -1,6 +1,6 @@
 //! Pairing this PC with a Mac, and keeping the pairing usable:
 //! - `iosway pair [<mac-ip>]` with a code: [`pair_with_code`]
-//! - `iosway unpair`: [`unpair`]
+//! - `iosway unpair [<name>]`: [`unpair`]
 //! - every command: [`ensure_ready`] instead of `store.require()`
 
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::client::Client;
-use crate::config::{new_client_id, Config, ConfigStore, TokenKind};
+use crate::config::{key, new_client_id, Config, ConfigStore, TokenKind};
 use crate::error::{Error, Result};
 use crate::types::{Health, Info, RotateResponse};
 use crate::version::protocol_problem;
@@ -62,11 +62,53 @@ pub struct PairOutcome {
 
 /// The saved `clientId`, else a new one.
 fn saved_client_id(store: &ConfigStore) -> String {
-    store
-        .load()
-        .map(|c| c.client_id)
-        .filter(|id| !id.is_empty())
-        .unwrap_or_else(new_client_id)
+    store.client_id().unwrap_or_else(new_client_id)
+}
+
+pub const LOCKED: &str = "Too many wrong codes, so the Mac closed pairing. Run iosway-host pair on the Mac for a new code.";
+
+pub const CLOSED: &str =
+    "Pairing isn't open on the Mac (a code lasts 2 minutes). Run iosway-host pair on the Mac.";
+
+/// A [`pair_with_code`] error the CLI and the window word the same way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum PairProblem {
+    /// `text`: "That code is wrong. {n} tries left."
+    WrongCode { attempts_left: u64, text: String },
+    /// [`LOCKED`]
+    Locked(String),
+    /// [`CLOSED`]
+    Closed(String),
+    /// Another PC has the Mac; `by` is its name, or "another iosway install
+    /// on {name}" when it has this PC's name (WSL and Windows on one PC).
+    InUse { by: String },
+}
+
+/// The [`PairProblem`] of a pairing error, or None for any other error (and
+/// for `in-use` when the request already had `force`).
+pub fn pair_error_text(err: &Error, force: bool) -> Option<PairProblem> {
+    match err.code()? {
+        "wrong-code" => {
+            let left = err.details()["attemptsLeft"].as_u64().unwrap_or(0);
+            let tries = if left == 1 { "try" } else { "tries" };
+            Some(PairProblem::WrongCode {
+                attempts_left: left,
+                text: format!("That code is wrong. {left} {tries} left."),
+            })
+        }
+        "pairing-locked" => Some(PairProblem::Locked(LOCKED.into())),
+        "pairing-closed" => Some(PairProblem::Closed(CLOSED.into())),
+        "in-use" if !force => {
+            let by = err.details()["by"].as_str().unwrap_or("another PC");
+            let by = if by == crate::config::client_name() {
+                format!("another iosway install on {by}")
+            } else {
+                by.to_string()
+            };
+            Some(PairProblem::InUse { by })
+        }
+        _ => None,
+    }
 }
 
 fn non_empty(s: Option<&str>) -> Option<String> {
@@ -156,15 +198,20 @@ pub struct Unpaired {
     pub mac_forgot: bool,
 }
 
-/// `iosway unpair`: `DELETE /pair` (a 401 counts as done: the Mac already
-/// forgot this PC; any other failure, such as an unreachable Mac, is not an
-/// error, see
-/// [`Unpaired::mac_forgot`]), then saves config.json without `host`, `token`
-/// and the Mac's keys, keeping `clientId` (and keys this client doesn't know).
-/// A `tunnel.json` that exists is cleared and marked `stop`, so a running
-/// helper exits. `Error::NotPaired` when there is no pairing.
-pub async fn unpair(store: &ConfigStore) -> Result<Unpaired> {
-    let cfg = store.require()?;
+/// `iosway unpair [<name>]`: the Mac called `name` (as
+/// [`ConfigStore::use_mac`] finds it), else the current one. `DELETE /pair`
+/// (a 401 counts as done: the Mac already forgot this PC; any other failure,
+/// such as an unreachable Mac, is not an error, see
+/// [`Unpaired::mac_forgot`]), then the Mac's entry is removed, keeping
+/// `clientId`. When it was the current Mac, a `tunnel.json` that exists is
+/// cleared and marked `stop`, so a running helper exits.
+/// `Error::NotPaired` when there is no pairing.
+pub async fn unpair(store: &ConfigStore, name: Option<&str>) -> Result<Unpaired> {
+    let cfg = match name {
+        Some(name) => store.find_mac(name)?,
+        None => store.require()?,
+    };
+    let was_current = store.current_key() == Some(key(&cfg));
     let mac_name = non_empty(cfg.mac_name.as_deref()).unwrap_or_else(|| cfg.host.clone());
     // A 401 means the Mac doesn't know this token any more: it already forgot
     // this PC (unpaired on the Mac).
@@ -176,16 +223,8 @@ pub async fn unpair(store: &ConfigStore) -> Result<Unpaired> {
         Ok(_) => true,
         Err(e) => e.status() == Some(401),
     };
-    let mut left = cfg;
-    left.host = String::new();
-    left.token = String::new();
-    left.agent_id = None;
-    left.mac_name = None;
-    left.token_kind = None;
-    left.token_issued_at = None;
-    left.wake = None;
-    store.save(&left)?;
-    if crate::tunnel_files::tunnel_file(store).exists() {
+    store.remove_mac(&key(&cfg))?;
+    if was_current && crate::tunnel_files::tunnel_file(store).exists() {
         let file = crate::tunnel_files::TunnelFile {
             agent_id: None,
             ports: Vec::new(),
@@ -256,7 +295,7 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
                 let from = format!("{}:{}", cfg.host, cfg.port);
                 cfg.host = to;
                 cfg.port = found.port;
-                store.save(&cfg)?;
+                store.update(&cfg)?;
                 let to = format!("{}:{}", cfg.host, cfg.port);
                 on_note(Note::Moved { from, to });
                 health = health_of(&cfg).await;
@@ -292,7 +331,7 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
         // the one that saved last could keep a token the Mac only accepts for the
         // grace period, or not at all.
         if let Some(_lock) = RotateLock::take(store).await {
-            match store.load() {
+            match store.saved_entry(&cfg) {
                 // Another process rotated while this one waited: use its token.
                 Some(latest) if latest.token != cfg.token => {
                     cfg.token = latest.token;
@@ -314,7 +353,7 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
             }
             // Saved while the lock is held, so the next process reads the new token.
             if changed {
-                store.save(&cfg)?;
+                store.update(&cfg)?;
             }
         }
     }
@@ -334,7 +373,7 @@ pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) ->
         }
     }
     if changed {
-        store.save(&cfg)?;
+        store.update(&cfg)?;
     }
     Ok(cfg)
 }
@@ -481,6 +520,54 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pair_error_text_maps_each_code() {
+        let err = |code: &str, details: serde_json::Value| Error::Agent {
+            status: 403,
+            message: "x".into(),
+            tail: vec![],
+            code: Some(code.into()),
+            details,
+        };
+        let wrong = err("wrong-code", serde_json::json!({ "attemptsLeft": 2 }));
+        assert_eq!(
+            pair_error_text(&wrong, false),
+            Some(PairProblem::WrongCode {
+                attempts_left: 2,
+                text: "That code is wrong. 2 tries left.".into()
+            })
+        );
+        let one = err("wrong-code", serde_json::json!({ "attemptsLeft": 1 }));
+        assert!(
+            matches!(pair_error_text(&one, false), Some(PairProblem::WrongCode { text, .. }) if text == "That code is wrong. 1 try left.")
+        );
+        assert_eq!(
+            pair_error_text(&err("pairing-locked", serde_json::Value::Null), false),
+            Some(PairProblem::Locked(LOCKED.into()))
+        );
+        assert_eq!(
+            pair_error_text(&err("pairing-closed", serde_json::Value::Null), true),
+            Some(PairProblem::Closed(CLOSED.into()))
+        );
+        let me = crate::config::client_name();
+        let in_use = err("in-use", serde_json::json!({ "by": me }));
+        assert_eq!(
+            pair_error_text(&in_use, false),
+            Some(PairProblem::InUse {
+                by: format!("another iosway install on {me}")
+            })
+        );
+        let other = err("in-use", serde_json::json!({ "by": "DESKTOP-2" }));
+        assert_eq!(
+            pair_error_text(&other, false),
+            Some(PairProblem::InUse {
+                by: "DESKTOP-2".into()
+            })
+        );
+        assert_eq!(pair_error_text(&other, true), None);
+        assert_eq!(pair_error_text(&Error::NotPaired, false), None);
+    }
 
     #[test]
     fn note_lines() {

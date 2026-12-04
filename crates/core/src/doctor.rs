@@ -308,7 +308,7 @@ async fn connection_checks<F: FnMut(&DoctorLine)>(
             let mut saved = store.load().unwrap_or_else(|| cfg.clone());
             if saved.host == cfg.host {
                 saved.wake = Some(fresh.clone());
-                store.save(&saved)?;
+                store.update(&saved)?;
             }
             wake = Some(fresh);
         }

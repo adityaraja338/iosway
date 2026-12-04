@@ -13,7 +13,7 @@ use crate::out;
 pub async fn run(args: Vec<String>) -> Result<i32> {
     args::parse(&args, &[], false)?;
     let store = ConfigStore::from_env();
-    let done = pairing::unpair(&store).await?;
+    let done = pairing::unpair(&store, None).await?;
     super::tunnel::stop_helper(&store).await?;
     println!("{}", message(&done));
     Ok(0)

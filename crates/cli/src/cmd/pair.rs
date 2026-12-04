@@ -14,7 +14,7 @@ use std::time::Duration;
 use iosway_core::config::ConfigStore;
 use iosway_core::discovery::{self, FoundMac};
 use iosway_core::doctor::js_number;
-use iosway_core::pairing::{self, CodePairRequest, PairOutcome};
+use iosway_core::pairing::{self, CodePairRequest, PairOutcome, PairProblem};
 use iosway_core::types::Info;
 use iosway_core::version::protocol_problem;
 use iosway_core::{Client, Config, Error, Result, DEFAULT_PORT};
@@ -29,11 +29,6 @@ const USAGE: &str = "Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 787
 const NO_TERMINAL: &str = "There's no terminal to type the code in. Give it with --code: iosway pair [<mac-ip>] --code <digits>";
 
 const SEVERAL: &str = "There are several Macs and no terminal to pick one in. Give its address: iosway pair <mac-ip> --code <digits>";
-
-const LOCKED: &str = "Too many wrong codes, so the Mac closed pairing. Run iosway-host pair on the Mac for a new code.";
-
-const CLOSED: &str =
-    "Pairing isn't open on the Mac (a code lasts 2 minutes). Run iosway-host pair on the Mac.";
 
 /// What the command line asks for: `pair [<ip>]` with a code; `host` None
 /// means discovery.
@@ -218,12 +213,6 @@ fn ask_code() -> Option<String> {
     }
 }
 
-/// "✗ That code is wrong. {n} tries left."
-fn wrong_code(left: u64) -> String {
-    let tries = if left == 1 { "try" } else { "tries" };
-    format!("That code is wrong. {left} {tries} left.")
-}
-
 /// Pairs with a code: asks for it (unless given), retries a wrong code on a
 /// terminal, and asks before taking over a Mac that's in use.
 async fn with_code(
@@ -259,27 +248,17 @@ async fn with_code(
             }
             Err(e) => e,
         };
-        match err.code() {
-            Some("wrong-code") => {
-                let left = err.details()["attemptsLeft"].as_u64().unwrap_or(0);
+        match pairing::pair_error_text(&err, force) {
+            Some(PairProblem::WrongCode { text, .. }) => {
                 if !interactive {
-                    return Err(Error::Other(wrong_code(left)));
+                    return Err(Error::Other(text));
                 }
-                println!("{}", out::red(format!("✗ {}", wrong_code(left))));
+                println!("{}", out::red(format!("✗ {text}")));
             }
-            Some("pairing-locked") => return Err(Error::Other(LOCKED.into())),
-            Some("pairing-closed") => return Err(Error::Other(CLOSED.into())),
-            Some("in-use") if !force => {
-                let by = err.details()["by"]
-                    .as_str()
-                    .unwrap_or("another PC")
-                    .to_string();
-                // Two installs on one PC (WSL and Windows) share its name.
-                let by = if by == iosway_core::config::client_name() {
-                    format!("another iosway install on {by}")
-                } else {
-                    by
-                };
+            Some(PairProblem::Locked(text) | PairProblem::Closed(text)) => {
+                return Err(Error::Other(text))
+            }
+            Some(PairProblem::InUse { by }) => {
                 let question = format!("The Mac is in use by {by} right now. Take it over? [y/N] ");
                 if !std::io::stdin().is_terminal() {
                     return Err(Error::Other(format!(
@@ -295,7 +274,7 @@ async fn with_code(
                     _ => return Ok(1),
                 }
             }
-            _ => return Err(err),
+            None => return Err(err),
         }
     }
 }
@@ -460,8 +439,6 @@ mod tests {
         for bad in ["", "48291", "4829134", "48291x", "482_913"] {
             assert_eq!(clean_code(bad), None, "{bad}");
         }
-        assert_eq!(wrong_code(2), "That code is wrong. 2 tries left.");
-        assert_eq!(wrong_code(1), "That code is wrong. 1 try left.");
     }
 
     #[test]

@@ -1237,6 +1237,19 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
+/// The current Mac's entry in a PC's config.json (`{clientId, current, macs}`).
+fn current_mac(pc: &Path) -> Value {
+    let cfg = read_json(&pc.join("config.json"));
+    let current = cfg["current"].clone();
+    cfg["macs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["agentId"] == current)
+        .unwrap_or_else(|| panic!("no current Mac in {cfg}"))
+        .clone()
+}
+
 /// The PC's record in the agent's clients.json.
 fn pc_record(w: &World, id: &str) -> Value {
     let db = w.agent.clients();
@@ -1416,14 +1429,14 @@ fn transcript_pair() {
             &["pair", "127.0.0.1", "--port", &port, "--code", "<CODE>"],
             &out,
         );
-        let cfg = read_json(&pc.join("config.json"));
+        let cfg = current_mac(&pc);
         assert_eq!(cfg["tokenKind"], "pc", "{cfg}");
         assert!(
             cfg["agentId"].as_str().is_some_and(|s| !s.is_empty()),
             "{cfg}"
         );
         assert_eq!(cfg["macName"], "Test Mac");
-        let id = cfg["clientId"].clone();
+        let id = read_json(&pc.join("config.json"))["clientId"].clone();
         // Pairing again keeps the client id.
         let out = w.pair(&pc, &[]);
         record(
@@ -2304,7 +2317,7 @@ fn m3_code_pairing_through_discovery() {
     assert!(lines[4].starts_with("  Saved to "), "{}", out.stdout);
 
     let agent_json = read_json(&w.tmp().join("agent").join("agent.json"));
-    let cfg = read_json(&pc.join("config.json"));
+    let cfg = current_mac(&pc);
     assert_eq!(cfg["host"], "127.0.0.1");
     assert_eq!(cfg["port"], w.agent.port);
     assert_eq!(cfg["tokenKind"], "pc", "{cfg}");
@@ -2312,7 +2325,8 @@ fn m3_code_pairing_through_discovery() {
     assert_eq!(cfg["macName"], "Test Mac");
     let token = cfg["token"].as_str().unwrap();
     // clients.json keeps the token's hash, never the token.
-    let rec = pc_record(&w, cfg["clientId"].as_str().unwrap());
+    let client_id = read_json(&pc.join("config.json"))["clientId"].clone();
+    let rec = pc_record(&w, client_id.as_str().unwrap());
     assert_eq!(rec["via"], "code", "{rec}");
     assert!(
         rec["tokenHash"]
@@ -2321,7 +2335,7 @@ fn m3_code_pairing_through_discovery() {
         "{rec}"
     );
     assert!(!w.agent.clients().to_string().contains(token));
-    assert_eq!(w.agent.clients()["active"], cfg["clientId"]);
+    assert_eq!(w.agent.clients()["active"], client_id);
 
     // The code works once.
     let other = w.pc("other");
@@ -2403,7 +2417,7 @@ fn m3_three_wrong_codes_lock_pairing() {
     );
     // A new window, a new code.
     w.pair(&pc, &[]);
-    assert_eq!(read_json(&pc.join("config.json"))["tokenKind"], "pc");
+    assert_eq!(current_mac(&pc)["tokenKind"], "pc");
 }
 
 /// Test 4: `run ios` through the tunnel. The dev client opens
@@ -2613,10 +2627,7 @@ fn m3_unpaired_on_the_mac() {
     );
     let cfg = read_json(&pc.join("config.json"));
     assert_eq!(cfg["clientId"], id.as_str());
-    assert!(
-        cfg["token"].as_str().unwrap_or_default().is_empty(),
-        "{cfg}"
-    );
+    assert_eq!(cfg["macs"], serde_json::json!([]), "{cfg}");
     let out = w.run(&pc, &here, &["devices"]);
     assert_eq!(
         out.stderr,
