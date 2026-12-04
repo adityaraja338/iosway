@@ -44,6 +44,10 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-12-04: 0.12 — `iosway-agent`, "host" wording, mcp fixes from Windows
+
+Releases the window rename (`iosway-view` → `iosway-agent`, `IOSWAY_AGENT_EXE`), the Mac side called the host in every message, the three `iosway mcp` fixes below, and `iosway doctor` exiting 1 when a check fails. Checked on a real Windows PC against a host from this code: run_app → tap → wait_for → Fast Refresh all pass on a first dev-client launch, steps are clean, and Metro is stopped on exit.
+
 2026-12-04: mcp fixes from the Windows check: run_app waits for the JS bundle, the dev-client menu and onboarding sheet no longer cover the app at launch, quieter steps.
 
 ### 2026-12-04: the simulator window is now `iosway-agent`; the Mac side is called the host everywhere

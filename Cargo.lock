@@ -1143,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "iosway-agent"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "embed-manifest",
  "embed-resource",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "iosway-cli"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "crossterm",
  "futures-util",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "iosway-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "flate2",
  "futures-util",
