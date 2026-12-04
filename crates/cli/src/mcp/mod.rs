@@ -14,20 +14,22 @@ use iosway_core::{ConfigStore, Result, DEFAULT_METRO_PORT, VERSION};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
-use crate::args::{self, value, Opt};
+use crate::args::{self, flag, value, Opt};
 use tools::Tools;
 
 const SPEC: &[Opt] = &[
     value("project"),
     value("metro-port"),
     value("device").short('d'),
+    flag("read-only"),
 ];
 
 /// The MCP versions this server speaks; the first is the answer to any other.
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26"];
 
 /// Options: `--project <dir>` (default: the current directory), `--metro-port
-/// <n>` (8081), `-d/--device <name>`. Serves stdin until it closes, then stops
+/// <n>` (8081), `-d/--device <name>`, `--read-only` (only the tools that
+/// change nothing). Serves stdin until it closes, then stops
 /// the Metro it started (never one it found running).
 pub async fn run(args: Vec<String>) -> Result<i32> {
     let p = args::parse(&args, SPEC, false)?;
@@ -38,6 +40,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     let port = crate::cmd::port_arg(p.value("metro-port"), "metro-port", DEFAULT_METRO_PORT)?;
     let device = p.value("device").map(str::to_string);
     let mut tools = Tools::new(ConfigStore::from_env(), dir, device, port);
+    tools.read_only = p.flag("read-only");
     let served = serve(
         &mut tools,
         BufReader::new(tokio::io::stdin()),
@@ -91,7 +94,7 @@ async fn handle(tools: &mut Tools, line: &str) -> Option<Value> {
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools::list() }),
+        "tools/list" => json!({ "tools": tools::list(tools.read_only) }),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
             match tools.call(name, &params["arguments"]).await {
@@ -111,7 +114,7 @@ fn error(id: Value, code: i64, message: String) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tools::tests::{mock_agent, paired, two_deletes};
+    use tools::tests::{four, mock_agent, paired, two_deletes};
 
     /// Runs `script` (one request per line) through the loop; the answers.
     async fn exchange(tools: &mut Tools, script: &[Value]) -> Vec<Value> {
@@ -175,7 +178,19 @@ mod tests {
                 "swipe",
                 "press_button",
                 "wait_for",
-                "logs"
+                "logs",
+                "list_devices",
+                "boot_device",
+                "open_url",
+                "set_appearance",
+                "set_location",
+                "send_push",
+                "long_press",
+                "record_start",
+                "record_stop",
+                "crashes",
+                "grant_permission",
+                "erase_device"
             ]
         );
 
@@ -190,6 +205,80 @@ mod tests {
         assert_eq!(answers[3]["error"]["code"], -32601);
         assert_eq!(answers[4]["error"]["code"], -32602);
         assert_eq!(answers[5]["result"], json!({}));
+    }
+
+    fn names(list: &Value) -> Vec<&str> {
+        list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn read_only_lists_the_looking_tools_and_refuses_the_rest() {
+        let (_home, mut tools) = paired(mock_agent(four));
+        tools.read_only = true;
+        let answers = exchange(
+            &mut tools,
+            &[
+                req(1, "tools/list", json!({})),
+                req(
+                    2,
+                    "tools/call",
+                    json!({ "name": "tap", "arguments": { "label": "Delete" } }),
+                ),
+                req(
+                    3,
+                    "tools/call",
+                    json!({ "name": "erase_device", "arguments": {} }),
+                ),
+                req(4, "tools/call", json!({ "name": "nope", "arguments": {} })),
+            ],
+        )
+        .await;
+        assert_eq!(
+            names(&answers[0]),
+            [
+                "app_status",
+                "screenshot",
+                "describe_ui",
+                "wait_for",
+                "logs",
+                "list_devices",
+                "crashes"
+            ]
+        );
+        for (a, tool) in [(&answers[1], "tap"), (&answers[2], "erase_device")] {
+            assert_eq!(a["result"]["isError"], true);
+            assert_eq!(
+                a["result"]["content"][0]["text"],
+                format!("iosway mcp runs read-only (--read-only): {tool} changes the app or the simulator.")
+            );
+        }
+        assert_eq!(answers[3]["error"]["code"], -32602);
+    }
+
+    #[tokio::test]
+    async fn record_stop_without_a_recording_is_a_tool_error_and_the_server_goes_on() {
+        let (_home, mut tools) = paired(mock_agent(four));
+        let answers = exchange(
+            &mut tools,
+            &[
+                req(
+                    1,
+                    "tools/call",
+                    json!({ "name": "record_stop", "arguments": {} }),
+                ),
+                req(2, "ping", json!({})),
+            ],
+        )
+        .await;
+        assert_eq!(answers[0]["result"]["isError"], true);
+        let text = answers[0]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("isn't recording"), "{text}");
+        assert_eq!(answers[1]["result"], json!({}));
     }
 
     #[tokio::test]

@@ -46,6 +46,7 @@ On this computer (inside your project):
                                     push [payload.json] | screenshot [file.png]
   iosway logs [--all]              Stream the app's native logs from the simulator
   iosway mcp                       Serve the simulator to an AI agent (MCP over stdio)
+      --read-only                   Only the tools that look (no taps, no changes)
   iosway stream-test [--device]    Check the live screen stream without the window
   iosway view [--device <name>]    Open a simulator window on this PC (one device per window).
                                     No device: brings the most recent window forward.

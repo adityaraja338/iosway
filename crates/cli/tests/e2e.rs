@@ -2776,7 +2776,7 @@ fn mcp_runs_the_app_and_answers_only_json_rpc() {
     );
     assert_eq!(init["result"]["serverInfo"]["name"], "iosway");
     let list = ask(2, "tools/list", serde_json::json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 12);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 24);
 
     let (is_err, text) = tool(&ask(
         3,

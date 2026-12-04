@@ -1,14 +1,18 @@
-//! The 12 tools of `iosway mcp` and the state they share: the Metro this
+//! The 24 tools of `iosway mcp` and the state they share: the Metro this
 //! server owns, and the native log reader.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use iosway_core::metro::{metro_running, reload};
 use iosway_core::sync::{find_project_root, project_id};
-use iosway_core::types::{LogsQuery, UiAction, UiDescribe, UiIdle, UiScreen};
-use iosway_core::version::{ui_supported, UI_HOST_TOO_OLD};
+use iosway_core::types::{
+    CrashQuery, LogsQuery, SimRequest, UiAction, UiDescribe, UiIdle, UiScreen,
+};
+use iosway_core::version::{
+    agent_tools_2_supported, ui_supported, AGENT_TOOLS_2_HOST_TOO_OLD, UI_HOST_TOO_OLD,
+};
 use iosway_core::{Client, ConfigStore, Error, Result};
 use serde_json::{json, Value};
 
@@ -32,9 +36,42 @@ const BUNDLE_WAIT: (Duration, Duration) = (Duration::from_secs(90), Duration::fr
 #[cfg(test)]
 const BUNDLE_WAIT: (Duration, Duration) = (Duration::from_millis(300), Duration::from_millis(20));
 const THEIR_METRO: &str = "Metro was started outside iosway mcp; its output is in that terminal.";
+/// The tools `--read-only` keeps: none of them changes the app or the simulator.
+const READ_ONLY: [&str; 7] = [
+    "app_status",
+    "list_devices",
+    "screenshot",
+    "describe_ui",
+    "wait_for",
+    "logs",
+    "crashes",
+];
+/// What `simctl privacy grant` takes (the host's `PRIVACY_SERVICES`).
+const SERVICES: [&str; 13] = [
+    "all",
+    "calendar",
+    "contacts",
+    "location",
+    "location-always",
+    "photos",
+    "photos-add",
+    "media-library",
+    "microphone",
+    "motion",
+    "reminders",
+    "siri",
+    "camera",
+];
 
-/// The tools as `tools/list` gives them.
-pub(super) fn list() -> Vec<Value> {
+/// The tools as `tools/list` gives them: all, or with `read_only` only [`READ_ONLY`].
+pub(super) fn list(read_only: bool) -> Vec<Value> {
+    all_tools()
+        .into_iter()
+        .filter(|t| !read_only || READ_ONLY.iter().any(|n| t["name"] == *n))
+        .collect()
+}
+
+fn all_tools() -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     let n = |d: &str| json!({ "type": "number", "description": d });
     let b = |d: &str| json!({ "type": "boolean", "description": d });
@@ -83,6 +120,44 @@ pub(super) fn list() -> Vec<Value> {
         tool("logs", "New log lines since the last call (up to 200 at a time): metro has JS console output and bundling errors, native has the app's simulator log. Read them when something didn't work.", json!({
             "source": { "type": "string", "enum": ["metro", "native"], "description": "metro (JS) or native (the app process)." },
         }), &["source"]),
+        tool("list_devices", "The Mac's simulators: name, udid, iOS version and whether each is booted. Use a name with boot_device or run_app.", json!({}), &[]),
+        tool("boot_device", "Boot a simulator; later calls use it (as run_app's device does).", json!({
+            "device": s("Simulator name or UDID, from list_devices."),
+        }), &["device"]),
+        tool("open_url", "Open a link in the simulator: a deep link (myapp://…) or a universal link, to check the app handles it.", json!({
+            "url": s("The link to open."),
+        }), &["url"]),
+        tool("set_appearance", "Switch the simulator to dark or light mode, to check the app in both.", json!({
+            "mode": { "type": "string", "enum": ["dark", "light"], "description": "dark or light." },
+        }), &["mode"]),
+        tool("set_location", "Set the simulator's GPS location to lat, lon, or clear it.", json!({
+            "lat": n("Latitude, -90 to 90 (with lon)."),
+            "lon": n("Longitude, -180 to 180 (with lat)."),
+            "clear": b("Clear the location instead."),
+        }), &[]),
+        tool("send_push", "Send a push notification to the app under test (the one run_app launched).", json!({
+            "payload": { "type": "object", "description": "The APNs JSON payload, e.g. {\"aps\":{\"alert\":\"Hi\"}}." },
+        }), &["payload"]),
+        tool("long_press", "Press and hold an element by label, id or text, or a point, e.g. for context menus. Fails listing the elements if none or several match (then pass index).", json!({
+            "label": s("The element's accessibility label (exact, else case-insensitive substring)."),
+            "id": s("The element's accessibility identifier (testID)."),
+            "text": s("Text the element's label or value contains."),
+            "index": n("Which match to press when several match (0-based)."),
+            "x": n("X in points, with y, instead of an element."),
+            "y": n("Y in points."),
+            "seconds": n("How long to hold, 0.3 to 5 (default 1)."),
+        }), &[]),
+        tool("record_start", "Start recording the simulator screen as video; record_stop saves it.", json!({}), &[]),
+        tool("record_stop", "Stop the recording and save the MP4 on this computer. Returns the file's path and size, not the video.", json!({
+            "path": s("Where to save it (default: an iosway-recording-<time>.mp4 in the temp folder)."),
+        }), &[]),
+        tool("crashes", "The app's crash reports on the Mac, newest first (up to 5): exception, reason and the crashed thread's top frames. Read them when the app vanished or relaunched.", json!({
+            "since": s("Only reports from this time on (ISO 8601, e.g. 2026-12-04T09:00:00Z)."),
+        }), &[]),
+        tool("grant_permission", "Grant the app under test a permission (camera, photos, location, …) so the system prompt doesn't show.", json!({
+            "service": { "type": "string", "enum": SERVICES, "description": "Which permission; all grants every one." },
+        }), &["service"]),
+        tool("erase_device", "Wipes the simulator: every app and its data. Run run_app again afterwards.", json!({}), &[]),
     ]
 }
 
@@ -105,6 +180,8 @@ pub(super) struct Tools {
     metro: Option<MetroState>,
     metro_cursor: usize,
     native: Option<NativeLogs>,
+    /// `--read-only`: only [`READ_ONLY`] are listed and served.
+    pub(super) read_only: bool,
 }
 
 /// The app's native log, read in the background from the first time it's wanted.
@@ -137,12 +214,22 @@ impl Tools {
             metro: None,
             metro_cursor: 0,
             native: None,
+            read_only: false,
         }
     }
 
     /// The `tools/call` result for `name`, or None for an unknown tool. A
     /// failure is a result with `isError`, never an `Err`.
     pub(super) async fn call(&mut self, name: &str, args: &Value) -> Option<Value> {
+        if self.read_only
+            && !READ_ONLY.contains(&name)
+            && all_tools().iter().any(|t| t["name"] == name)
+        {
+            let why = format!(
+                "iosway mcp runs read-only (--read-only): {name} changes the app or the simulator."
+            );
+            return Some(result(why, true));
+        }
         let r = match name {
             "app_status" => self.app_status().await,
             "run_app" => self.run_app(args).await,
@@ -156,14 +243,63 @@ impl Tools {
             "press_button" => self.press_button(args).await,
             "wait_for" => self.wait_for(args).await,
             "logs" => self.logs(args).await,
+            "list_devices" => self.list_devices().await,
+            "boot_device" => self.boot_device(args).await,
+            "open_url" => match str_arg(args, "url") {
+                Some(url) => self.sim("url", Some(json!(url))).await,
+                None => Err(Error::Other("open_url needs url.".into())),
+            },
+            "set_appearance" => match args["mode"].as_str() {
+                Some(m @ ("dark" | "light")) => self.sim(m, None).await,
+                _ => Err(Error::Other("mode must be \"dark\" or \"light\".".into())),
+            },
+            "set_location" => match location(args) {
+                Ok(v) => self.sim("location", Some(json!(v))).await,
+                Err(e) => Err(e),
+            },
+            "send_push" => match &args["payload"] {
+                p @ Value::Object(_) => self.sim("push", Some(p.clone())).await,
+                _ => Err(Error::Other(
+                    "payload must be a JSON object, e.g. {\"aps\":{\"alert\":\"Hi\"}}.".into(),
+                )),
+            },
+            "long_press" => self.act("longpress", args).await,
+            "record_start" => self.record_start().await,
+            "record_stop" => self.record_stop(args).await,
+            "crashes" => self.crashes(args).await,
+            "grant_permission" => match str_arg(args, "service") {
+                Some(s) => self.sim("grant", Some(json!(s))).await,
+                None => Err(Error::Other(format!(
+                    "grant_permission needs service, one of: {}.",
+                    SERVICES.join(", ")
+                ))),
+            },
+            "erase_device" => self.sim("erase", None).await,
             _ => return None,
         };
         Some(r.unwrap_or_else(|e| result(message(&e), true)))
     }
 
-    /// A client for the paired Mac (woken or re-found if need be).
+    /// A client for the paired Mac (woken or re-found if need be), marking
+    /// its calls as an agent's for the host's log.
     async fn client(&self) -> Result<Client> {
-        Ok(Client::new(ready_with(&self.store, &mut to_stderr).await?))
+        let cfg = ready_with(&self.store, &mut to_stderr).await?;
+        Ok(Client::new(cfg).with_caller("mcp"))
+    }
+
+    /// [`Tools::client`] for a host with protocol 4's routes (long press, grant, crashes).
+    async fn tools_2_client(&self) -> Result<Client> {
+        let client = self.client().await?;
+        if !agent_tools_2_supported(&client.health().await?) {
+            return Err(Error::Other(AGENT_TOOLS_2_HOST_TOO_OLD.into()));
+        }
+        Ok(client)
+    }
+
+    /// The project id, when the server runs inside a project (the host finds
+    /// the app under test from it).
+    fn project(&self) -> Option<String> {
+        self.root().ok().map(|r| project_id(&r))
     }
 
     /// [`Tools::client`] for a host that has the `/ui` routes.
@@ -217,12 +353,7 @@ impl Tools {
     async fn run_app(&mut self, args: &Value) -> Result<Value> {
         let root = self.root()?;
         if let Some(d) = str_arg(args, "device") {
-            if self.device.as_ref() != Some(&d) {
-                if let Some(n) = self.native.take() {
-                    n.task.abort(); // it reads the old simulator's log
-                }
-            }
-            self.device = Some(d);
+            self.use_device(d);
         }
         let ours = self.ensure_metro(&root).await?;
         let opts = IosOptions {
@@ -391,9 +522,13 @@ impl Tools {
         )
     }
 
-    /// tap, type and scroll through `/ui/action`.
+    /// tap, type, scroll and longpress through `/ui/action`.
     async fn act(&self, action: &str, args: &Value) -> Result<Value> {
-        let client = self.screen_client().await?;
+        let client = if action == "longpress" {
+            self.tools_2_client().await?
+        } else {
+            self.screen_client().await?
+        };
         let req = UiAction {
             device: self.device.clone(),
             action: action.into(),
@@ -406,7 +541,7 @@ impl Tools {
             value: None,
             direction: str_arg(args, "direction"),
             amount: args["amount"].as_f64(),
-            seconds: None,
+            seconds: args["seconds"].as_f64(),
         };
         let done = client.ui_action(&req).await?;
         Ok(result(serde_json::to_value(done)?, false))
@@ -442,6 +577,119 @@ impl Tools {
         let ev = json!({ "kind": "button", "button": button, "device": self.device });
         client.input(&ev).await?;
         Ok(result(json!({ "ok": true }), false))
+    }
+
+    /// Later calls go to `device`; the native log reader of the old one stops.
+    fn use_device(&mut self, device: String) {
+        if self.device.as_ref() != Some(&device) {
+            if let Some(n) = self.native.take() {
+                n.task.abort(); // it reads the old simulator's log
+            }
+        }
+        self.device = Some(device);
+    }
+
+    async fn list_devices(&self) -> Result<Value> {
+        let devices = self.client().await?.devices(false).await?;
+        let list: Vec<Value> = devices
+            .iter()
+            .map(|d| json!({ "name": d.name, "udid": d.udid, "os": d.runtime, "booted": d.state == "Booted" }))
+            .collect();
+        Ok(result(json!(list), false))
+    }
+
+    async fn boot_device(&mut self, args: &Value) -> Result<Value> {
+        let Some(device) = str_arg(args, "device") else {
+            return Err(Error::Other(
+                "boot_device needs device (a name from list_devices).".into(),
+            ));
+        };
+        let req = SimRequest {
+            action: "boot".into(),
+            value: None,
+            device: Some(device.clone()),
+            bundle_id: None,
+            project: None,
+        };
+        let r = self.client().await?.sim(&req).await?;
+        self.use_device(device);
+        Ok(result(
+            json!({ "ok": true, "device": r.device.name }),
+            false,
+        ))
+    }
+
+    /// A `POST /sim` action on the server's device, for the app under test.
+    async fn sim(&self, action: &str, value: Option<Value>) -> Result<Value> {
+        let client = if action == "grant" {
+            self.tools_2_client().await?
+        } else {
+            self.client().await?
+        };
+        let req = SimRequest {
+            action: action.into(),
+            value,
+            device: self.device.clone(),
+            bundle_id: None,
+            project: self.project(),
+        };
+        let r = client.sim(&req).await?;
+        Ok(result(
+            json!({ "ok": true, "device": r.device.name }),
+            false,
+        ))
+    }
+
+    async fn record_start(&self) -> Result<Value> {
+        let device = self.device.as_deref().unwrap_or_default(); // "": the Mac's choice
+        self.client().await?.record(device, true).await?;
+        Ok(result(json!({ "ok": true, "recording": true }), false))
+    }
+
+    /// Saves the MP4 at `path` (default: the temp folder). If that can't be
+    /// written, the temp folder still gets it rather than losing it.
+    async fn record_stop(&self, args: &Value) -> Result<Value> {
+        let device = self.device.as_deref().unwrap_or_default();
+        let mp4 = self
+            .client()
+            .await?
+            .record(device, false)
+            .await?
+            .unwrap_or_default();
+        let secs = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut note = None;
+        if let Some(p) = str_arg(args, "path") {
+            let p = std::path::absolute(&p)?;
+            match std::fs::write(&p, &mp4) {
+                Ok(()) => {
+                    return Ok(result(
+                        json!({ "path": p.display().to_string(), "bytes": mp4.len() }),
+                        false,
+                    ))
+                }
+                Err(e) => note = Some(format!("Couldn't write {}: {e}", p.display())),
+            }
+        }
+        let path = std::env::temp_dir().join(format!("iosway-recording-{secs}.mp4"));
+        std::fs::write(&path, &mp4)?;
+        let mut v = json!({ "path": path.display().to_string(), "bytes": mp4.len() });
+        if let Some(n) = note {
+            v["note"] = json!(n);
+        }
+        Ok(result(v, false))
+    }
+
+    async fn crashes(&self, args: &Value) -> Result<Value> {
+        let q = CrashQuery {
+            device: self.device.clone(),
+            project: self.project(),
+            bundle_id: None,
+            since: str_arg(args, "since"),
+        };
+        let crashes = self.tools_2_client().await?.crashes(&q).await?;
+        Ok(result(serde_json::to_value(crashes)?, false))
     }
 
     async fn wait_for(&self, args: &Value) -> Result<Value> {
@@ -606,6 +854,24 @@ fn texts(lines: &[RunLine]) -> String {
         .join("\n")
 }
 
+/// `set_location`'s host value: "lat,lon" or "clear", checked before any call.
+fn location(args: &Value) -> Result<String> {
+    if args["clear"] == true {
+        return Ok("clear".into());
+    }
+    match (args["lat"].as_f64(), args["lon"].as_f64()) {
+        (Some(lat), Some(lon))
+            if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) =>
+        {
+            Ok(format!("{lat},{lon}"))
+        }
+        _ => Err(Error::Other(
+            "set_location needs lat (-90 to 90) and lon (-180 to 180) as numbers, or clear: true."
+                .into(),
+        )),
+    }
+}
+
 fn str_arg(args: &Value, key: &str) -> Option<String> {
     args[key].as_str().map(str::to_string)
 }
@@ -637,6 +903,7 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use iosway_core::client::RUN_APP_FIRST;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{TcpListener, TcpStream};
 
@@ -658,20 +925,35 @@ pub(super) mod tests {
         let mut first = String::new();
         r.read_line(&mut first).unwrap();
         let mut len = 0;
+        let mut marked = false;
         loop {
             let mut h = String::new();
             if r.read_line(&mut h).unwrap() == 0 || h.trim().is_empty() {
                 break;
             }
-            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+            let h = h.to_ascii_lowercase();
+            if let Some(v) = h.strip_prefix("content-length:") {
                 len = v.trim().parse().unwrap();
             }
+            marked |= h.trim() == "x-iosway-caller: mcp";
+        }
+        if !marked {
+            // Every request iosway mcp makes is marked for the host's log.
+            let _ = write!(
+                s,
+                "HTTP/1.1 400 X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            return;
         }
         r.read_exact(&mut vec![0; len]).unwrap();
         let mut words = first.split(' ');
         let (method, path) = (words.next().unwrap(), words.next().unwrap());
         let (status, body) = answer(method, path);
-        let body = body.to_string();
+        // A string body goes as is (the MP4 of /record stop).
+        let body = match body {
+            Value::String(s) => s,
+            v => v.to_string(),
+        };
         let _ = write!(
             s,
             "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -792,6 +1074,132 @@ pub(super) mod tests {
         assert_eq!(
             s.not_ready.as_deref(),
             Some("The JavaScript bundle is still loading (Bundling 99%…).")
+        );
+    }
+
+    /// A Mac on protocol 4 where no app has run yet, nothing is recording,
+    /// and the screen has two "Delete" buttons.
+    pub(in crate::mcp) fn four(method: &str, path: &str) -> (u16, Value) {
+        match (method, path) {
+            ("GET", "/health") => (200, json!({ "ok": true, "protocol": 4 })),
+            ("POST", "/sim") => (
+                409,
+                json!({ "error": "Run the app first, so iosway knows which app this is.", "code": "no-app" }),
+            ),
+            ("POST", "/record") => (500, json!({ "error": "This simulator isn't recording" })),
+            _ => two_deletes(method, path),
+        }
+    }
+
+    #[tokio::test]
+    async fn long_press_needs_a_new_host_and_lists_ambiguous_matches() {
+        let (_home, mut tools) = paired(mock_agent(two_deletes));
+        let r = tools
+            .call("long_press", &json!({ "label": "Delete" }))
+            .await
+            .unwrap();
+        assert_eq!(text(&r), AGENT_TOOLS_2_HOST_TOO_OLD);
+
+        let (_home, mut tools) = paired(mock_agent(four));
+        let r = tools
+            .call("long_press", &json!({ "label": "Delete", "seconds": 2 }))
+            .await
+            .unwrap();
+        assert_eq!(r["isError"], true);
+        assert!(
+            text(&r).contains("at 300,120 ") && text(&r).contains("at 300,180.5 "),
+            "{r}"
+        );
+    }
+
+    #[tokio::test]
+    async fn send_push_before_run_app_says_run_first() {
+        let (_home, mut tools) = paired(mock_agent(four));
+        let push = json!({ "payload": { "aps": { "alert": "hi" } } });
+        let r = tools.call("send_push", &push).await.unwrap();
+        assert_eq!(r["isError"], true);
+        assert_eq!(text(&r), RUN_APP_FIRST);
+        let r = tools
+            .call("send_push", &json!({ "payload": "hi" }))
+            .await
+            .unwrap();
+        assert!(text(&r).contains("payload"), "{r}");
+        let r = tools
+            .call("grant_permission", &json!({ "service": "camera" }))
+            .await
+            .unwrap();
+        assert_eq!(text(&r), RUN_APP_FIRST);
+    }
+
+    #[tokio::test]
+    async fn set_location_checks_its_arguments_before_asking_the_mac() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn agent(method: &str, path: &str) -> (u16, Value) {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            four(method, path)
+        }
+        let (_home, mut tools) = paired(mock_agent(agent));
+        for args in [
+            json!({ "lat": 91, "lon": 0 }),
+            json!({ "lat": 0, "lon": -180.5 }),
+            json!({ "lat": 10 }),
+            json!({ "lat": "10", "lon": "20" }),
+            json!({}),
+        ] {
+            let r = tools.call("set_location", &args).await.unwrap();
+            assert_eq!(r["isError"], true, "{args}");
+            assert!(text(&r).contains("lat"), "{r}");
+        }
+        assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn record_stop_writes_the_video_and_returns_only_the_path() {
+        fn agent(method: &str, path: &str) -> (u16, Value) {
+            match (method, path) {
+                ("POST", "/record") => (200, json!("MP4DATA")),
+                _ => four(method, path),
+            }
+        }
+        let (home, mut tools) = paired(mock_agent(agent));
+        let file = home.path().join("clip.mp4");
+        let r = tools
+            .call("record_stop", &json!({ "path": file.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+        assert!(!text(&r).contains("MP4DATA"), "{r}");
+        let v: Value = serde_json::from_str(text(&r)).unwrap();
+        assert_eq!(v["path"], file.to_str().unwrap());
+        assert_eq!(v["bytes"], 7);
+        assert_eq!(std::fs::read(&file).unwrap(), b"MP4DATA");
+    }
+
+    #[tokio::test]
+    async fn crashes_and_devices_come_back_as_json() {
+        fn agent(method: &str, path: &str) -> (u16, Value) {
+            match (method, path) {
+                ("GET", "/crashes") => (
+                    200,
+                    json!({ "crashes": [{ "file": "a.ips", "time": "2026-12-04T09:10:02.000Z", "exception": "EXC_CRASH (SIGABRT)", "frames": ["abort"] }] }),
+                ),
+                ("GET", "/devices") => (
+                    200,
+                    json!({ "devices": [{ "udid": "U1", "name": "iPhone 17", "state": "Booted", "runtime": "iOS 26.1" }] }),
+                ),
+                _ => four(method, path),
+            }
+        }
+        let (_home, mut tools) = paired(mock_agent(agent));
+        let r = tools.call("crashes", &json!({})).await.unwrap();
+        let v: Value = serde_json::from_str(text(&r)).unwrap();
+        assert_eq!(v[0]["exception"], "EXC_CRASH (SIGABRT)", "{r}");
+        let r = tools.call("list_devices", &json!({})).await.unwrap();
+        let v: Value = serde_json::from_str(text(&r)).unwrap();
+        assert_eq!(
+            v,
+            json!([{ "name": "iPhone 17", "udid": "U1", "os": "iOS 26.1", "booted": true }])
         );
     }
 
