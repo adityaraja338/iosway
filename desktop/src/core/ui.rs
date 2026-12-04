@@ -6,8 +6,17 @@ use super::video::VideoEvent;
 
 #[derive(Debug)]
 pub enum UiEvent {
-    Mac(MacState),
-    Devices(Result<Vec<Device>, String>),
+    // Tagged with the Mac's epoch (Shared::epoch): events from a Mac the window
+    // has since left are dropped.
+    Mac(u64, MacState),
+    Devices(u64, Result<Vec<Device>, String>),
+    // The home screen's list of Macs.
+    Macs(iosway_core::macs::MacList),
+    // A pairing from window `win`'s home screen finished.
+    Paired { win: u32, force: bool, result: Result<(), iosway_core::Error> },
+    // A line for the server's terminal; dropped until the window has one.
+    #[allow(dead_code)]
+    Log(String),
     // Live and fallback streams are told apart by their generation, unique per process.
     Live { gen: u64, ev: LiveEvent },
     FallbackError { gen: u64, msg: String },

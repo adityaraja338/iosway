@@ -107,7 +107,12 @@ pub async fn set_pasteboard(client: &reqwest::Client, cfg: &Config, udid: &str, 
 // When the Mac can't be reached and a Wake-on-LAN address is saved (pairing,
 // doctor), the magic packet goes out once per loss, in the background: the
 // session keeps retrying, and comes back by itself once the Mac is awake.
-pub async fn session_task(cfg: Config, ui: UiSink) {
+// Stops when the handle is dropped (the window switched to another Mac).
+pub fn session_task(rt: &tokio::runtime::Handle, cfg: Config, epoch: u64, ui: UiSink) -> TaskHandle {
+    TaskHandle(rt.spawn(session(cfg, epoch, ui)))
+}
+
+async fn session(cfg: Config, epoch: u64, ui: UiSink) {
     let session = Session::open(&cfg, Reconnect::Immediately);
     let mut states = session.watch();
     let mut last_offline: Option<String> = None;
@@ -125,17 +130,17 @@ pub async fn session_task(cfg: Config, ui: UiSink) {
                 if online {
                     let msg = "Lost the connection to the Mac.".to_string();
                     last_offline = Some(msg.clone());
-                    ui.send(UiEvent::Mac(MacState::Offline(msg)));
+                    ui.send(UiEvent::Mac(epoch, MacState::Offline(msg)));
                 }
                 online = true;
                 woken = false;
-                ui.send(UiEvent::Mac(MacState::Online));
+                ui.send(UiEvent::Mac(epoch, MacState::Online));
             }
             SessionState::Offline(Offline::Lost) => {
                 online = false;
                 let msg = "Lost the connection to the Mac.".to_string();
                 last_offline = Some(msg.clone());
-                ui.send(UiEvent::Mac(MacState::Offline(msg)));
+                ui.send(UiEvent::Mac(epoch, MacState::Offline(msg)));
             }
             SessionState::Offline(Offline::Unreachable(e)) => {
                 online = false;
@@ -150,11 +155,11 @@ pub async fn session_task(cfg: Config, ui: UiSink) {
                 if last_offline.is_none() {
                     let msg = format!("Can't reach the Mac at {}: {e}.", cfg.host);
                     last_offline = Some(msg.clone());
-                    ui.send(UiEvent::Mac(MacState::Offline(msg)));
+                    ui.send(UiEvent::Mac(epoch, MacState::Offline(msg)));
                 }
             }
             SessionState::Refused(msg) => {
-                ui.send(UiEvent::Mac(MacState::Refused(msg)));
+                ui.send(UiEvent::Mac(epoch, MacState::Refused(msg)));
                 return;
             }
         }

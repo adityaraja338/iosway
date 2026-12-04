@@ -16,6 +16,8 @@ pub const TITLEBAR: f32 = 0.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
+    // Back to the home screen (the list of Macs).
+    Macs,
     Picker,
     Home,
     Rotate,
@@ -29,6 +31,7 @@ pub const BUTTONS: [Hit; 5] = [Hit::Home, Hit::Rotate, Hit::Dark, Hit::Shot, Hit
 pub fn tooltip_text(h: Hit) -> String {
     let (cmd, shift) = super::platform::SHORTCUT;
     match h {
+        Hit::Macs => "Your Macs: switch, pair, wake".into(),
         Hit::Picker => "Choose a simulator".into(),
         Hit::Home => format!("Home ({cmd}{shift}H, or swipe up from the bottom of the frame). App Switcher: {cmd}{shift}A, or swipe up and hold"),
         Hit::Rotate => "Rotate left (right-click to rotate right)".into(),
@@ -38,8 +41,8 @@ pub fn tooltip_text(h: Hit) -> String {
     }
 }
 
-// Where the toolbar's controls are, for a window `w` wide.
-pub fn toolbar(w: f32, s: f32) -> (RectF, [RectF; 5]) {
+// Where the toolbar's controls are, for a window `w` wide: the Macs button, the picker, the buttons.
+pub fn toolbar(w: f32, s: f32) -> (RectF, RectF, [RectF; 5]) {
     let top = TITLEBAR * s;
     let (pad, bh, gap) = ((12.0 * s).floor(), (34.0 * s).floor(), (8.0 * s).floor());
     let y = top + ((TOOLBAR * s).round() - bh) / 2.0;
@@ -50,7 +53,9 @@ pub fn toolbar(w: f32, s: f32) -> (RectF, [RectF; 5]) {
         *b = RectF::new(x, y.floor(), bh, bh);
         x -= gap;
     }
-    (RectF::new(pad, y.floor(), (x - pad).max(60.0), bh), buttons)
+    let macs = RectF::new(pad, y.floor(), (54.0 * s).floor(), bh);
+    let left = macs.right + gap;
+    (macs, RectF::new(left, y.floor(), (x - left).max(60.0), bh), buttons)
 }
 
 // The video area: between the toolbar and the footer.
@@ -124,8 +129,13 @@ pub fn bars(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, w: f32, h: f32, b:
     sc.rect(RectF { left: 0.0, top: v.bottom, right: w, bottom: h }, rgba(t.bar, 1.0));
     sc.rect(RectF { left: 0.0, top: v.bottom, right: w, bottom: v.bottom + 1.0 }, rgba(t.line, 1.0));
 
-    let (picker, buttons) = toolbar(w, s);
+    let (macs, picker, buttons) = toolbar(w, s);
     let fill = |hit: Hit| if b.pressed == Some(hit) || b.hover == Some(hit) { t.fill_hover } else { t.fill };
+    sc.round(macs, macs.height() / 2.0, rgba(fill(Hit::Macs), 1.0));
+    if b.pressed == Some(Hit::Macs) {
+        sc.round(macs, macs.height() / 2.0, rgba(t.accent, 0.14));
+    }
+    sc.text("Macs", Font::Strong, macs, rgba(t.accent, 1.0), Align::Center);
     // The picker: a pill with the phone icon, the name, the iOS version and a chevron.
     sc.round(picker, picker.height() / 2.0, rgba(fill(Hit::Picker), 1.0));
     if b.pressed == Some(Hit::Picker) {

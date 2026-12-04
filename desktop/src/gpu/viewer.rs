@@ -1,5 +1,6 @@
 // One window: one device, its stream, the toolbar and footer, and the device
-// menu and question (egui, gpu/ui.rs) drawn inside it. Input on the picture goes through core::input::ViewerState.
+// menu and question (egui, gpu/ui.rs) drawn inside it; or the home screen
+// (gpu/home.rs), egui only, until a Mac is opened. Input on the picture goes through core::input::ViewerState.
 // Window events reach egui first; what egui takes never reaches the simulator.
 
 use std::sync::atomic::Ordering;
@@ -19,6 +20,7 @@ use crate::core::ui::UiEvent;
 use crate::core::video::{Stats, Toast, VideoCmd, VideoEvent};
 
 use super::chrome::{self, Hit};
+use super::home::{self, HomeAction, HomeState};
 use super::platform;
 use super::render::{EguiFrame, Gpu, Scene, Surface};
 use super::ui::{self, Answer};
@@ -92,12 +94,14 @@ pub struct Viewer {
     ask_names: (String, String),
     egui: egui_winit::State,
     pub last_active: SystemTime,
+    // The window shows the home screen instead of a simulator.
+    pub home: Option<HomeState>,
 }
 
 const TOOLTIP_AFTER: Duration = Duration::from_millis(600);
 
 impl Viewer {
-    pub fn new(sh: &Shared, id: u32, window: Arc<Window>, surface: Surface, want: Option<String>, quality: String) -> Viewer {
+    pub fn new(sh: &Shared, id: u32, window: Arc<Window>, surface: Surface, want: Option<String>, quality: String, home: Option<HomeState>) -> Viewer {
         let scale = window.scale_factor() as f32;
         let theme = Theme::new(super::is_dark(&window));
         let slot: Slot = Arc::new(Mutex::new(None));
@@ -156,6 +160,7 @@ impl Viewer {
             ask_names: Default::default(),
             egui,
             last_active: SystemTime::now(),
+            home,
         };
         #[cfg(windows)]
         platform::title_bar(&v.window, v.theme.bar, v.theme.text);
@@ -258,6 +263,10 @@ impl Viewer {
     }
 
     pub fn toast(&mut self, text: impl Into<String>, err: bool) {
+        if let Some(h) = &mut self.home {
+            h.note = Some(text.into());
+            return self.redraw();
+        }
         let until = Instant::now() + Duration::from_millis(if err { 4500 } else { 1600 });
         self.toast = Some(Toast { text: text.into(), err, until });
         self.redraw();
@@ -276,8 +285,8 @@ impl Viewer {
 
     fn update_title(&self, sh: &Shared) {
         self.window.set_title(&match &self.udid {
-            Some(_) => format!("{} — iosway", self.device_name(sh)),
-            None => "iosway".to_string(),
+            Some(_) if self.home.is_none() => format!("{} — iosway", self.device_name(sh)),
+            _ => "iosway".to_string(),
         });
         self.redraw();
     }
@@ -310,8 +319,16 @@ impl Viewer {
                 self.stats.presented.fetch_add(1, Ordering::Relaxed);
             }
         }
-        if !self.show_phone {
+        if !self.show_phone || self.home.is_some() {
             gpu.forget_picture(&mut self.surface);
+        }
+        if self.home.is_some() {
+            let (frame, _, _, action) = self.run_egui(sh, egui::Rect::NOTHING);
+            gpu.render(&mut self.surface, &Scene::new(self.theme.bg), frame);
+            if let Some(action) = action {
+                sh.out(Out::Home { win: self.id, action });
+            }
+            return;
         }
         let (w, h) = self.size();
         let (t, s) = (self.theme, self.scale);
@@ -367,12 +384,16 @@ impl Viewer {
                 fps: &self.fps_label,
             },
         );
-        let (picker, buttons) = chrome::toolbar(w, s);
+        let (macs, picker, buttons) = chrome::toolbar(w, s);
         if let Some(hit) = self.hover.filter(|_| !blocked && self.pressed.is_none() && self.hover_since.elapsed() >= TOOLTIP_AFTER) {
-            let under = if hit == Hit::Picker { picker } else { chrome::BUTTONS.iter().position(|b| *b == hit).map(|i| buttons[i]).unwrap_or(picker) };
+            let under = match hit {
+                Hit::Macs => macs,
+                Hit::Picker => picker,
+                _ => chrome::BUTTONS.iter().position(|b| *b == hit).map(|i| buttons[i]).unwrap_or(picker),
+            };
             chrome::tooltip(&mut sc, &mut gpu.fonts, &t, s, &chrome::tooltip_text(hit), under, w);
         }
-        let (frame, picked, answer) = self.run_egui(egui::Rect::from_min_max(egui::pos2(picker.left / s, picker.top / s), egui::pos2(picker.right / s, picker.bottom / s)));
+        let (frame, picked, answer, _) = self.run_egui(sh, egui::Rect::from_min_max(egui::pos2(picker.left / s, picker.top / s), egui::pos2(picker.right / s, picker.bottom / s)));
         gpu.render(&mut self.surface, &sc, frame);
         if let Some(udid) = picked {
             self.pick(sh, udid);
@@ -382,13 +403,18 @@ impl Viewer {
         }
     }
 
-    // One egui frame: the menu under `picker` (in points) and the question, if open.
-    fn run_egui(&mut self, picker: egui::Rect) -> (EguiFrame, Option<String>, Option<Answer>) {
+    // One egui frame: the home screen, or the menu under `picker` (in points) and the question, if open.
+    fn run_egui(&mut self, sh: &Shared, picker: egui::Rect) -> (EguiFrame, Option<String>, Option<Answer>, Option<HomeAction>) {
         let ctx = self.egui.egui_ctx().clone();
         let input = self.egui.take_egui_input(&self.window);
         let items = if self.menu { self.menu_items() } else { Vec::new() };
-        let (mut picked, mut answer) = (None, None);
+        let (mut picked, mut answer, mut action) = (None, None, None);
+        let empty = iosway_core::macs::MacList { paired: Vec::new(), nearby: Vec::new(), before: Vec::new() };
         let out = ctx.run_pass(input, |ctx| {
+            if let Some(h) = &mut self.home {
+                h.loading = sh.macs.is_none();
+                action = home::home(ctx, h, sh.macs.as_ref().unwrap_or(&empty));
+            }
             if self.menu {
                 picked = ui::device_menu(ctx, picker, &items, self.udid.as_deref());
             }
@@ -402,7 +428,7 @@ impl Viewer {
             self.redraw();
         }
         let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
-        (EguiFrame { jobs, textures: out.textures_delta, pixels_per_point: out.pixels_per_point }, picked, answer)
+        (EguiFrame { jobs, textures: out.textures_delta, pixels_per_point: out.pixels_per_point }, picked, answer, action)
     }
 
     pub fn resized(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
@@ -508,6 +534,9 @@ impl Viewer {
 
     pub fn on_devices(&mut self, sh: &Shared, taken: &[String]) {
         self.fill_picker(sh, taken);
+        if self.home.is_some() {
+            return;
+        }
         let free = |d: &&net::Device| !taken.contains(&d.udid);
         let keep = self.udid.clone().filter(|u| sh.devices.iter().any(|d| &d.udid == u));
         let pick = keep
@@ -564,10 +593,59 @@ impl Viewer {
         self.live_retry = None;
     }
 
+    // Stops showing the device (the Mac changed, or the window goes home). The
+    // device is wanted back, so the same Mac with a new address or token
+    // reopens it; another Mac's devices don't match it.
+    pub fn forget_device(&mut self, sh: &Shared) {
+        self.finish_recording(sh);
+        self.stop_streams();
+        let calls = self.input.cancel();
+        self.run_calls(sh, calls);
+        self.want = self.udid.take().or(self.want.take());
+        self.gen = sh.next_gen();
+        let _ = self.video_tx.send(VideoCmd::Reset { gen: self.gen });
+        self.input.frame = (0, 0);
+        self.input.has_picture = false;
+        self.input.points = None;
+        self.input.mode = Mode::None;
+        self.landscape = None;
+        self.show_phone = false;
+        self.banner = None;
+        self.offline = false;
+        self.placeholder = Some("Connecting to the Mac…".into());
+        self.mode_label.clear();
+        self.fps_label.clear();
+        self.set_status("Connecting to the Mac…", Dot::Idle);
+        self.update_title(sh);
+    }
+
+    // The "Macs" button: this window shows the home screen; the connection stays.
+    pub fn go_home(&mut self, sh: &Shared) {
+        self.forget_device(sh);
+        self.menu = false;
+        self.ask = None;
+        (self.hover, self.pressed) = (None, None);
+        self.home = Some(HomeState::new(sh.config_error.clone()));
+        self.update_title(sh);
+        sh.out(Out::DeviceChanged);
+        sh.out(Out::Home { win: self.id, action: HomeAction::Refresh });
+    }
+
+    // A Mac was opened from the home screen: back to the simulator view's size.
+    pub fn leave_home(&mut self) {
+        if self.home.take().is_none() {
+            return;
+        }
+        self.fitted = None;
+        place(&self.window);
+        self.relayout();
+        self.redraw();
+    }
+
     pub fn replace_with(&mut self, sh: &Shared, udid: String) {
         if let Some(old) = self.udid.clone().filter(|o| *o != udid) {
             let name = self.device_name(sh);
-            let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+            let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
             sh.rt.spawn(async move {
                 if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": "shutdown", "device": old })).await {
                     ui.toast(Some(win), format!("Couldn't shut down {name}: {e}"), true);
@@ -609,7 +687,7 @@ impl Viewer {
         self.mode_label = "Live".into();
         self.live_opened = false;
         self.live_fatal = None;
-        self.live = Some(net::spawn_live(sh.rt.handle(), sh.cfg.clone(), udid, self.quality.clone(), self.gen, sh.ui.clone(), self.video_tx.clone()));
+        self.live = Some(net::spawn_live(sh.rt.handle(), sh.cfg(), udid, self.quality.clone(), self.gen, sh.ui.clone(), self.video_tx.clone()));
         if !self.input.has_picture {
             self.set_status(format!("Connecting to {}…", self.device_name(sh)), Dot::Idle);
         }
@@ -620,7 +698,7 @@ impl Viewer {
         self.live = None;
         self.input.mode = Mode::Fallback;
         self.mode_label = "Fallback".into();
-        self.fallback = Some(net::spawn_fallback(sh.rt.handle(), sh.cfg.clone(), sh.client.clone(), udid, self.gen, sh.ui.clone(), self.video_tx.clone()));
+        self.fallback = Some(net::spawn_fallback(sh.rt.handle(), sh.cfg(), sh.client.clone(), udid, self.gen, sh.ui.clone(), self.video_tx.clone()));
         self.set_status(format!("{} · fallback view ({reason})", self.device_name(sh)), Dot::Idle);
     }
 
@@ -808,7 +886,10 @@ impl Viewer {
 
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
         let (w, _) = self.size();
-        let (picker, buttons) = chrome::toolbar(w, self.scale);
+        let (macs, picker, buttons) = chrome::toolbar(w, self.scale);
+        if macs.contains(x, y) {
+            return Some(Hit::Macs);
+        }
         if picker.contains(x, y) {
             return Some(Hit::Picker);
         }
@@ -817,6 +898,7 @@ impl Viewer {
 
     fn activate(&mut self, sh: &Shared, hit: Hit) {
         match hit {
+            Hit::Macs => self.go_home(sh),
             Hit::Picker => self.set_menu(true),
             Hit::Home => {
                 let mut out = Vec::new();
@@ -888,9 +970,9 @@ impl Viewer {
         false
     }
 
-    // The menu or the question is up: pointer and keys are egui's.
+    // The menu, the question or the home screen is up: pointer and keys are egui's.
     fn popup(&self) -> bool {
-        self.menu || self.ask.is_some()
+        self.menu || self.ask.is_some() || self.home.is_some()
     }
 
     fn pointer_moved(&mut self, sh: &Shared, x: f32, y: f32) {
@@ -965,16 +1047,16 @@ impl Viewer {
     fn key(&mut self, sh: &Shared, ev: KeyEvent) -> bool {
         let PhysicalKey::Code(code) = ev.physical_key else { return false };
         let down = ev.state == ElementState::Pressed;
+        // ⌘W closes the window on a Mac, as everywhere there (Windows has Alt+F4).
+        if cfg!(target_os = "macos") && down && self.mods.primary && !self.mods.shift && code == KeyCode::KeyW {
+            return true;
+        }
         if self.popup() {
             // The question answers its own keys (ui::ask); Escape closes the menu.
             if self.menu && down && code == KeyCode::Escape {
                 self.set_menu(false);
             }
             return false;
-        }
-        // ⌘W closes the window on a Mac, as everywhere there (Windows has Alt+F4).
-        if cfg!(target_os = "macos") && down && self.mods.primary && !self.mods.shift && code == KeyCode::KeyW {
-            return true;
         }
         if let Some(hid) = crate::keys::hid_from_winit(code) {
             self.feed(sh, InputEvent::Key { hid, down, mods: self.mods });
@@ -993,7 +1075,7 @@ impl Viewer {
         let Some(udid) = self.udid.clone() else { return };
         self.sim_dark = !self.sim_dark;
         let action = if self.sim_dark { "dark" } else { "light" };
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             match net::post_json(&client, &cfg, "/sim", json!({ "action": action, "device": udid })).await {
                 Ok(()) => ui.toast(Some(win), if action == "dark" { "Dark mode" } else { "Light mode" }, false),
@@ -1005,7 +1087,7 @@ impl Viewer {
     fn screenshot(&mut self, sh: &Shared) {
         let Some(udid) = self.udid.clone() else { return };
         let file = platform::downloads_dir().join(format!("Simulator {}.png", platform::timestamp()));
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             let r = net::get_screenshot(&client, &cfg, &udid).await.and_then(|png| std::fs::write(&file, png).map_err(|e| e.to_string()));
             match r {
@@ -1027,7 +1109,7 @@ impl Viewer {
             return self.fallback_input(sh, json!({ "kind": "text", "text": text }));
         };
         self.pasteboard_seen = Some(text.clone());
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             let msg = match net::set_pasteboard(&client, &cfg, &udid, &text).await {
                 Ok(()) => json!({ "t": "key", "code": 25, "shift": false, "meta": true, "alt": false }),
@@ -1039,7 +1121,7 @@ impl Viewer {
 
     fn pull_pasteboard(&self, sh: &Shared, copied: bool) {
         let Some(udid) = self.udid.clone().filter(|_| sh.mac == Mac::Online) else { return };
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             match net::get_pasteboard(&client, &cfg, &udid).await {
                 Ok(text) => ui.send(UiEvent::Pasteboard { win, text, copied }),
@@ -1067,7 +1149,7 @@ impl Viewer {
 
     fn rotate(&mut self, sh: &Shared, dir: &'static str) {
         let Some(udid) = self.udid.clone() else { return };
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": format!("rotate-{dir}"), "device": udid })).await {
                 ui.toast(Some(win), e, true);
@@ -1082,7 +1164,7 @@ impl Viewer {
         let Some(udid) = self.udid.clone() else { return };
         self.recording = Some(Instant::now());
         self.redraw();
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             if let Err(e) = net::record(&client, &cfg, &udid, true).await {
                 ui.send(UiEvent::RecordingEnded { win });
@@ -1098,7 +1180,7 @@ impl Viewer {
         self.redraw();
         self.toast("Saving the recording…", false);
         let file = platform::downloads_dir().join(format!("Simulator Recording {}.mp4", platform::timestamp()));
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg.clone(), sh.ui.clone(), self.id);
+        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
         let task = sh.rt.spawn(async move {
             let r = net::record(&client, &cfg, &udid, false).await.and_then(|mp4| std::fs::write(&file, mp4.unwrap_or_default()).map_err(|e| e.to_string()));
             match r {
@@ -1115,7 +1197,9 @@ impl Viewer {
     // move X Y, down, up, tap X Y, type TEXT, key HID [cmd] [shift] [alt];
     // menu (opens the device menu), pick N (its Nth row, from 1; the menu
     // needn't be open), answer this|new|cancel (the question), which call
-    // what the egui answers call. A frame is drawn after each step and
+    // what the egui answers call; home screen: macs (the Macs button), open
+    // NAME (a paired Mac), pair HOST PORT (the code box for that address),
+    // code DIGITS (typed into the code box). A frame is drawn after each step and
     // between tap's move, press and release: egui judges a press by the
     // pointer and layers of the frame before (a question just answered still
     // takes the next press until a frame without it is drawn).
@@ -1137,6 +1221,22 @@ impl Viewer {
                 }
             }
             Some("menu") => self.activate(sh, Hit::Picker),
+            Some("macs") => self.activate(sh, Hit::Macs),
+            Some("open") => {
+                let q = w[1..].join(" ").to_lowercase();
+                let found = sh.macs.iter().flat_map(|l| &l.paired).find(|r| home::name(&r.cfg).to_lowercase() == q || iosway_core::config::key(&r.cfg).to_lowercase() == q);
+                match found {
+                    Some(r) => sh.out(Out::Home { win: self.id, action: HomeAction::Open(iosway_core::config::key(&r.cfg)) }),
+                    None => eprintln!("iosway-agent: script: no paired Mac {q:?} on the home screen"),
+                }
+            }
+            Some("pair") => {
+                let (host, port) = (w.get(1).copied().unwrap_or_default(), w.get(2).and_then(|p| p.parse().ok()).unwrap_or(7878));
+                if let Some(h) = &mut self.home {
+                    h.pair_with(host.to_string(), host.to_string(), port);
+                }
+            }
+            Some("code") => self.egui.egui_input_mut().events.push(egui::Event::Text(w[1..].concat())),
             Some("pick") => {
                 let row = w.get(1).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
                 match self.devices.get(row.wrapping_sub(1)).map(|d| d.udid.clone()) {
@@ -1167,15 +1267,39 @@ impl Viewer {
     }
 }
 
-// New windows: 460 x 960 points, inside the screen, beside `near` if given.
-// On Windows, inside the work area too (the taskbar would hide the footer).
-pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<&Window>) -> winit::window::WindowAttributes {
-    let mut size = LogicalSize::new(460.0f64, 960.0);
-    let primary = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next());
-    if let Some(m) = &primary {
+// A simulator window is 460 x 960 points, a home screen 460 x 600, no taller than 90% of the screen.
+fn size_on(m: Option<&winit::monitor::MonitorHandle>, home: bool) -> LogicalSize<f64> {
+    let mut size = LogicalSize::new(460.0f64, if home { 600.0 } else { 960.0 });
+    if let Some(m) = m {
         let logical = m.size().to_logical::<f64>(m.scale_factor());
         size.height = size.height.min(logical.height * 0.9);
     }
+    size
+}
+
+// A window turned from the home screen into a simulator view takes that size
+// (on Windows, inside the work area).
+fn place(window: &Window) {
+    let m = window.current_monitor();
+    let size = size_on(m.as_ref(), false);
+    #[cfg(windows)]
+    if let (Some(m), Ok(pos)) = (&m, window.outer_position()) {
+        if let Some(work) = super::platform::work_area(m) {
+            let (h, (x, y)) = fit(work, m.scale_factor(), (size.width, size.height), Some((pos.x, pos.y)));
+            window.set_outer_position(PhysicalPosition::new(x, y));
+            let _ = window.request_inner_size(LogicalSize::new(size.width, h));
+            return;
+        }
+    }
+    let _ = window.request_inner_size(size);
+}
+
+// New windows: the size above, inside the screen, beside `near` if given.
+// On Windows, inside the work area too (the taskbar would hide the footer).
+pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<&Window>, home: bool) -> winit::window::WindowAttributes {
+    let primary = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next());
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut size = size_on(primary.as_ref(), home);
     let mut at = None;
     if let Some(other) = near {
         if let (Ok(pos), Some(m)) = (other.outer_position(), other.current_monitor()) {
