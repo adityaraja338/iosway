@@ -70,5 +70,6 @@ Everything the keys do is also a command, for scripts or when you prefer them:
 | `iosway sim erase` | Reset the simulator to factory state |
 | `iosway logs` | Stream your app's native logs (`--all` for everything) |
 | `iosway stream-test` | Check the simulator's screen stream without the window |
+| `iosway mcp` | Serve the simulator to an AI agent over MCP (see [AI agents](ai-agents.md)) |
 
 `iosway --help` lists them all. JS `console.log` output appears in the dev server's terminal as usual.

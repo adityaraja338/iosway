@@ -153,21 +153,26 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 Goal: an agent on the PC (Claude Code, Cursor, others) builds the app, looks at the screen, reads the UI, taps through flows and checks the result, like Claude Code with an attached simulator on a Mac. Most of it maps onto idb_companion calls in `proto/idb.proto`: `screenshot`, `accessibility_info`, `accessibility_action`, `accessibility_quiescence`, `hid`, `launch`/`terminate`, `open_url`, `crash_list`/`crash_show`, `approve`, `ls`/`pull`/`push`, `xctest_run`.
 Done when: Claude Code, through the MCP server, can run the app, sign in through a flow by element labels, and report what it saw.
 
-- [ ] [mcp] `iosway mcp`: a stdio MCP server on the PC that talks to the agent over the existing connection. The app has a "Connect to Claude Code / Cursor / VS Code" button that writes the MCP config.
+- [x] [mcp] `iosway mcp`: a stdio MCP server on the PC that talks to the agent over the existing connection (0.11.0).
+- [ ] [mcp] The app has a "Connect to Claude Code / Cursor / VS Code" button that writes the MCP config (M4).
 - [ ] [mcp] Tools:
-  - [ ] `run_app` (sync, build if needed, install, launch; returns the build result and errors), `list_devices`, `boot_device`
-  - [ ] `screenshot` (PNG, optionally scaled down to save tokens), `describe_ui` (accessibility tree as compact JSON: role, label, value, frame, enabled)
-  - [ ] `tap` / `long_press` / `swipe` / `type_text` / `press_button` (home, lock, volume), by coordinates or by element (label, accessibility id, text)
-  - [ ] `wait_for` (element appears or disappears, or the UI goes idle via `accessibility_quiescence`)
+  - [x] `run_app` (Metro if none runs, sync, build if needed, install, launch; returns the build result and errors), `reload_app`, `app_status`
+  - [ ] `list_devices`, `boot_device`
+  - [x] `screenshot` (PNG, scaled to 400 px unless `full`), `describe_ui` (accessibility tree as compact JSON: role, label, value, frame, enabled; flags the red error screen)
+  - [x] `tap` / `swipe` / `scroll` / `type_text` / `press_button` (home, lock), by coordinates or by element (label, accessibility id, text)
+  - [ ] `long_press`, volume buttons
+  - [x] `wait_for` (element appears or disappears, or the UI goes idle via `accessibility_quiescence`)
   - [ ] `open_url`, `set_appearance`, `set_location`, `grant_permission`, `send_push`, `reset_app` / `erase_device`
-  - [ ] `logs` (since the last call, filtered to the app), `crashes` (with the crash report), `pull_file` from the app's container
+  - [x] `logs` (since the last call, capped: `metro` for an owned Metro, `native` for the app)
+  - [ ] `crashes` (with the crash report), `pull_file` from the app's container
   - [ ] `record_start` / `record_stop` for a video of what the agent did
-- [ ] [mcp] Structured results and clear errors ("element 'Sign in' not found; visible buttons: ..."), never just "failed".
+- [x] [mcp] Structured results and clear errors ("element 'Sign in' not found; visible buttons: ..."), never just "failed".
+- [ ] [mcp] Frameworks other than Expo (as `run ios`). Regression suites or test files, XCTest: not planned for M5.
 - [ ] [mcp] Agent activity in the simulator window: a banner "Claude is controlling this simulator", a dot where it taps, and a Stop button.
 - [ ] [mcp] Safety: only the paired Mac, an optional read-only mode (screenshot, describe, logs), every action logged.
 - [ ] [cli] `--json` on every command (run, devices, sim, logs, doctor) with stable fields and exit codes.
 - [ ] [cli] `iosway ui describe`, `iosway ui tap --label "Sign in"`, `iosway ui wait --label "Welcome"`, `iosway screenshot --out file.png`.
-- [ ] [docs] `AGENTS.md` / a Claude Code skill explaining the loop: run the app, describe UI, act, wait, screenshot, check logs.
+- [x] [docs] `AGENTS.md` explaining the loop: run the app, describe UI, act, wait, screenshot, check logs (and `docs/guide/ai-agents.md`).
 
 ---
 

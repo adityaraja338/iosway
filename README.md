@@ -60,6 +60,7 @@ app loads JS from your dev server ◀─────────
 - [The simulator window](docs/guide/simulator-window.md): mouse and keyboard, recording, quality, fallback mode
 - [Your backend and other ports](docs/guide/backend-ports.md): the tunnel, `iosway reverse`, direct mode, one Mac as both sides
 - [Sync and builds](docs/guide/sync.md): what's synced, when it builds
+- [AI agents](docs/guide/ai-agents.md): `iosway mcp`, so Claude Code, Cursor and others check their own changes on the simulator
 - [Troubleshooting](docs/guide/troubleshooting.md)
 - [Security](docs/guide/security.md)
 - [Architecture](docs/guide/architecture.md): the pieces, the tunnel, the live view, adding frameworks

@@ -1,10 +1,9 @@
-import { spawn } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import grpc from '@grpc/grpc-js';
 import protoLoader from '@grpc/proto-loader';
-import { agentEnv, run, which } from './exec.js';
+import { agentEnv, run, spawnTool, which } from './exec.js';
 import { discardAllRecordings, discardRecording } from './record.js';
 import * as sim from './sim.js';
 
@@ -48,7 +47,7 @@ function freePort() {
 
 function runWithTimeout(cmd, args, ms) {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnTool(cmd, args, { env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
@@ -105,7 +104,8 @@ export async function companionFor(udid) {
 
     entry.port = await freePort();
     log(`starting idb_companion for ${dev.name} on port ${entry.port}`);
-    const proc = spawn('idb_companion', ['--udid', udid, '--grpc-port', String(entry.port)], {
+    // spawnTool: under the test fakes this runs test/fakes/idb_companion.js, never the real one.
+    const proc = spawnTool('idb_companion', ['--udid', udid, '--grpc-port', String(entry.port)], {
       env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'],
     });
     entry.proc = proc;

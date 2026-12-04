@@ -44,6 +44,13 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+### 2026-12-04: 0.11 — AI agents check their own changes (`iosway mcp`)
+
+`iosway mcp` is a stdio MCP server in the client (`crates/cli/src/mcp/`; spec `docs/superpowers/specs/2026-12-04-m5-agent-mcp-design.md`, plan `docs/superpowers/plans/2026-12-04-m5-agent-mcp.md`). Twelve tools: `app_status`, `run_app` (starts Metro when none runs and stops only that one), `reload_app`, `screenshot`, `describe_ui`, `tap`, `type_text`, `scroll`, `swipe`, `press_button`, `wait_for`, `logs`. Failures are tool errors that list what's on screen, and the server keeps serving.
+
+- **Host:** protocol 3 adds `/ui/describe`, `/ui/action`, `/ui/idle` through idb_companion (required for the screen tools), and `/screenshot?width=`. Under the test fakes, the live view's idb_companion now starts through `spawnTool`, so tests never run the real one.
+- **Docs:** `docs/guide/ai-agents.md` (setup for Claude Code, Cursor, VS Code; the loop; limits) and `AGENTS.md`. An e2e test drives `iosway mcp` over stdio and checks stdout holds only JSON-RPC. Next: Task 8, the real Mac and Windows PC run.
+
 ### 2026-12-04: 0.10.1 — `iwh`, a short name for the host
 
 `iwh` runs the same as `iosway-host` (a second npm bin for `bin/iosway-host.js`; documented in `docs/guide/install-host.md`). The LaunchAgent runs the script itself, so it isn't affected. v0.10.0 released fine, with `iosway-host` on npm.

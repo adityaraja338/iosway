@@ -1328,9 +1328,9 @@ fn transcript_basics() {
         "basics",
         &t,
         &[
-            "$ iosway --version\n[exit 0]\nout| 0.10.1\n",
-            "$ iosway -v\n[exit 0]\nout| 0.10.1\n",
-            "$ iosway --help\n[exit 0]\nout| iosway 0.10.1 — ",
+            "$ iosway --version\n[exit 0]\nout| 0.11.0\n",
+            "$ iosway -v\n[exit 0]\nout| 0.11.0\n",
+            "$ iosway --help\n[exit 0]\nout| iosway 0.11.0 — ",
             "out|   iosway pair                      Find the Mac on this network and pair with the code that\n",
             "out|   iosway doctor                    Check the Mac, Metro and the network\n",
             "$ iosway frobnicate\n[exit 1]\nerr| ✗ Unknown command 'frobnicate'. Run iosway --help for the list.\n",
@@ -1462,7 +1462,7 @@ fn transcript_pair() {
     }) else {
         return;
     };
-    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.10.1).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
+    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.11.0).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
     assert_has(
         "pair",
         &t,
@@ -1470,7 +1470,7 @@ fn transcript_pair() {
             "$ iosway pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
             "$ iosway pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac agent at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
             &format!("$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
-            "$ iosway pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.10.1).\nout|   The Mac was paired with ",
+            "$ iosway pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (agent 0.11.0).\nout|   The Mac was paired with ",
             "out|   Saved to <TMP>/pcs/other/config.json\n",
             "$ iosway devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
         ],
@@ -1823,7 +1823,7 @@ fn transcript_doctor() {
             run,
             &[
                 "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
-                 out| ✓ Agent 0.10.1 on macOS 26.0 (<ARCH>)\n\
+                 out| ✓ Agent 0.11.0 on macOS 26.0 (<ARCH>)\n\
                  out| ✓ Protocol 3 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM",
@@ -1832,7 +1832,7 @@ fn transcript_doctor() {
                  out| ! No Wake-on-LAN address saved\n\
                  out| \nout| The Mac (Test Mac)\n",
                 // The Mac's own checks (GET /doctor).
-                "out| ✓ Agent version: 0.10.1\n",
+                "out| ✓ Agent version: 0.11.0\n",
             ],
         );
     }
@@ -2287,7 +2287,7 @@ fn m3_code_pairing_through_discovery() {
     );
     assert_eq!(lines[1], "Found Test Mac (127.0.0.1).", "{}", out.stdout);
     assert_eq!(
-        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.10.1).",
+        lines[2], "Paired with Test Mac at 127.0.0.1 (agent 0.11.0).",
         "{}",
         out.stdout
     );
@@ -2682,7 +2682,7 @@ fn m3_two_pcs() {
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
-        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.10.1).",
+        lines[0], "Paired with Test Mac at 127.0.0.1 (agent 0.11.0).",
         "{}",
         out.stdout
     );
@@ -2704,6 +2704,125 @@ fn m3_two_pcs() {
     assert_eq!(w.agent.clients()["active"], id(&b));
     let out = w.run(&b, &here, &["devices"]);
     assert_eq!(out.code, 0, "{}", out.all());
+}
+
+// ---------------------------------------------------------------------------
+// M5: iosway mcp
+// ---------------------------------------------------------------------------
+
+/// `iosway mcp` as an agent runs it: stdio piped, one JSON-RPC message per
+/// line. Metro is a test listener that already answers on the port, so it's
+/// the user's ("yours") and nothing starts `expo`. The fake tools don't serve
+/// idb_companion's gRPC, so the screen tools fail with an idb_companion error.
+#[test]
+fn mcp_runs_the_app_and_answers_only_json_rpc() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+
+    let Some(repo) = ready() else { return };
+    let w = World::new(&repo);
+    let pc = w.pc("pc");
+    w.pair(&pc, &[]);
+    let root = w.project("expo-cng", "agent-app");
+    let metro = live_metro().to_string();
+    let mut cmd = w.command(&pc, &root, &["mcp", "--metro-port", &metro], &[]);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn iosway mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let err = Arc::new(Mutex::new(Vec::new()));
+    let err_reader = collect(child.stderr.take().unwrap(), err.clone());
+    let (tx, rx) = mpsc::channel::<String>();
+    let stdout = child.stdout.take().unwrap();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(|l| l.ok()) {
+            let _ = tx.send(line);
+        }
+    });
+    let stderr = || String::from_utf8_lossy(&err.lock().unwrap()).into_owned();
+
+    let mut lines = Vec::new();
+    let mut ask = |id: i64, method: &str, params: Value| -> Value {
+        let msg =
+            serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+        let line = rx
+            .recv_timeout(COMMAND_TIMEOUT)
+            .unwrap_or_else(|_| panic!("no answer to {method}\n--- stderr\n{}", stderr()));
+        lines.push(line.clone());
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"))
+    };
+    let tool = |r: &Value| -> (bool, String) {
+        let r = &r["result"];
+        let text = r["content"][0]["text"].as_str().unwrap_or_default();
+        (r["isError"] == true, text.to_string())
+    };
+
+    let init = ask(
+        1,
+        "initialize",
+        serde_json::json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "e2e", "version": "0" } }),
+    );
+    assert_eq!(init["result"]["serverInfo"]["name"], "iosway");
+    let list = ask(2, "tools/list", serde_json::json!({}));
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 12);
+
+    let (is_err, text) = tool(&ask(
+        3,
+        "tools/call",
+        serde_json::json!({ "name": "app_status", "arguments": {} }),
+    ));
+    assert!(!is_err, "{text}");
+    let status: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(status["mac"]["reachable"], true, "{status}");
+    assert_eq!(status["metro"]["running"], true, "{status}");
+    assert_eq!(status["metro"]["ours"], false, "{status}");
+
+    let (is_err, text) = tool(&ask(
+        4,
+        "tools/call",
+        serde_json::json!({ "name": "run_app", "arguments": {} }),
+    ));
+    assert!(!is_err, "{text}\n{}\n{}", stderr(), w.agent.log());
+    let run: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(run["ok"], true, "{run}");
+    assert_eq!(run["metro"], "yours", "{run}");
+    assert!(
+        run["steps"].to_string().contains("Launching"),
+        "the run's output goes into the result: {run}"
+    );
+
+    let (is_err, text) = tool(&ask(
+        5,
+        "tools/call",
+        serde_json::json!({ "name": "describe_ui", "arguments": {} }),
+    ));
+    assert!(is_err, "{text}");
+    assert!(text.contains("idb_companion"), "{text}");
+
+    // stdout held nothing but the answers, each a JSON-RPC message.
+    drop(stdin);
+    let end = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if Instant::now() > end {
+            kill_tree(&mut child);
+            panic!("iosway mcp didn't exit after stdin closed\n{}", stderr());
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let _ = err_reader.join();
+    lines.extend(rx.try_iter());
+    assert_eq!(lines.len(), 5, "{lines:#?}");
+    for l in &lines {
+        let v: Value = serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l:?}"));
+        assert_eq!(v["jsonrpc"], "2.0", "{l}");
+    }
+    assert_eq!(status.code(), Some(0), "{}", stderr());
 }
 
 // ---------------------------------------------------------------------------
