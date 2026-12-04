@@ -58,6 +58,12 @@ fn pick_once(failed: &std::sync::Mutex<Option<String>>, pick: impl FnOnce() -> R
 }
 
 fn pick_new() -> Result<Box<dyn Decoder>, String> {
+    // Debug builds: IOSWAY_VIEW_FORCE_JPEG=1 fails the H.264 decoder, so the
+    // window takes its JPEG fallback (for checking it where the decoder works).
+    #[cfg(debug_assertions)]
+    if std::env::var_os("IOSWAY_VIEW_FORCE_JPEG").is_some() {
+        return Err("forced by IOSWAY_VIEW_FORCE_JPEG".into());
+    }
     #[cfg(target_os = "macos")]
     return Ok(Box::new(videotoolbox::VideoToolbox::new()));
     #[cfg(target_os = "linux")]

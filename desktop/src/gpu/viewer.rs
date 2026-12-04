@@ -1113,8 +1113,12 @@ impl Viewer {
     // the OS events take (egui first; coordinates in points from the window's
     // top left), for checking the window where nothing can click it. Steps:
     // move X Y, down, up, tap X Y, type TEXT, key HID [cmd] [shift] [alt];
-    // menu (opens the device menu), pick N (its Nth row, from 1), answer
-    // this|new|cancel (the question), which call what the egui answers call.
+    // menu (opens the device menu), pick N (its Nth row, from 1; the menu
+    // needn't be open), answer this|new|cancel (the question), which call
+    // what the egui answers call. A frame is drawn after each step and
+    // between tap's move, press and release: egui judges a press by the
+    // pointer and layers of the frame before (a question just answered still
+    // takes the next press until a frame without it is drawn).
     #[cfg(debug_assertions)]
     pub fn script(&mut self, sh: &Shared, gpu: &mut Gpu, step: &str) {
         let w: Vec<&str> = step.split_whitespace().collect();
@@ -1129,14 +1133,15 @@ impl Viewer {
             Some("tap") => {
                 for ev in [moved(n(1), n(2)), button(ElementState::Pressed), button(ElementState::Released)] {
                     self.on_event(sh, gpu, ev);
+                    self.paint(gpu, sh);
                 }
             }
             Some("menu") => self.activate(sh, Hit::Picker),
             Some("pick") => {
                 let row = w.get(1).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
                 match self.devices.get(row.wrapping_sub(1)).map(|d| d.udid.clone()) {
-                    Some(udid) if self.menu => self.pick(sh, udid),
-                    _ => eprintln!("iosway-agent: script: no menu row {row}"),
+                    Some(udid) => self.pick(sh, udid),
+                    None => eprintln!("iosway-agent: script: no menu row {row} ({} rows)", self.devices.len()),
                 }
             }
             Some("answer") if self.ask.is_some() => match w.get(1).copied() {
@@ -1153,6 +1158,7 @@ impl Viewer {
             }
             _ => eprintln!("iosway-agent: unknown script step {step:?}"),
         }
+        self.paint(gpu, sh);
     }
 
     pub fn recording_ended(&mut self) {
@@ -1162,21 +1168,35 @@ impl Viewer {
 }
 
 // New windows: 460 x 960 points, inside the screen, beside `near` if given.
+// On Windows, inside the work area too (the taskbar would hide the footer).
 pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<&Window>) -> winit::window::WindowAttributes {
     let mut size = LogicalSize::new(460.0f64, 960.0);
-    if let Some(m) = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next()) {
+    let primary = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next());
+    if let Some(m) = &primary {
         let logical = m.size().to_logical::<f64>(m.scale_factor());
         size.height = size.height.min(logical.height * 0.9);
     }
-    let mut a = Window::default_attributes().with_title("iosway").with_inner_size(size).with_min_inner_size(LogicalSize::new(320.0, 520.0)).with_visible(true);
+    let mut at = None;
     if let Some(other) = near {
         if let (Ok(pos), Some(m)) = (other.outer_position(), other.current_monitor()) {
             let w = other.outer_size().width as i32;
             let step = (32.0 * other.scale_factor()) as i32;
             let right = m.position().x + m.size().width as i32;
             let x = if pos.x + 2 * w <= right { pos.x + w } else { pos.x + step };
-            a = a.with_position(PhysicalPosition::new(x, pos.y + if pos.x + 2 * w <= right { 0 } else { step }));
+            at = Some((x, pos.y + if pos.x + 2 * w <= right { 0 } else { step }));
         }
+    }
+    #[cfg(windows)]
+    if let Some(m) = near.and_then(|o| o.current_monitor()).or(primary) {
+        if let Some(work) = super::platform::work_area(&m) {
+            let (h, pos) = fit(work, m.scale_factor(), (size.width, size.height), at);
+            size.height = h;
+            at = Some(pos);
+        }
+    }
+    let mut a = Window::default_attributes().with_title("iosway").with_inner_size(size).with_min_inner_size(LogicalSize::new(320.0, 520.0)).with_visible(true);
+    if let Some((x, y)) = at {
+        a = a.with_position(PhysicalPosition::new(x, y));
     }
     #[cfg(target_os = "macos")]
     {
@@ -1196,4 +1216,55 @@ pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<
         a = a.with_window_icon(icon(SM_CXSMICON, SM_CYSMICON)).with_taskbar_icon(icon(SM_CXICON, SM_CYICON));
     }
     a
+}
+
+// Windows' title bar and borders around the inner size, in points (Windows 11:
+// a 31-point caption with a 1-point border; 7-point invisible resize borders
+// left, right and below).
+// ponytail: fixed, not measured with AdjustWindowRectExForDpi; good while the
+// window keeps the standard frame.
+#[cfg(any(windows, test))]
+const FRAME: (f64, f64) = (16.0, 40.0);
+
+// A window of `inner` points fitted into `work` (physical x, y, width, height)
+// at `scale`: its inner height, cut so the frame fits, and its outer top left,
+// `at` (or centred) moved so the frame stays inside.
+#[cfg(any(windows, test))]
+fn fit(work: (i32, i32, i32, i32), scale: f64, inner: (f64, f64), at: Option<(i32, i32)>) -> (f64, (i32, i32)) {
+    let (wx, wy, ww, wh) = work;
+    let h = inner.1.min(wh as f64 / scale - FRAME.1);
+    let (ow, oh) = (((inner.0 + FRAME.0) * scale).ceil() as i32, ((h + FRAME.1) * scale).ceil() as i32);
+    let (x, y) = at.unwrap_or((wx + (ww - ow) / 2, wy + (wh - oh) / 2));
+    (h, (x.min(wx + ww - ow).max(wx), y.min(wy + wh - oh).max(wy)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Outer frame of `fit`'s result inside `work`.
+    fn inside(work: (i32, i32, i32, i32), scale: f64, (h, (x, y)): (f64, (i32, i32))) -> bool {
+        let (ow, oh) = (((460.0 + FRAME.0) * scale).ceil() as i32, ((h + FRAME.1) * scale).ceil() as i32);
+        x >= work.0 && y >= work.1 && x + ow <= work.0 + work.2 && y + oh <= work.1 + work.3
+    }
+
+    #[test]
+    fn fit_keeps_the_window_in_the_work_area() {
+        // 2560 x 1440 at 125 % with a 48 px taskbar: the full height fits, centred.
+        let work = (0, 0, 2560, 1392);
+        let r = fit(work, 1.25, (460.0, 960.0), None);
+        assert_eq!(r.0, 960.0);
+        assert!(inside(work, 1.25, r), "{r:?}");
+        // Beside another window low on the screen: moved up, not cut off.
+        let r = fit(work, 1.25, (460.0, 960.0), Some((1200, 300)));
+        assert!(inside(work, 1.25, r) && r.1 .0 == 1200, "{r:?}");
+        // 1920 x 1080 at 150 % (1032 px work area): shorter, still inside.
+        let work = (0, 0, 1920, 1032);
+        let r = fit(work, 1.5, (460.0, 960.0), None);
+        assert!(r.0 < 960.0 && inside(work, 1.5, r), "{r:?}");
+        // A second monitor left of the primary, taskbar on top.
+        let work = (-1920, 40, 1920, 1040);
+        let r = fit(work, 1.0, (460.0, 960.0), Some((-100, 900)));
+        assert!(inside(work, 1.0, r), "{r:?}");
+    }
 }

@@ -66,19 +66,49 @@ pub fn device_menu(ctx: &Context, under: Rect, items: &[MenuItem], current: Opti
     let width = under.width().max(300.0).min(screen.width() - 16.0);
     let top = under.bottom() + 6.0;
     let mut picked = None;
-    egui::Area::new(Id::unique("device-menu")).order(Order::Foreground).fixed_pos([under.left().min(screen.right() - 8.0 - width), top]).show(ctx, |ui| {
+    let menu_id = Id::unique("device-menu");
+    // The first pass sizes the area within default_height (egui's default is
+    // 400 points, which cut the list off at 13 rows), so allow all the room below.
+    egui::Area::new(menu_id).default_height(screen.bottom() - top).order(Order::Foreground).fixed_pos([under.left().min(screen.right() - 8.0 - width), top]).show(ctx, |ui| {
         Frame::menu(ui.style()).inner_margin(Margin::same(6)).show(ui, |ui| {
             ui.set_width(width - 12.0);
             if items.is_empty() {
                 ui.add_sized([width - 12.0, ROW], egui::Label::new(RichText::new("No simulators on the Mac").weak()));
             }
             ui.spacing_mut().item_spacing.y = 0.0;
-            egui::ScrollArea::vertical().max_height((screen.bottom() - top - 24.0).max(ROW)).show(ui, |ui| {
-                for it in items {
+            let max = (screen.bottom() - top - 24.0).max(ROW);
+            let mut scroll = egui::ScrollArea::vertical().max_height(max);
+            // More rows than fit: a scroll bar that shows without hovering.
+            if items.len() as f32 * ROW > max {
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                scroll = scroll.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
+            }
+            // Just opened (not drawn the pass before): start with the current
+            // device's row in view. The area's first pass only sizes it, so
+            // the first two passes set the offset.
+            let pass = ctx.cumulative_pass_nr();
+            let first = ctx.data_mut(|d| {
+                let (first, last) = d.get_temp_mut_or(menu_id, (0u64, u64::MAX));
+                if last.wrapping_add(1) != pass {
+                    *first = pass;
+                }
+                *last = pass;
+                *first
+            });
+            if let Some(i) = (pass - first < 2).then(|| items.iter().position(|it| current == Some(it.udid.as_str()))).flatten() {
+                scroll = scroll.vertical_scroll_offset((i as f32 * ROW - (max - ROW) / 2.0).min(items.len() as f32 * ROW - max).max(0.0));
+            }
+            let tags = twin_tags(items);
+            scroll.show(ui, |ui| {
+                for (it, tag) in items.iter().zip(tags) {
                     let here = current == Some(it.udid.as_str());
                     let name = RichText::new(format!("{}{}", it.name, it.note));
+                    let right = match tag {
+                        Some(t) => format!("{} · {t}", it.runtime),
+                        None => it.runtime.clone(),
+                    };
                     let row = Button::selectable(here, if here { name.strong() } else { name })
-                        .right_text(RichText::new(&it.runtime).small().weak())
+                        .right_text(RichText::new(right).small().weak())
                         .min_size(vec2(ui.available_width(), ROW));
                     if ui.add(row).clicked() {
                         picked = Some(it.udid.clone());
@@ -88,6 +118,18 @@ pub fn device_menu(ctx: &Context, under: Rect, items: &[MenuItem], current: Opti
         });
     });
     picked
+}
+
+// The last 4 characters of the udid for rows whose name and runtime another
+// row has too (two "iPhone 17e" on iOS 27.0), so they can be told apart.
+fn twin_tags(items: &[MenuItem]) -> Vec<Option<&str>> {
+    items
+        .iter()
+        .map(|it| {
+            let twins = items.iter().filter(|o| o.name == it.name && o.runtime == it.runtime).count() > 1;
+            twins.then(|| it.udid.get(it.udid.len().saturating_sub(4)..).unwrap_or(&it.udid))
+        })
+        .collect()
 }
 
 // Two lines on a button: what it does, and what happens to the other device.
@@ -178,6 +220,31 @@ mod tests {
             });
         }
         assert_eq!(picked.as_deref(), Some("UDID-2"));
+    }
+
+    #[test]
+    fn twin_tags_only_on_same_name_and_runtime() {
+        let it = |u: &str, n: &str, r: &str| MenuItem { udid: u.into(), name: n.into(), runtime: r.into(), note: "" };
+        let items = [it("AAAA-1234", "iPhone 17e", "iOS 27.0"), it("BBBB-9F0C", "iPhone 17e", "iOS 27.0"), it("CCCC-5555", "iPhone 17e", "iOS 26.5"), it("DDDD-6666", "iPad Air", "iOS 27.0")];
+        assert_eq!(twin_tags(&items), [Some("1234"), Some("9F0C"), None, None]);
+    }
+
+    // 30 devices, the current one last: the menu opens scrolled to it.
+    #[test]
+    fn device_menu_opens_at_the_current_device() {
+        let ctx = Context::default();
+        let under = Rect::from_min_size(pos2(12.0, 40.0), vec2(200.0, 34.0));
+        let items: Vec<MenuItem> = (1..=30).map(|i| MenuItem { udid: format!("UDID-{i}"), name: format!("Device {i}"), runtime: "iOS 26.0".into(), note: "" }).collect();
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            shapes = frame(&ctx, vec![], |ctx| _ = device_menu(ctx, under, &items, Some("UDID-30")));
+        }
+        let visible = |name: &str| shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == name && s.clip_rect.contains(t.pos + t.galley.rect.center().to_vec2())));
+        assert!(visible("Device 30"));
+        assert!(!visible("Device 1"));
+        assert!(!shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Device 30" && t.pos.y < 700.0)), "scrolled past the end");
+        // The list uses the height below the picker, not egui's 400-point default.
+        assert!(visible("Device 10"));
     }
 
     // With nothing open, egui wants no pointer: taps go to the simulator.

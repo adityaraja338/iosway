@@ -236,6 +236,16 @@ mod win32 {
         };
         r.is_ok() && value == 0
     }
+
+    // The monitor's work area (without the taskbar) in physical pixels: x, y, width, height.
+    pub fn work_area(m: &winit::monitor::MonitorHandle) -> Option<(i32, i32, i32, i32)> {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
+        use winit::platform::windows::MonitorHandleExtWindows;
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let ok = unsafe { GetMonitorInfoW(HMONITOR(m.hmonitor() as *mut c_void), &mut info) }.as_bool();
+        let r = info.rcWork;
+        ok.then_some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+    }
 }
 
 // Primary modifier names for tooltips.
