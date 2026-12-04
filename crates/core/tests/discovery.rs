@@ -357,6 +357,62 @@ async fn off_finds_nothing() {
     assert!(r.queries.lock().unwrap().is_empty());
 }
 
+/// Here, not in a file of its own: it sets `IOSWAY_MDNS_TARGET`, so it takes
+/// this file's lock.
+#[tokio::test]
+async fn list_moves_a_mac_found_at_a_new_address() {
+    use iosway_core::{config::key, macs, Config, ConfigStore};
+    let _env = ENV.lock().await;
+    let moved = health_server("id-studio").await;
+    let mini = health_server("id-mini").await;
+    let r = responder(vec![reg("Studio", "id-studio", moved)], Style::Full, false).await;
+    target(r.addr);
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::at(dir.path());
+    let saved = |host: &str, port: u16, id: &str, name: &str| {
+        let mut cfg = Config::new(host, port, "t", "abc");
+        cfg.agent_id = Some(id.into());
+        cfg.mac_name = Some(name.into());
+        cfg
+    };
+    // Studio's old address answers nothing; Mini (current) answers where saved.
+    store
+        .save(&saved("localhost", closed_port(), "id-studio", "Studio"))
+        .unwrap();
+    store
+        .save(&saved("127.0.0.1", mini, "id-mini", "Mini"))
+        .unwrap();
+
+    let start = Instant::now();
+    let list = macs::list(&store).await;
+    // The probes and the browse run at once: about one browse, not the sum.
+    assert!(
+        start.elapsed() < Duration::from_millis(3200),
+        "{:?}",
+        start.elapsed()
+    );
+    let paired: Vec<(&str, u16, bool)> = list
+        .paired
+        .iter()
+        .map(|r| (r.cfg.host.as_str(), r.cfg.port, r.current))
+        .collect();
+    assert_eq!(
+        paired,
+        [("127.0.0.1", mini, true), ("127.0.0.1", moved, false)]
+    );
+    assert!(list.nearby.is_empty(), "{:?}", list.nearby);
+    assert!(list.before.is_empty());
+
+    let studio = store.find_mac("id-studio").unwrap();
+    assert_eq!((studio.host.as_str(), studio.port), ("127.0.0.1", moved));
+    assert_eq!(store.current_key().as_deref(), Some("id-mini"));
+    assert_eq!(
+        store.macs().iter().map(key).collect::<Vec<_>>(),
+        ["id-studio", "id-mini"]
+    );
+}
+
 /// Kills the fake when the test ends, pass or fail.
 struct Child(std::process::Child);
 

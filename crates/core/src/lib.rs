@@ -20,6 +20,7 @@ pub mod devices;
 pub mod discovery;
 pub mod doctor;
 pub mod error;
+pub mod macs;
 pub mod metro;
 pub mod mjpeg;
 pub mod netif;
