@@ -1,6 +1,8 @@
 //! Metro on this PC, as the Mac sees it.
 
 use std::net::{IpAddr, SocketAddr};
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::net::TcpStream;
@@ -45,22 +47,63 @@ fn unmapped(addr: SocketAddr) -> IpAddr {
 /// plain client (no iosway headers), 2 s timeout, and the body contains
 /// "running". Any error means false.
 pub async fn metro_running(port: u16) -> bool {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(METRO_STATUS_TIMEOUT)
-        .no_proxy()
-        .build()
-    else {
-        return false;
-    };
-    let url = format!("http://127.0.0.1:{port}/status");
-    match client.get(url).send().await {
-        Ok(resp) => resp
+    match status(port, METRO_STATUS_TIMEOUT).await {
+        Some(resp) => resp
             .text()
             .await
             .map(|t| t.contains("running"))
             .unwrap_or(false),
-        Err(_) => false,
+        None => false,
     }
+}
+
+/// `GET http://127.0.0.1:<port>/status` with a plain client (no iosway
+/// headers, no proxy); None on any error.
+async fn status(port: u16, timeout: Duration) -> Option<reqwest::Response> {
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .no_proxy()
+        .build()
+        .ok()?;
+    let url = format!("http://127.0.0.1:{port}/status");
+    client.get(url).send().await.ok()
+}
+
+/// The ports the window looks for Metro on.
+pub const METRO_PORTS: RangeInclusive<u16> = 8081..=8085;
+/// [`metro_at`]'s timeout per port.
+pub const FIND_METRO_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// An Expo/React Native Metro found on this PC.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundMetro {
+    pub port: u16,
+    /// From Metro's `X-React-Native-Project-Root` header.
+    pub root: PathBuf,
+}
+
+/// The Metros answering on [`METRO_PORTS`], checked in parallel, in port order.
+pub async fn find_metros() -> Vec<FoundMetro> {
+    futures_util::future::join_all(METRO_PORTS.map(metro_at))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The Metro on `port`: its `/status` answers `packager-status:running` with
+/// an `X-React-Native-Project-Root` header (anything else on the port is None).
+async fn metro_at(port: u16) -> Option<FoundMetro> {
+    let resp = status(port, FIND_METRO_TIMEOUT).await?;
+    let root = resp
+        .headers()
+        .get("x-react-native-project-root")?
+        .to_str()
+        .ok()
+        .filter(|r| !r.is_empty())?
+        .into();
+    (resp.text().await.ok()?.trim() == "packager-status:running")
+        .then_some(FoundMetro { port, root })
 }
 
 /// How to start Metro for the project at `root`: `npx expo start --dev-client`
@@ -313,6 +356,59 @@ mod tests {
         );
         assert_eq!(cmd("not json"), "npx expo start");
         assert_eq!(expo_start_command(None), "npx expo start");
+    }
+
+    /// A one-shot HTTP server on port 0 answering `response`; returns its port.
+    async fn answer_once(response: &'static str) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(response.as_bytes()).await.unwrap();
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn metro_at_reads_the_project_root() {
+        let port = answer_once(
+            "HTTP/1.1 200 OK\r\nX-React-Native-Project-Root: /Users/me/app\r\nContent-Length: 23\r\nConnection: close\r\n\r\npackager-status:running",
+        )
+        .await;
+        assert_eq!(
+            metro_at(port).await,
+            Some(FoundMetro {
+                port,
+                root: "/Users/me/app".into()
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn metro_at_without_the_header_is_none() {
+        let port = answer_once(
+            "HTTP/1.1 200 OK\r\nContent-Length: 23\r\nConnection: close\r\n\r\npackager-status:running",
+        )
+        .await;
+        assert_eq!(metro_at(port).await, None);
+        // Header present but another server's body.
+        let port = answer_once(
+            "HTTP/1.1 200 OK\r\nX-React-Native-Project-Root: /x\r\nContent-Length: 7\r\nConnection: close\r\n\r\nrunning",
+        )
+        .await;
+        assert_eq!(metro_at(port).await, None);
+    }
+
+    #[tokio::test]
+    async fn metro_at_closed_port_is_none() {
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        assert_eq!(metro_at(port).await, None);
     }
 
     #[test]
