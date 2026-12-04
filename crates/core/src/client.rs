@@ -23,7 +23,8 @@ use crate::run::{RunRequest, RunStream};
 use crate::types::{
     CodePairResponse, Device, DevicesResponse, Health, Info, LogsQuery, ManifestRequest,
     ManifestResponse, PairResponse, Pasteboard, Probe, RotateResponse, Screen, SimRequest,
-    SimResponse, TunnelPorts, UploadResponse,
+    SimResponse, TunnelPorts, UiAction, UiActionResult, UiDescribe, UiIdle, UiIdleResult, UiScreen,
+    UploadResponse,
 };
 use crate::version::{PROTOCOL, PROTOCOL_HEADER};
 
@@ -297,12 +298,66 @@ impl Client {
     /// `GET /screenshot[?device=]` → PNG bytes. Status >= 400 is an [`Error::Agent`]
     /// from the JSON body. JSON timeout.
     pub async fn screenshot(&self, device: Option<&str>) -> Result<Vec<u8>> {
-        let path = match device {
-            Some(d) => format!("/screenshot?device={}", encode_uri_component(d)),
-            None => "/screenshot".to_string(),
+        self.screenshot_scaled(device, None).await
+    }
+
+    /// [`Client::screenshot`] scaled on the Mac to at most `width` px
+    /// (`&width=N`, protocol 3; older hosts ignore it).
+    pub async fn screenshot_scaled(
+        &self,
+        device: Option<&str>,
+        width: Option<u32>,
+    ) -> Result<Vec<u8>> {
+        let mut q = vec![];
+        if let Some(d) = device {
+            q.push(format!("device={}", encode_uri_component(d)));
+        }
+        if let Some(w) = width {
+            q.push(format!("width={w}"));
+        }
+        let path = if q.is_empty() {
+            "/screenshot".to_string()
+        } else {
+            format!("/screenshot?{}", q.join("&"))
         };
         self.checked(Method::GET, &path, None, self.json_timeout)
             .await
+    }
+
+    /// `POST /ui/describe` (protocol 3: check `version::ui_supported` first).
+    pub async fn ui_describe(&self, req: &UiDescribe) -> Result<UiScreen> {
+        self.json(
+            Method::POST,
+            "/ui/describe",
+            Some(serde_json::to_value(req)?),
+        )
+        .await
+    }
+
+    /// `POST /ui/action` (protocol 3). Not found (404 `not-found`) and
+    /// ambiguous (409 `ambiguous`) become [`Error::Other`] with the host's
+    /// message, which already lists the visible elements or the matches.
+    pub async fn ui_action(&self, req: &UiAction) -> Result<UiActionResult> {
+        let body = Some(serde_json::to_value(req)?);
+        match self.json(Method::POST, "/ui/action", body).await {
+            Err(Error::Agent {
+                message,
+                code: Some(code),
+                ..
+            }) if code == "not-found" || code == "ambiguous" => Err(Error::Other(message)),
+            r => r,
+        }
+    }
+
+    /// `POST /ui/idle` (protocol 3). Waits up to the request's timeout on the
+    /// Mac, so the call's own timeout is at least that plus 5 s.
+    pub async fn ui_idle(&self, req: &UiIdle) -> Result<UiIdleResult> {
+        let wait = Duration::from_millis(req.timeout_ms.unwrap_or(5000) + 5000);
+        let body = Some(serde_json::to_value(req)?);
+        let bytes = self
+            .checked(Method::POST, "/ui/idle", body, self.json_timeout.max(wait))
+            .await?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     /// `GET /screen?<device=…>`. Node sends `/screen?` with an empty query when

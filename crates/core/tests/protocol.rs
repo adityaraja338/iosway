@@ -10,8 +10,10 @@ use iosway_core::client::Client;
 use iosway_core::mjpeg::PartParser;
 use iosway_core::run::{RunDone, RunEvent, RunRequest};
 use iosway_core::session::{Session, SessionState};
-use iosway_core::types::{LogsQuery, SimRequest};
-use iosway_core::version::{mac_too_old, pc_too_old, protocol_problem};
+use iosway_core::types::{LogsQuery, SimRequest, UiAction, UiDescribe, UiIdle};
+use iosway_core::version::{
+    mac_too_old, pc_too_old, protocol_problem, ui_supported, UI_HOST_TOO_OLD,
+};
 use iosway_core::ws::{self, check_hello, connect_ws, ConnectError, Hello, OLDER_AGENT};
 use iosway_core::{metro, Error, VERSION};
 use serde_json::json;
@@ -31,23 +33,26 @@ fn health(protocol: Option<i64>) -> impl Fn(&support::Request) -> Reply {
 }
 
 #[tokio::test]
-async fn health_with_protocol_3_is_pc_too_old() {
-    let agent = MockAgent::http(health(Some(3))).await;
+async fn health_with_protocol_4_is_pc_too_old() {
+    let agent = MockAgent::http(health(Some(4))).await;
     let h = Client::new(agent.config()).health().await.unwrap();
     assert_eq!(h.name.as_deref(), Some("iosway-host"));
     let problem = protocol_problem(&h).expect("a problem");
     assert_eq!(problem, pc_too_old(&h));
     assert_eq!(
         problem,
-        format!("This PC runs iosway {VERSION} but the Mac expects protocol 3. Update iosway on this PC.")
+        format!("This PC runs iosway {VERSION} but the Mac expects protocol 4. Update iosway on this PC.")
     );
 }
 
 #[tokio::test]
-async fn health_with_protocol_2_is_fine_and_1_0_or_none_is_mac_too_old() {
-    let agent = MockAgent::http(health(Some(2))).await;
-    let h = Client::new(agent.config()).health().await.unwrap();
-    assert_eq!(protocol_problem(&h), None);
+async fn health_with_protocol_2_or_3_is_fine_and_1_0_or_none_is_mac_too_old() {
+    for protocol in [2, 3] {
+        let agent = MockAgent::http(health(Some(protocol))).await;
+        let h = Client::new(agent.config()).health().await.unwrap();
+        assert_eq!(protocol_problem(&h), None);
+        assert_eq!(ui_supported(&h), protocol == 3);
+    }
     for protocol in [Some(1), Some(0), None] {
         let agent = MockAgent::http(health(protocol)).await;
         let h = Client::new(agent.config()).health().await.unwrap();
@@ -72,7 +77,7 @@ async fn requests_carry_the_iosway_headers() {
     assert_eq!(req.header("authorization"), Some("Bearer test-token"));
     assert_eq!(req.header("x-iosway-client"), Some(support::CLIENT_ID));
     assert_eq!(req.header("x-iosway-client-name"), Some("TEST-PC"));
-    assert_eq!(req.header("x-iosway-protocol"), Some("2"));
+    assert_eq!(req.header("x-iosway-protocol"), Some("3"));
 }
 
 #[tokio::test]
@@ -161,6 +166,205 @@ async fn slow_answers_time_out() {
     assert_eq!(
         e.to_string(),
         format!("Timed out talking to the Mac at 127.0.0.1:{}", agent.port)
+    );
+}
+
+/// The host's `/ui/describe` names the device (`dev.name`, src/agent/server.js).
+fn ui_device() -> serde_json::Value {
+    json!("iPhone 17 Pro")
+}
+
+fn login_button() -> serde_json::Value {
+    json!({ "role": "button", "label": "Log in", "value": null, "id": "login",
+            "frame": { "x": 20, "y": 100, "width": 120.5, "height": 44 }, "enabled": true })
+}
+
+#[tokio::test]
+async fn ui_routes_send_what_the_host_expects() {
+    let agent = MockAgent::http(|req| {
+        let path = req.path.split('?').next().unwrap();
+        match (req.method.as_str(), path) {
+            ("POST", "/ui/describe") if req.json()["all"] == true => Reply::json(200, json!({
+                "device": ui_device(), "elements": [],
+                "notReady": "The app was started before accessibility was on; relaunch it (run_app or reload_app).",
+                "errorScreen": null
+            })),
+            ("POST", "/ui/describe") => Reply::json(200, json!({
+                "device": ui_device(), "elements": [login_button()],
+                "errorScreen": { "title": "Render Error", "message": "boom" }
+            })),
+            ("POST", "/ui/action") => Reply::json(200, json!({ "ok": true, "element": login_button() })),
+            ("POST", "/ui/idle") => Reply::json(200, json!({ "ok": false, "waitedMs": 5003, "elements": [login_button()] })),
+            ("GET", "/screenshot") => Reply::bytes(200, "image/png", b"\x89PNG".to_vec()),
+            _ => support::not_found(req),
+        }
+    })
+    .await;
+    let client = Client::new(agent.config());
+
+    let screen = client
+        .ui_describe(&UiDescribe {
+            device: Some("iPhone 17 Pro".into()),
+            matching: Some("log".into()),
+            ..UiDescribe::default()
+        })
+        .await
+        .unwrap();
+    let req = agent.last_request();
+    assert_eq!(req.header("x-iosway-protocol"), Some("3"));
+    assert_eq!(
+        req.json(),
+        json!({ "device": "iPhone 17 Pro", "match": "log" })
+    );
+    assert_eq!(screen.device, "iPhone 17 Pro");
+    assert_eq!(screen.not_ready, None);
+    let e = &screen.elements[0];
+    assert_eq!(
+        (
+            e.role.as_str(),
+            e.label.as_deref(),
+            e.value.as_deref(),
+            e.id.as_deref(),
+            e.enabled
+        ),
+        ("button", Some("Log in"), None, Some("login"), true)
+    );
+    assert_eq!((e.frame.x, e.frame.width), (20.0, 120.5));
+    let err = screen.error_screen.unwrap();
+    assert_eq!(
+        (err.title.as_str(), err.message.as_str()),
+        ("Render Error", "boom")
+    );
+
+    let screen = client
+        .ui_describe(&UiDescribe {
+            all: true,
+            ..UiDescribe::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(agent.last_request().json(), json!({ "all": true }));
+    assert!(screen.elements.is_empty() && screen.error_screen.is_none());
+    assert!(screen.not_ready.unwrap().starts_with("The app was started"));
+
+    let r = client
+        .ui_action(&UiAction {
+            action: "tap".into(),
+            label: Some("Log in".into()),
+            index: Some(1),
+            ..UiAction::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.last_request().json(),
+        json!({ "action": "tap", "label": "Log in", "index": 1 })
+    );
+    assert!(r.ok);
+    assert_eq!(r.element.unwrap().id.as_deref(), Some("login"));
+    client
+        .ui_action(&UiAction {
+            action: "swipe".into(),
+            x: Some(10.0),
+            y: Some(20.5),
+            direction: Some("up".into()),
+            amount: Some(0.5),
+            ..UiAction::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.last_request().json(),
+        json!({ "action": "swipe", "x": 10.0, "y": 20.5, "direction": "up", "amount": 0.5 })
+    );
+
+    let idle = client
+        .ui_idle(&UiIdle {
+            timeout_ms: Some(5000),
+            label: Some("Welcome".into()),
+            gone: true,
+            ..UiIdle::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.last_request().json(),
+        json!({ "timeoutMs": 5000, "label": "Welcome", "gone": true })
+    );
+    assert_eq!(
+        (idle.ok, idle.waited_ms, idle.elements.len()),
+        (false, 5003, 1)
+    );
+
+    assert_eq!(
+        client
+            .screenshot_scaled(Some("iPhone 17 Pro"), Some(400))
+            .await
+            .unwrap(),
+        b"\x89PNG"
+    );
+    assert_eq!(
+        agent.last_request().path,
+        "/screenshot?device=iPhone%2017%20Pro&width=400"
+    );
+    client.screenshot_scaled(None, Some(400)).await.unwrap();
+    assert_eq!(agent.last_request().path, "/screenshot?width=400");
+    client.screenshot_scaled(None, None).await.unwrap();
+    assert_eq!(agent.last_request().path, "/screenshot");
+}
+
+#[tokio::test]
+async fn ui_action_not_found_and_ambiguous_list_the_elements() {
+    let agent = MockAgent::http(|req| {
+        let body = req.json();
+        match (req.path.as_str(), body["label"].as_str()) {
+            ("/ui/action", Some("Nope")) => Reply::json(404, json!({
+                "error": "No element labelled 'Nope'.", "code": "not-found",
+                "visible": [login_button(), { "role": "textField", "label": null, "value": "", "id": "email",
+                    "frame": { "x": 0, "y": 0, "width": 1, "height": 1 }, "enabled": true }]
+            })),
+            ("/ui/action", Some("Delete")) => Reply::json(409, json!({
+                "error": "2 elements are labelled 'Delete'; pass index.", "code": "ambiguous",
+                "matches": [
+                    { "role": "button", "label": "Delete", "value": null, "id": null,
+                      "frame": { "x": 300, "y": 120, "width": 60, "height": 44 }, "enabled": true },
+                    { "role": "button", "label": "Delete", "value": null, "id": null,
+                      "frame": { "x": 300, "y": 180.5, "width": 60, "height": 44 }, "enabled": true }
+                ]
+            })),
+            ("/ui/action", _) => Reply::json(500, json!({ "error": "idb_companion isn't installed on the Mac" })),
+            _ => support::not_found(req),
+        }
+    })
+    .await;
+    let client = Client::new(agent.config());
+    let tap = |label: &str| UiAction {
+        action: "tap".into(),
+        label: Some(label.into()),
+        ..UiAction::default()
+    };
+
+    let e = client.ui_action(&tap("Nope")).await.unwrap_err();
+    assert!(matches!(e, Error::Other(_)), "{e:?}");
+    assert_eq!(e.to_string(), "No element labelled 'Nope'.");
+    let e = client.ui_action(&tap("Delete")).await.unwrap_err();
+    assert!(matches!(e, Error::Other(_)), "{e:?}");
+    assert_eq!(
+        e.to_string(),
+        "2 elements are labelled 'Delete'; pass index."
+    );
+    // Other failures stay agent errors.
+    let e = client.ui_action(&tap("Other")).await.unwrap_err();
+    assert_eq!(e.status(), Some(500));
+    // A host without the route (protocol 2) says so; callers check ui_supported first.
+    let e = client
+        .ui_describe(&UiDescribe::default())
+        .await
+        .unwrap_err();
+    assert_eq!(e.to_string(), "No route POST /ui/describe");
+    assert_eq!(
+        UI_HOST_TOO_OLD,
+        "The Mac's iosway-host is too old for agent tools. Update it on the Mac: npm i -g iosway-host@latest"
     );
 }
 
@@ -494,11 +698,11 @@ async fn run_stream_bad_line_and_refusal() {
 }
 
 #[tokio::test]
-async fn hello_with_protocol_3_is_a_mismatch() {
-    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(3)), Then::Serve)).await;
+async fn hello_with_protocol_4_is_a_mismatch() {
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(4)), Then::Serve)).await;
     let mut ws = connect_ws(&agent.config(), "/session").await.unwrap();
     let expected = format!(
-        "This PC runs iosway {VERSION} but the Mac expects protocol 3. Update iosway on this PC."
+        "This PC runs iosway {VERSION} but the Mac expects protocol 4. Update iosway on this PC."
     );
     assert_eq!(
         check_hello(&mut ws).await,
@@ -972,7 +1176,7 @@ async fn pair_with_code_saves_this_pcs_own_token() {
 
     // /health with the protocol header; the code as typed, with the client id.
     let health = &requests_to(&agent, "GET", "/health")[0];
-    assert_eq!(health.header("x-iosway-protocol"), Some("2"));
+    assert_eq!(health.header("x-iosway-protocol"), Some("3"));
     let code = &requests_to(&agent, "POST", "/pair/code")[0];
     assert_eq!(code.json(), json!({ "code": "482 913", "force": false }));
     assert_eq!(code.header("x-iosway-client"), Some("kept-client-id-1"));
@@ -1023,7 +1227,7 @@ async fn pair_with_code_errors_keep_their_codes() {
 #[tokio::test]
 async fn pair_with_code_against_other_agents() {
     let (_dir, store) = temp_store();
-    // Protocol 1, 0 (or none): update the Mac. Protocol 3: update this PC.
+    // Protocol 1, 0 (or none): update the Mac. Protocol 4: update this PC.
     for (protocol, start) in [
         (
             Some(1),
@@ -1037,7 +1241,7 @@ async fn pair_with_code_against_other_agents() {
             None,
             "The Mac runs iosway 0.6.2 (protocol 0). Update it on the Mac",
         ),
-        (Some(3), "This PC runs iosway"),
+        (Some(4), "This PC runs iosway"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
         let e = pair_with_code(&store, code_request(agent.port, "123456", false))
@@ -1150,7 +1354,7 @@ async fn ensure_ready_refuses_other_protocols() {
     for (protocol, start) in [
         (Some(1), "The Mac runs iosway 0.6.2 (protocol 1)."),
         (Some(0), "The Mac runs iosway 0.6.2 (protocol 0)."),
-        (Some(3), "This PC runs iosway"),
+        (Some(4), "This PC runs iosway"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
         let (_dir, store) = bare_pairing(&agent);

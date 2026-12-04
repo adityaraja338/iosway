@@ -323,6 +323,141 @@ pub struct Screen {
     pub stream: Option<StreamInfo>,
 }
 
+/// An element's frame in points, inside [`Element`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// One element of the screen, as the host's `/ui` routes describe it (protocol 3).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Element {
+    /// "button", "textField", "staticText", …
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub value: Option<String>,
+    /// The accessibility identifier (`testID` in React Native).
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub frame: Frame,
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+/// `POST /ui/describe` body. `None`/false fields are left out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UiDescribe {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Every element, not only interactable ones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
+    /// Only elements whose text matches (the wire's `match`).
+    #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
+    pub matching: Option<String>,
+}
+
+/// The Expo red error screen, when it is showing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ErrorScreen {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// `POST /ui/describe` → `{ device, elements, errorScreen, notReady? }`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiScreen {
+    /// The simulator's name (the host sends `dev.name`).
+    pub device: String,
+    #[serde(default)]
+    pub elements: Vec<Element>,
+    #[serde(default)]
+    pub error_screen: Option<ErrorScreen>,
+    /// Set (with no elements) when the app was launched before accessibility
+    /// was on: relaunch it.
+    #[serde(default)]
+    pub not_ready: Option<String>,
+}
+
+/// `POST /ui/action` body. `None` fields are left out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiAction {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// tap | type | scroll | swipe
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Which of several matches (the host refuses to guess without it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<f64>,
+}
+
+/// `POST /ui/action` → `{ ok, element? }`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UiActionResult {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub element: Option<Element>,
+}
+
+/// `POST /ui/idle` body: wait until the UI settles, or until `label`/`text`
+/// appears (or is `gone`). `None`/false fields are left out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiIdle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Host default 5000, max 30000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+/// `POST /ui/idle` → `{ ok, waitedMs, elements }` (`ok` false on timeout, with
+/// what the screen showed instead).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiIdleResult {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub waited_ms: u64,
+    #[serde(default)]
+    pub elements: Vec<Element>,
+}
+
 /// `POST /sync/manifest` body: `{ project, files: { rel: sha1 } }`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ManifestRequest {

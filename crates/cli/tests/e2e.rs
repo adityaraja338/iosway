@@ -1824,7 +1824,7 @@ fn transcript_doctor() {
             &[
                 "\n[exit 0]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
                  out| ✓ Agent 0.10.1 on macOS 26.0 (<ARCH>)\n\
-                 out| ✓ Protocol 2 on the Mac and on this PC\n",
+                 out| ✓ Protocol 3 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM",
                 "out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\
