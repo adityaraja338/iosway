@@ -5,6 +5,7 @@ import grpc from '@grpc/grpc-js';
 import protoLoader from '@grpc/proto-loader';
 import { agentEnv, run, spawnTool, which } from './exec.js';
 import { discardAllRecordings, discardRecording } from './record.js';
+import { readStatus } from './runtime.js';
 import * as sim from './sim.js';
 
 // Real-time simulator streaming through Meta's idb_companion
@@ -76,6 +77,9 @@ export async function hostAppRunning() {
 // ---- companions ------------------------------------------------------------------
 
 const companions = new Map(); // udid -> { proc, port, client, ready, description }
+// Simulators the host booted for a window (not ones already running), shut down
+// again once no window watches them (see shutDownIfOurs).
+const bootedForWindow = new Set();
 
 async function bootHeadless(dev) {
   if (dev.state === 'Booted') return 'already booted';
@@ -88,7 +92,8 @@ async function bootHeadless(dev) {
   return 'simctl boot';
 }
 
-export async function companionFor(udid) {
+// forWindow: a /live viewer asked, so a simulator booted here is the window's to shut down.
+export async function companionFor(udid, { forWindow = false } = {}) {
   const existing = companions.get(udid);
   if (existing) return existing.ready;
 
@@ -100,7 +105,7 @@ export async function companionFor(udid) {
     }
     const dev = (await sim.listDevices()).find((d) => d.udid === udid);
     if (!dev) throw new Error(`Simulator ${udid} not found`);
-    await bootHeadless(dev);
+    if ((await bootHeadless(dev)) !== 'already booted' && forWindow) bootedForWindow.add(udid);
 
     entry.port = await freePort();
     log(`starting idb_companion for ${dev.name} on port ${entry.port}`);
@@ -637,6 +642,28 @@ class LiveSession {
   }
 }
 
+// How long a session lives on after its last viewer leaves (a reconnect within it keeps everything).
+const IDLE_MS = Number(process.env.IOSWAY_LIVE_IDLE_MS ?? 30000);
+
+// Shuts down a simulator the host booted for a window, once no window watches it.
+// Busy means a sync or run is going on (the host-wide flag `clean` also reads): a
+// run may be using this simulator, so it's left running and forgotten.
+// ponytail: host-wide flag, not per simulator, and MCP tool calls (describe_ui,
+// tap) aren't counted; a per-udid in-use count in companionFor if that matters.
+function shutDownIfOurs(dev) {
+  if (!bootedForWindow.delete(dev.udid)) return;
+  const busy = readStatus()?.busy;
+  if (busy) {
+    log(`left ${dev.name} running: no window watches it, but the host is busy (${busy})`);
+    return;
+  }
+  sim.shutdown(dev.udid)
+    .then((r) => log(r.code === 0
+      ? `shut down ${dev.name}: no window has watched it for ${Math.round(IDLE_MS / 1000)} s (iosway booted it)`
+      : `${dev.name} was already shut down`))
+    .catch((err) => log(`could not shut down ${dev.name}: ${err.message}`));
+}
+
 export async function attachViewer(ws, { device, quality }) {
   const dev = await sim.resolveDevice(device);
   let session = sessions.get(dev.udid);
@@ -675,14 +702,15 @@ export async function attachViewer(ws, { device, quality }) {
         const c = companions.get(dev.udid);
         c?.proc?.kill('SIGTERM');
         companions.delete(dev.udid);
-      }, 30000);
+        shutDownIfOurs(dev);
+      }, IDLE_MS);
     }
   });
 
   ws.send(JSON.stringify({ t: 'status', msg: `Starting idb_companion for ${dev.name}…` }));
   try {
     const wanted = QUALITY[quality] ? quality : session.quality;
-    await companionFor(dev.udid);
+    await companionFor(dev.udid, { forWindow: true });
     ws.send(JSON.stringify(session.info()));
     if (!session.video || wanted !== session.quality) {
       session.quality = wanted;

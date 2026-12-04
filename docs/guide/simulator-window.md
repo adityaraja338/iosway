@@ -46,7 +46,7 @@ The footer shows the mode (Live or Fallback), the frame rate and the decode time
 
 Quality presets trade sharpness for bandwidth and Mac load: `sharp` is full resolution at about 14 Mbit/s, `balanced` (the default) is 75% resolution at about 8 Mbit/s, and `light` is half resolution at about 4 Mbit/s for Wi-Fi or a busy Mac.
 
-Several windows can watch the same simulator; they share one stream. The Mac stops streaming 30 seconds after the last window closes, so it doesn't use the Mac's resources when you're not looking.
+Several windows can watch the same simulator; they share one stream. The Mac stops streaming 30 seconds after the last window closes, so it doesn't use the Mac's resources when you're not looking. If the host booted the simulator for the window, it shuts it down then too (unless a sync or run is going on); a simulator that was already running is left alone.
 
 Current limits in live mode: pinch and other two-finger gestures aren't supported yet, and typing uses a US keyboard layout.
 
