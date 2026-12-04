@@ -21,7 +21,7 @@
 - Tests never touch the real host or real config: port 7878, `~/.iosway`, `~/.config/iosway`, `%APPDATA%\iosway`, `~/Library/LaunchAgents`, `~/.local/bin`. Use `IOSWAY_CLIENT_HOME` temp dirs, the mock agent in `crates/core/tests/`, `IOSWAY_MDNS_TARGET`, and local listeners on port 0.
 - Never capture the user's screen: window checks use the debug-only `IOSWAY_VIEW_SNAPSHOT` and `IOSWAY_VIEW_SCRIPT` hooks.
 - Plain words in every message (as the existing CLI texts). Exact texts this plan pins are quoted; others are the builder's within that rule.
-- Every task ends green on: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo check --target x86_64-pc-windows-msvc -p iosway-agent -p iosway-cli`, `cargo clippy --target x86_64-pc-windows-msvc -p iosway-agent -p iosway-cli -- -D warnings`, `npm test`.
+- Every task ends green on: `cargo fmt --check -p iosway-core -p iosway-cli` (as CI; the desktop crate keeps its long-line style), `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo check --target x86_64-pc-windows-msvc -p iosway-agent -p iosway-cli --tests`, `cargo clippy --target x86_64-pc-windows-msvc -p iosway-agent -p iosway-cli -- -D warnings` (until Task 3, lints inside `desktop/src/win/` are known and ignored), `npm test`.
 - Version stays 0.13.0 (bumped at release). Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; never push or tag.
 
 ## Review Focus
