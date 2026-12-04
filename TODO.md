@@ -157,21 +157,22 @@ Done when: Claude Code, through the MCP server, can run the app, sign in through
 - [ ] [mcp] The app has a "Connect to Claude Code / Cursor / VS Code" button that writes the MCP config (M4).
 - [ ] [mcp] Tools:
   - [x] `run_app` (Metro if none runs, sync, build if needed, install, launch; returns the build result and errors), `reload_app`, `app_status`
-  - [ ] `list_devices`, `boot_device`
+  - [x] `list_devices`, `boot_device` (0.13)
   - [x] `screenshot` (PNG, scaled to 400 px unless `full`), `describe_ui` (accessibility tree as compact JSON: role, label, value, frame, enabled; flags the red error screen)
   - [x] `tap` / `swipe` / `scroll` / `type_text` / `press_button` (home, lock), by coordinates or by element (label, accessibility id, text)
-  - [ ] `long_press`, volume buttons
+  - [x] `long_press` (0.13)
+  - [ ] volume buttons (idb_companion's HID has no key for them)
   - [x] `wait_for` (element appears or disappears, or the UI goes idle via `accessibility_quiescence`)
-  - [ ] `open_url`, `set_appearance`, `set_location`, `grant_permission`, `send_push`, `reset_app` / `erase_device`
+  - [x] `open_url`, `set_appearance`, `set_location`, `grant_permission`, `send_push`, `erase_device` (0.13)
   - [x] `logs` (since the last call, capped: `metro` for an owned Metro, `native` for the app)
-  - [ ] `crashes` (with the crash report), `pull_file` from the app's container
-  - [ ] `record_start` / `record_stop` for a video of what the agent did
+  - [x] `crashes` (the app's reports, capped) (0.13)
+  - [ ] `pull_file` from the app's container
+  - [x] `record_start` / `record_stop` for a video of what the agent did (0.13; the MP4 is saved on the PC)
 - [x] [mcp] Structured results and clear errors ("element 'Sign in' not found; visible buttons: ..."), never just "failed".
 - [ ] [mcp] Frameworks other than Expo (as `run ios`). Regression suites or test files, XCTest: not planned for M5.
 - [ ] [mcp] Agent activity in the simulator window: a banner "Claude is controlling this simulator", a dot where it taps, and a Stop button.
-- [ ] [mcp] Safety: only the paired Mac, an optional read-only mode (screenshot, describe, logs), every action logged.
-- [ ] [cli] `--json` on every command (run, devices, sim, logs, doctor) with stable fields and exit codes.
-- [ ] [cli] `iosway ui describe`, `iosway ui tap --label "Sign in"`, `iosway ui wait --label "Welcome"`, `iosway screenshot --out file.png`.
+- [x] [mcp] Safety: only the paired Mac, an optional read-only mode (`iosway mcp --read-only`), every action logged in the host log (0.13).
+- Dropped 2026-12-04 by the maintainer: `iosway ui …` CLI commands and `--json` on every command.
 - [x] [docs] `AGENTS.md` explaining the loop: run the app, describe UI, act, wait, screenshot, check logs (and `docs/guide/ai-agents.md`).
 
 ---

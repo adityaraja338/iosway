@@ -53,6 +53,19 @@ After a JS change, Fast Refresh usually updates the app; `reload_app` is there w
 | `press_button` | `home` or `lock`. |
 | `wait_for` | Until `label` or `text` appears (or is `gone`), or with neither until the UI is idle. `timeout_ms` up to 30000 (default 5000). Times out with what the screen showed. |
 | `logs` | `source: "metro"` (JS console and bundling errors) or `"native"` (the app's simulator log): new lines since the last call, 200 at a time. |
+| `long_press` | Like `tap` (`label`, `id`, `text` or `x`,`y`), held for `seconds` (default 1, 0.3–5). |
+| `list_devices` | The Mac's simulators: name, udid, iOS version, booted. |
+| `boot_device` | Boots `device` (name or udid); later calls use it. |
+| `open_url` | Opens `url` in the simulator: deep links (`myapp://…`) and web links. |
+| `set_appearance` | `mode` dark or light. |
+| `set_location` | `lat` and `lon`, or `clear: true`. |
+| `send_push` | Sends `payload` (an APNs JSON object) to the app. |
+| `grant_permission` | Grants the app `service`: camera, photos, location, microphone, contacts, … |
+| `record_start` / `record_stop` | Records the screen; `record_stop` saves the MP4 on this computer (`path`, default the temp folder) and returns where. |
+| `crashes` | The app's crash reports on the Mac, newest first (up to 5): exception, reason and the top frames. `since` (ISO time) to skip older ones. |
+| `erase_device` | Wipes the simulator: every app and its data. Call `run_app` again afterwards. |
+
+`send_push`, `grant_permission` and `crashes` need to know the app, so call `run_app` first. `long_press`, `grant_permission` and `crashes` need iosway-host 0.13 or later on the Mac.
 
 Failures come back as tool errors that say what to do next ("No element labelled 'Sign in'. Interactable elements now: 'Log in' (button), …"), and the server keeps serving.
 
@@ -62,7 +75,9 @@ Failures come back as tool errors that say what to do next ("No element labelled
 - **Expo only**, like `iosway run ios`.
 - Labels come from the accessibility tree: give elements an `accessibilityLabel` or `testID` when their text isn't unique.
 - `describe_ui` lists interactable elements by default (`all: true` for static text too), while `wait_for` with `text` matches any element. `run_app` and `reload_app` wait (up to 90 s) for the JS bundle to load; if it's still loading, the screen comes back with `notReady`.
-- Not in it yet: video recording, push notifications, location, permissions, appearance, erase/reset, files from the app's container, crash reports, the "an agent is controlling this simulator" banner in the window, a read-only mode, and `iosway ui …` commands. Use the matching `iosway sim …` commands yourself meanwhile.
+- **Read-only:** `iosway mcp --read-only` offers only the tools that look (`app_status`, `list_devices`, `screenshot`, `describe_ui`, `wait_for`, `logs`, `crashes`) and refuses the rest. Use it to let an agent check without changing anything: `claude mcp add iosway -- iosway mcp --read-only`.
+- **What the agent did:** every change it makes is a line ending in `(agent)` in the Mac's log (`iwh logs`, or `~/Library/Logs/iosway-host.log`). Typed text and push contents are never written there.
+- Not in it yet: the "an agent is controlling this simulator" banner in the window, volume buttons (idb_companion has no key for them), and files from the app's container.
 
 ## Troubleshooting
 

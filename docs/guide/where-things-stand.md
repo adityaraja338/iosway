@@ -13,7 +13,7 @@ The setup the maintainer wants, step by step, and what iosway does today.
 | **Pick a simulator, start it** | Yes, in the terminal and in the window's device menu. | `iosway devices`, `iosway sim boot -d "iPhone 17 Pro"`, `iosway view` |
 | **Run the app** | Yes: one command, or the `i` key in the session. | `iosway run ios`, or `iosway` (keys: i iOS · r reload · v window · l logs · d checks · q quit) |
 | **Notice Expo is running and offer to run the app** | **Partly.** The `iosway` session notices Metro starting and stopping but only says so; you press `i`. The window doesn't notice it. | `iosway` |
-| AI agent checks its own changes | Done (0.11–0.12). | `claude mcp add iosway -- iosway mcp` |
+| AI agent checks its own changes | Done (0.11–0.12); 0.13 adds 12 more tools (dark mode, links, location, push, permissions, long press, recording, crash reports…), a read-only mode and a log of what the agent did. | `claude mcp add iosway -- iosway mcp` |
 | **Connect over the internet, not just the local network** | **No.** Local network only (Bonjour). Today: set up Tailscale or WireGuard yourself and pair by address. | — (planned: M9) |
 
 ## The gaps against the requirement
