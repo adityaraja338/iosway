@@ -64,6 +64,19 @@ app loads JS from your dev server ◀─────────
 - [Security](docs/guide/security.md)
 - [Architecture](docs/guide/architecture.md): the pieces, the tunnel, the live view, adding frameworks
 
+## Code signing policy
+
+The Windows programs (`iosway.exe` and `iosway-view.exe`) are signed so that Windows, including Smart App Control, runs them.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [the maintainer](https://github.com/adityaraja338)
+- Approvers: [the maintainer](https://github.com/adityaraja338)
+
+Each release is built by GitHub Actions from a tagged commit in this repository, and signing it needs the approver's manual approval.
+
+Privacy: this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. (iosway only talks to the Mac you pair it with.)
+
 ## Credits
 
 The live view is built on Meta's [idb](https://github.com/facebook/idb) (MIT License). `proto/idb.proto` is copied from it unchanged apart from a header comment.

@@ -205,6 +205,7 @@ jobs:
             echo "Release $TAG exists; replacing its assets."
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" "${ASSETS[@]}" --title "iosway $VERSION" --generate-notes
+            gh release create "$TAG" "${ASSETS[@]}" --title "iosway $VERSION" --generate-notes \
+              --notes "Windows binaries: see the [code signing policy](https://github.com/adityaraja338/iosway#code-signing-policy)."
           fi
 
