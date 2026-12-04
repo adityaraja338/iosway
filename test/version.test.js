@@ -23,6 +23,10 @@ test('the Cargo workspace version equals package.json', () => {
   assert.equal(version[1], pkg.version);
 });
 
+test('PROTOCOL is 3: the /ui routes', () => {
+  assert.equal(PROTOCOL, 3);
+});
+
 test('PROTOCOL in crates/core/src/version.rs equals PROTOCOL in src/common.js', () => {
   const rs = fs.readFileSync(path.join(root, 'crates', 'core', 'src', 'version.rs'), 'utf8');
   const m = rs.match(/^pub const PROTOCOL: u32 = (\d+);/m);

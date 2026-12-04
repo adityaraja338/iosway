@@ -1,6 +1,6 @@
 // Bonjour advertising (docs/protocol.md, "Bonjour"): after listen, the agent
 // runs
-//   dns-sd -R "<macName>" _iosway._tcp local <port> id=<agentId> name=<macName> proto=2 port=<port> ver=<VERSION>
+//   dns-sd -R "<macName>" _iosway._tcp local <port> id=<agentId> name=<macName> proto=<PROTOCOL> port=<port> ver=<VERSION>
 // through spawnTool, logs "Name Registered" / "Name Conflict" and writes
 // bonjour: { state, name } to the status file, restarts it with a backoff
 // (1 s up to 30 s) if it exits, and kills it on SIGTERM, SIGINT and SIGHUP

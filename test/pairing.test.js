@@ -44,7 +44,7 @@ test('/health reports the agent id, the Mac name and whether pairing is open', a
   assert.ok(typeof h.macName === 'string' && h.macName.length > 0);
   assert.equal(h.pairing, false);
   assert.equal(h.protocolMin, 2);
-  assert.equal(h.protocolMax, 2);
+  assert.equal(h.protocolMax, 3);
 });
 
 test('an unknown token is told that the PC isn\'t paired', async () => {

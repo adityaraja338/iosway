@@ -25,6 +25,7 @@ import * as screen from './screen.js';
 import * as sim from './sim.js';
 import { watchStalls } from './stalls.js';
 import * as tunnel from './tunnel.js';
+import * as ui from './ui.js';
 import { agentHome, loadAgentConfig, loadState, macName, macNameNow, projectPaths, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
@@ -456,7 +457,9 @@ export function startAgent({ port } = {}) {
         case 'POST /sim': return sendJson(res, 200, await simAction(await readJson(req)));
         case 'GET /screenshot': {
           const dev = await sim.resolveDevice(url.searchParams.get('device'));
-          const png = await sim.screenshot(dev.udid);
+          const width = url.searchParams.get('width');
+          if (width !== null && !/^\d+$/.test(width)) throw new HttpError(400, 'width must be a whole number of pixels');
+          const png = await sim.screenshot(dev.udid, width === null ? null : Math.min(4000, Math.max(16, Number(width))));
           res.writeHead(200, { 'content-type': 'image/png' });
           return res.end(png);
         }
@@ -493,6 +496,25 @@ export function startAgent({ port } = {}) {
           const dev = await sim.resolveDevice(ev.device);
           await screen.sendInput(dev.udid, ev);
           return sendJson(res, 200, { ok: true });
+        }
+        case 'POST /ui/describe': {
+          const body = await readJson(req, 64 * 1024);
+          const dev = await sim.resolveDevice(body.device);
+          return sendJson(res, 200, { device: dev.name, ...(await ui.describe(dev.udid, { all: body.all === true, match: body.match })) });
+        }
+        case 'POST /ui/action': {
+          const body = await readJson(req, 64 * 1024);
+          const dev = await sim.resolveDevice(body.device);
+          // Never what is typed: it may be a password.
+          const at = body.label ?? body.id ?? (body.x != null ? `${body.x},${body.y}`
+            : body.action === 'type' ? 'focused field' : body.text ?? body.direction);
+          console.log(`[${new Date().toISOString()}] ui ${body.action} '${at}' on ${dev.name} (agent)`);
+          return sendJson(res, 200, await ui.act(dev.udid, body));
+        }
+        case 'POST /ui/idle': {
+          const body = await readJson(req, 64 * 1024);
+          const dev = await sim.resolveDevice(body.device);
+          return sendJson(res, 200, await ui.idle(dev.udid, body));
         }
         default: return sendJson(res, 404, { error: `No route ${route}` });
       }

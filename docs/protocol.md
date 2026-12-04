@@ -181,7 +181,7 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether an agent is running: `iosway-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a iosway agent already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "iosway-host", "version": "0.9.0", "protocol": 2, "protocolMin": 2, "protocolMax": 2, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 2, also for a request without `x-iosway-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the agent's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`iosway doctor` just calls `GET /doctor`). |
+| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether an agent is running: `iosway-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a iosway agent already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "iosway-host", "version": "0.9.0", "protocol": 3, "protocolMin": 2, "protocolMax": 3, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 3 for a request without `x-iosway-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the agent's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`iosway doctor` just calls `GET /doctor`). |
 | `POST /pair` | `{ "force"?: true }` (64 KiB limit). Makes this PC the active one; see Paired PCs. | `{ "ok": true, "previous": "<old PC name>" \| null }`; 409 `in-use` while another PC is connected and `force` isn't `true`. |
 | `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, pairedWith, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the agent is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. Also `agentId`, `macName`; `pcs` (the number of paired PCs); `wake`: `{ mac, interface, address, netmask }` of the Mac's interface this request came in on (`req.socket.localAddress` matched against `os.networkInterfaces()`), or `null`; `tunnel`: this PC's `{ connected, ports }` as `GET /tunnel/ports`; `bonjour`: `{ state: "starting" \| "registered" \| "failed" \| "off", name }`. `awake.reasons` can also hold `"tunnel"` (while a tunnel data stream is open). |
 | `GET /doctor` | Advertised as `doctor` in `/health` `features`. Checked like `/info` (token, then admission). | `{ "checks": [ { id, title, status, detail, fix, manual } ] }`: the Mac's own checks, as `iosway-host doctor` runs them (`runChecks({ scope: "doctor" })` in `src/agent/checks.js`, through `publicResult`). `status` is `ok`, `warn`, `fail` or `skipped`. `fix` is `{ commands, sudo, slow }` (`commands` a list of argv lists, or `null`) or `null`; `manual` is a hint for the user, or empty. `iosway doctor` shows these under "The Mac (<name>)". |
@@ -191,7 +191,7 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 | `POST /sync/upload?project=` | Body: a gzip tar of the files in `need`. The client sends `content-type: application/gzip`; the agent doesn't check it. | `{ "ok": true, "files": n }` (n = number of paths that were pending). |
 | `POST /run` | `{ "project", "device"?, "devServerUrl"?, "recipe"?, "rebuild"?: false, "clean"?: false, "cng"?: true, "showUI"?: false }`. `devServerUrl` is where the PC's dev server (Metro) is. `recipe` picks the framework recipe by id (`expo`); without it the agent detects one. | 200 with an NDJSON stream; see Run events. 400 if the project id is invalid, it was never synced, `recipe` is unknown, or no recipe matches the project; 409 if busy. |
 | `POST /sim` | `{ "action", "device"?, "value"?, "project"?, "bundleId"? }`. See the action table. | `{ "ok": true, "device": device }`; rotations add `"rotation": { from, to, reported, via, errors }`. |
-| `GET /screenshot?device=` | | `image/png` bytes. |
+| `GET /screenshot?device=&width=` | `width` (protocol 3): a whole number of pixels, clamped to 16 to 4000; the PNG is scaled with `sips -Z <width>`, so its longer side is at most that. A non-number is a 400. | `image/png` bytes. |
 | `GET /pasteboard?device=` | | `{ "text": "..." }` |
 | `POST /pasteboard` | `{ "text": string, "device"? }` (1 MiB limit). | `{ "ok": true }`; 400 if `text` isn't a string. |
 | `POST /record` | `{ "action": "start" \| "stop", "device"? }` | `start`: `{ "ok": true }`. `stop`: `video/mp4` bytes of the recording. 400 for any other action. |
@@ -199,6 +199,9 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 | `GET /stream?device=&fps=` | `fps` 1 to 30, default 30. Boots the device if needed. | `multipart/x-mixed-replace; boundary=ioswayframe` with header `x-device-udid`. Each part: `--ioswayframe\r\nContent-Type: image/jpeg\r\nContent-Length: <n>\r\n\r\n<jpeg>\r\n`. Frames are dropped, not queued, for a slow reader. This is the fallback view, from `simctl` screenshots (a few frames per second). |
 | `GET /screen?device=` | | `{ "device": device, "points": { width, height, at } \| null, "stream": { mode, size, frames, viewers, lastError } \| null }`. `mode` is always `screenshot`. |
 | `POST /input` | Fallback-view input, `{ "device"?, "kind", ... }` (64 KiB limit). See the input table. Sent through idb_companion's HID service (started if needed); a bad event is a 400. | `{ "ok": true }`. Events for one device run in order. |
+| `POST /ui/describe` | Protocol 3. `{ "device"?, "all"?: bool, "match"?: string }` (64 KiB limit). See `/ui` routes. | `{ "device": "<name>", "elements": [Element], "errorScreen": null \| { "title", "message" }, "notReady"?: "<what to do>" }` |
+| `POST /ui/action` | Protocol 3. `{ "device"?, "action": "tap" \| "type" \| "scroll" \| "swipe", "label"?, "id"?, "text"?, "index"?, "x"?, "y"?, "direction"?, "amount"? }` (64 KiB limit). | `{ "ok": true, "element"?: Element }`; 404 `{ error, code: "not-found", visible: [Element] }`; 409 `{ error, code: "ambiguous", matches: [Element] }`; 400 for a bad request. |
+| `POST /ui/idle` | Protocol 3. `{ "device"?, "timeoutMs"? (default 5000, max 30000), "label"?, "text"?, "gone"?: bool }` (64 KiB limit). | `{ "ok": bool, "waitedMs", "elements": [Element] }` |
 | `POST /pair/code` | No bearer token; needs a valid `x-iosway-client` (else 400). `{ "code": "123456", "force"?: true }` (64 KiB limit; spaces and dashes in `code` are stripped). See Pairing by code. | `{ "ok": true, "token", "agentId", "macName", "previous": "<old PC name>" \| null, "active": true }` |
 | `DELETE /pair` | | `{ "ok": true }`. Removes this PC's record and token, and closes its connections with 4001. |
 | `POST /token/rotate` | No body. Needs the PC's own token. | `{ "token", "agentId", "macName", "issuedAt" }`: a new token; the old one stays valid for 7 days. |
@@ -230,6 +233,53 @@ the default for `push`.
 | `button` | `button`: `home`, `lock`, `side-button`, `siri`, `apple-pay` |
 | `text` | `text`: 1 to 2000 characters a US keyboard can type (others are refused; paste them through `/pasteboard`) |
 | `key` | `key`: HID keycode 0 to 255 |
+
+### `/ui` routes (agents, protocol 3)
+
+For AI agents (`iosway mcp`): the screen as text and acting on it by label,
+through the device's idb_companion (`src/agent/ui.js`). Without idb_companion
+they are a 503 with `code: "no-idb-companion"` and
+`idb_companion isn't installed on the Mac: run "iwh setup --only idb-companion" on the Mac`.
+
+- **Element:** `{ "role", "label", "value", "id", "frame": { x, y, width, height }, "enabled" }`,
+  frames in points. `role` is the accessibility type (`Button`, `StaticText`,
+  `TextField`, `GenericElement`, ...); `id` the accessibility identifier.
+- **Reading:** `accessibility_info` with format `COMPLETE` and client type
+  `CLIENT_TYPE_XCTEST` (the default client misses native controls such as tab
+  bars). An older companion answers with the LEGACY or NESTED shape instead;
+  either is accepted. The tree is flattened, empty containers dropped, and
+  repeats (same role, label and frame, which XCTEST produces) kept once.
+  Without `all`, only interactable elements (buttons, links, fields, switches,
+  sliders, tabs, cells, React Native pressables) are returned. `match` keeps
+  elements whose label, value or id contains it (case-insensitive).
+- **notReady:** a React Native app only builds its tree when
+  `com.apple.Accessibility ApplicationAccessibilityEnabled` is on as it starts.
+  The agent turns it on before every launch (`POST /run`); a tree that is only
+  the app's root turns it on and answers `elements: []` with `notReady` saying
+  to relaunch the app. Just after a launch the tree can briefly be root-only too.
+- **errorScreen:** Expo's red error screen (a `Log N of M` text and a
+  `Dismiss` element): `title` and `message` are the two texts after `Log N of M`.
+- **Finding the target** (`label`, `id`, `text`; `/ui/action` and `/ui/idle`):
+  `id` exactly; `label` exactly, else as a case-insensitive part of a label;
+  `text` the same over labels and values. Where an interactable element and
+  others match, the interactable ones win. More than one match without `index`
+  (0-based) is the 409, listing each with its frame; none is the 404, listing
+  the interactable elements on screen. The agent never guesses.
+- **Actions:** `tap` at the element, or at `x`,`y` (points): by label through
+  `accessibility_action` (`depth: 50`) when no other element's label contains
+  that label, else (or when the companion can't) at the element's centre through
+  the HID path of `POST /input`. `type`: taps the element first if one is
+  given, then types `text` (US keyboard, as `POST /input`). `scroll` and
+  `swipe`: `direction` `up`, `down`, `left` or `right`, `amount` a fraction of
+  the screen (0.1 to 0.9, default 0.5), from the element's centre, `x`,`y`, or
+  the screen's centre; a swipe's direction is the finger's, a scroll's is where
+  the content goes (`down` shows what's below). Each action is logged:
+  `ui <action> '<label|x,y>' on <device> (agent)` (typed text never is).
+- **Idle:** with `label` or `text`, until a matching element is there (or,
+  with `gone`, isn't). Otherwise until the app is quiet:
+  `accessibility_quiescence` (until `QUIET`, quiet window 300 ms) where the
+  companion has it, else until two reads in a row are equal. On timeout,
+  `ok: false` with the last read's elements.
 
 ## Sync
 
@@ -597,7 +647,7 @@ Backpressure: `pipe()` on the agent, `copy_bidirectional` on the PC.
 After it starts listening, the agent runs
 
 ```
-dns-sd -R "<macName>" _iosway._tcp local <port> id=<agentId> name=<macName> proto=2 port=<port> ver=<version>
+dns-sd -R "<macName>" _iosway._tcp local <port> id=<agentId> name=<macName> proto=<PROTOCOL> port=<port> ver=<version>
 ```
 
 The instance name is `macName`, cut to 63 bytes (a DNS label). Each TXT string
@@ -683,8 +733,9 @@ needs the running agent.
 - **The range rule:** an agent serves clients of protocol
   `[MIN_CLIENT_PROTOCOL, PROTOCOL]` (`src/common.js`), and a client works with
   agents of protocol `[MIN_AGENT_PROTOCOL, PROTOCOL]`
-  (`crates/core/src/version.rs`). All three are 2, so both sides need
-  protocol 2 from the other. `test/version.test.js` checks that the two copies of
+  (`crates/core/src/version.rs`). `PROTOCOL` is 3 and both minimums are 2:
+  protocol 3 added the `/ui` routes and `/screenshot?width=`, so a client
+  checks for 3 before using them and otherwise works with a protocol-2 agent. `test/version.test.js` checks that the two copies of
   `PROTOCOL` and `MIN_CLIENT_PROTOCOL` are equal; `desktop/src/core/net.rs`
   re-exports the core's.
 - **Negotiation:** the client sends `x-iosway-protocol: <its PROTOCOL>` with

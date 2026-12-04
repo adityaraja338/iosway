@@ -73,7 +73,15 @@ export async function erase(udid) {
 }
 export const install = (udid, appPath) => runOk('xcrun', ['simctl', 'install', udid, appPath]);
 export const terminate = (udid, bundleId) => run('xcrun', ['simctl', 'terminate', udid, bundleId]);
-export const launch = (udid, bundleId) => runOk('xcrun', ['simctl', 'launch', udid, bundleId]);
+// A React Native app builds its accessibility tree (what /ui reads) only when
+// this is on as it starts; switched on before every launch.
+export const enableAccessibility = (udid) => run('xcrun', [
+  'simctl', 'spawn', udid, 'defaults', 'write', 'com.apple.Accessibility', 'ApplicationAccessibilityEnabled', '-bool', 'true',
+]);
+export async function launch(udid, bundleId) {
+  await enableAccessibility(udid);
+  return runOk('xcrun', ['simctl', 'launch', udid, bundleId]);
+}
 export const openUrl = (udid, url) => runOk('xcrun', ['simctl', 'openurl', udid, url]);
 // iOS asks "Open in <app>?" the first time a scheme is opened on a device, and
 // waits for a tap. Its answers live in this preference (key "<opener>--><scheme>",
@@ -118,10 +126,12 @@ export function setPasteboard(udid, text) {
   });
 }
 
-export async function screenshot(udid) {
+// A PNG of the screen; with `width`, scaled to that many pixels wide (height follows).
+export async function screenshot(udid, width = null) {
   const file = path.join(os.tmpdir(), `iosway-shot-${Date.now()}.png`);
   try {
     await runOk('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file]);
+    if (width) await runOk('sips', ['--resampleWidth', String(width), file]);
     return fs.readFileSync(file);
   } finally {
     fs.rmSync(file, { force: true });
