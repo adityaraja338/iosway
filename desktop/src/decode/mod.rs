@@ -5,6 +5,8 @@
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
 pub mod jpeg;
+#[cfg(windows)]
+pub mod mediafoundation;
 #[cfg(target_os = "linux")]
 pub mod ffmpeg;
 #[cfg(any(target_os = "linux", test))]
@@ -60,7 +62,9 @@ fn pick_new() -> Result<Box<dyn Decoder>, String> {
     return Ok(Box::new(videotoolbox::VideoToolbox::new()));
     #[cfg(target_os = "linux")]
     return pick_soft(ffmpeg::load, || openh264::load(&openh264::dir(), openh264::fetch));
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    return Ok(Box::new(mediafoundation::MediaFoundation::new()?));
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     Err("no H.264 decoder on this platform yet".into())
 }
 
