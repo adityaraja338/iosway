@@ -93,14 +93,19 @@ pub async fn find_metros() -> Vec<FoundMetro> {
 
 /// The Metro on `port`: its `/status` answers `packager-status:running` with
 /// an `X-React-Native-Project-Root` header (anything else on the port is None).
+/// Metro percent-encodes the header (`C:%5CUsers%5Cme%5Capp` on Windows).
 async fn metro_at(port: u16) -> Option<FoundMetro> {
     let resp = status(port, FIND_METRO_TIMEOUT).await?;
-    let root = resp
+    let raw = resp
         .headers()
         .get("x-react-native-project-root")?
         .to_str()
+        .ok()?;
+    let root = percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
         .ok()
         .filter(|r| !r.is_empty())?
+        .into_owned()
         .into();
     (resp.text().await.ok()?.trim() == "packager-status:running")
         .then_some(FoundMetro { port, root })
@@ -384,6 +389,18 @@ mod tests {
                 port,
                 root: "/Users/me/app".into()
             })
+        );
+    }
+
+    #[tokio::test]
+    async fn metro_at_decodes_the_project_root() {
+        let port = answer_once(
+            "HTTP/1.1 200 OK\r\nX-React-Native-Project-Root: C:%5CUsers%5Cadi%5Cmy%20app\r\nContent-Length: 23\r\nConnection: close\r\n\r\npackager-status:running",
+        )
+        .await;
+        assert_eq!(
+            metro_at(port).await.map(|m| m.root),
+            Some(r"C:\Users\adi\my app".into())
         );
     }
 

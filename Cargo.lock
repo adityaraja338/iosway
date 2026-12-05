@@ -1374,6 +1374,7 @@ dependencies = [
  "gethostname",
  "getrandom 0.2.17",
  "if-addrs",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",
