@@ -1,11 +1,10 @@
-// The winit + wgpu window (Windows, macOS and Linux): the process, one connection
-// per Mac shared by the windows on it (gpu/conn.rs), routing of background events
-// to the right window, and the rules for one device per window on a Mac. With no
-// Mac (or one that doesn't answer at start) a window shows the home screen
-// (gpu/home.rs); opening a Mac there opens it in that window only. The app
-// doesn't follow or change config.json's current Mac; only pairing sets it.
-// The device menu and the "this window or a new one" question are
-// drawn inside the window with egui (gpu/ui.rs) instead of being OS popups.
+// The winit + wgpu app (Windows, macOS and Linux): the process, one connection
+// per Mac shared by the sessions on it (gpu/conn.rs), the sessions (one Mac and
+// one simulator each, gpu/session.rs) and the windows drawing them
+// (gpu/viewer.rs), and routing of background events to the right session or
+// window. A window with no session shows the home screen (gpu/home.rs);
+// opening a Mac there starts a session on a simulator no other session uses.
+// The app doesn't follow or change config.json's current Mac; only pairing sets it.
 
 mod app_ui;
 mod chrome;
@@ -13,6 +12,7 @@ mod conn;
 mod home;
 mod platform;
 mod render;
+mod session;
 mod ui;
 mod video;
 mod viewer;
@@ -43,11 +43,12 @@ use iosway_core::ConfigStore;
 use crate::core::config::{self, Config};
 use crate::core::net::{self, MacState};
 use crate::core::ui::{UiEvent, UiSink};
-use crate::core::Request;
+use crate::core::{Request, SessionId};
 use conn::Conns;
 use home::HomeAction;
 use render::Gpu;
-use viewer::Viewer;
+use session::{default_device, free_devices, Session, Sessions};
+use viewer::{Shows, View, Want};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mac {
@@ -60,26 +61,15 @@ pub enum Mac {
 // Things a window asks the app to do, handled once the window's own code returns.
 pub enum Out {
     Activated,
-    DeviceChanged,
-    // A device was picked in the window's menu.
-    Choose { win: u32, udid: String },
-    // The window's "this window or a new one" question was answered.
-    Answer { win: u32, udid: String, choice: Choice },
     // Something done on a window's home screen.
     Home { win: u32, action: HomeAction },
     // A window's Expo prompt was answered (`run`: Run, else Not now / OK).
     Expo { win: u32, metro: FoundMetro, run: bool },
 }
 
-pub enum Choice {
-    ThisWindow,
-    NewWindow,
-    Cancel,
-}
-
-// State every window uses.
+// State every session and window uses.
 pub struct Shared {
-    // The Macs windows show, one connection each.
+    // The Macs sessions use, one connection each.
     pub conns: Conns,
     // The home screen's list, once it has been made.
     pub macs: Option<MacList>,
@@ -94,7 +84,7 @@ pub struct Shared {
 }
 
 impl Shared {
-    // Stream generations are unique across windows, so events find their window.
+    // Stream generations are unique across sessions, so events find their session.
     pub fn next_gen(&self) -> u64 {
         self.next_gen.set(self.next_gen.get() + 1);
         self.next_gen.get()
@@ -322,12 +312,11 @@ pub fn main(req: Request) {
             saves: RefCell::new(Vec::new()),
         },
         gpu: None,
-        viewers: Vec::new(),
+        sessions: Sessions::default(),
+        views: Vec::new(),
         events,
         next_win: 1,
-        pending: Vec::new(),
         first: Some(req),
-        at_start: false,
         refreshing: false,
         next_refresh: Instant::now(),
         next_check: Instant::now() + CONFIG_CHECK,
@@ -341,9 +330,8 @@ pub fn main(req: Request) {
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("iosway-agent: {e}");
     }
-    for v in app.viewers.iter_mut() {
-        v.finish_recording(&app.sh);
-        v.shut_down();
+    for s in app.sessions.iter_mut() {
+        s.stop(&app.sh);
     }
     // Recordings still saving get a little time to land in Downloads.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -378,15 +366,12 @@ fn should_ask(prev: &HashSet<MetroKey>, dismissed: &HashSet<MetroKey>, now: &[Fo
 struct App {
     sh: Shared,
     gpu: Option<Gpu>,
-    viewers: Vec<Viewer>,
+    sessions: Sessions,
+    views: Vec<View>,
     events: Receiver<UiEvent>,
     next_win: u32,
-    // `iosway view --device …` requests waiting for the device list.
-    pending: Vec<Request>,
     // The launch's own request, until the event loop can open windows.
     first: Option<Request>,
-    // Until the Mac first answers: if it doesn't, windows go to the home screen.
-    at_start: bool,
     // The home screen's list is being made; when to make it again.
     refreshing: bool,
     next_refresh: Instant,
@@ -426,9 +411,8 @@ impl ApplicationHandler for App {
         if let Some(req) = self.first.take() {
             // No Mac, an old single-Mac file or one that can't be read: the home screen.
             let mac = self.current_mac();
-            self.at_start = mac.is_some();
             self.open_window(el, mac, req.device, req.quality, None);
-            if self.viewers.is_empty() {
+            if self.views.is_empty() {
                 el.exit();
             }
         }
@@ -440,58 +424,67 @@ impl ApplicationHandler for App {
         }
         #[cfg(debug_assertions)]
         while let Some(step) = self.script.as_ref().and_then(|r| r.try_recv().ok()) {
-            if let (Some(v), Some(gpu)) = (self.viewers.first_mut(), self.gpu.as_mut()) {
-                v.script(&self.sh, gpu, &step);
+            if let (Some(v), Some(gpu)) = (self.views.first_mut(), self.gpu.as_mut()) {
+                let sess = v.session().and_then(|id| self.sessions.get_mut(id));
+                v.script(&self.sh, gpu, sess, &step);
             }
         }
-        self.process_outbox(el);
+        self.process_outbox();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
-        let Some(i) = self.viewers.iter().position(|v| v.window.id() == id) else { return };
+        let Some(i) = self.views.iter().position(|v| v.window.id() == id) else { return };
         let close = match ev {
             WindowEvent::CloseRequested => true,
             ev => {
                 let Some(gpu) = self.gpu.as_mut() else { return };
-                self.viewers[i].on_event(&self.sh, gpu, ev)
+                let v = &mut self.views[i];
+                let sess = v.session().and_then(|id| self.sessions.get_mut(id));
+                v.on_event(&self.sh, gpu, sess, ev)
             }
         };
         if close {
-            let mut v = self.viewers.remove(i);
-            // Saved by a background task, which the app waits for before quitting.
-            v.finish_recording(&self.sh);
-            v.shut_down();
-            if self.viewers.is_empty() {
+            let v = self.views.remove(i);
+            // Each window shows its own session for now, so the session ends with it.
+            // A recording is saved by a background task, which the app waits for before quitting.
+            if let Some(mut s) = v.session().and_then(|id| self.sessions.remove(id)) {
+                s.stop(&self.sh);
+            }
+            if self.views.is_empty() {
                 el.exit();
-            } else {
-                self.refresh_lists();
             }
         }
-        self.process_outbox(el);
+        self.process_outbox();
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
-        for v in self.viewers.iter_mut() {
-            v.tick(&self.sh, now);
+        for s in self.sessions.iter_mut() {
+            s.tick(&self.sh, now);
+        }
+        for v in self.views.iter_mut() {
+            let sess = v.session().and_then(|id| self.sessions.get_mut(id));
+            v.tick(&self.sh, sess, now);
         }
         if self.next_check <= now {
             self.next_check = now + CONFIG_CHECK;
             self.check_config();
         }
-        // A window closed or went home: its Mac's connection goes if no other window uses it.
+        // A session ended or a window gave up waiting: its Mac's connection goes if nothing else uses it.
         self.drop_unused_macs();
-        let home = self.viewers.iter().any(|v| v.home.is_some());
+        self.sync_visibility();
+        let home = self.views.iter().any(|v| v.session().is_none());
         if home && !self.refreshing && self.next_refresh <= now {
             self.refresh_macs();
         }
-        let metro = self.any_mac() && !self.polling_metros;
+        let metro = self.sessions.iter().next().is_some() && !self.polling_metros;
         if metro && self.next_metro <= now {
             self.poll_metros();
         }
-        self.process_outbox(el);
+        self.process_outbox();
         let timers = [Some(self.next_check), (home && !self.refreshing).then_some(self.next_refresh), (metro && !self.polling_metros).then_some(self.next_metro)];
-        match self.viewers.iter().filter_map(|v| v.next_deadline()).chain(timers.into_iter().flatten()).min() {
+        let views = self.views.iter().filter_map(|v| v.next_deadline());
+        match self.sessions.iter().filter_map(|s| s.next_deadline()).chain(views).chain(timers.into_iter().flatten()).min() {
             Some(t) => el.set_control_flow(ControlFlow::WaitUntil(t.max(now + Duration::from_millis(1)))),
             None => el.set_control_flow(ControlFlow::Wait),
         }
@@ -499,31 +492,22 @@ impl ApplicationHandler for App {
 }
 
 impl App {
-    fn by_id(&mut self, win: u32) -> Option<&mut Viewer> {
-        self.viewers.iter_mut().find(|v| v.id == win)
-    }
-
     fn recent(&self) -> Option<usize> {
-        (0..self.viewers.len()).max_by_key(|&i| self.viewers[i].last_active)
+        (0..self.views.len()).max_by_key(|&i| self.views[i].last_active)
     }
 
-    // Devices on Mac `mac` shown by windows other than `except`.
-    fn taken(&self, mac: &Option<String>, except: u32) -> Vec<String> {
-        self.viewers.iter().filter(|v| v.id != except && v.mac.is_some() && &v.mac == mac).filter_map(|v| v.udid.clone()).collect()
+    // Only sessions some window shows get video; the others pause (and keep their last frame).
+    fn sync_visibility(&mut self) {
+        let shown: HashSet<SessionId> = self.views.iter().filter_map(|v| v.session()).collect();
+        for s in self.sessions.iter_mut() {
+            s.set_visible(&self.sh, shown.contains(&s.id));
+        }
     }
 
-    fn taken_except(&self, except: u32) -> Vec<String> {
-        let mac = self.viewers.iter().find(|v| v.id == except).and_then(|v| v.mac.clone());
-        self.taken(&mac, except)
-    }
-
-    fn any_mac(&self) -> bool {
-        self.viewers.iter().any(|v| v.mac.is_some())
-    }
-
-    // Connections no window uses any more are closed.
+    // Connections no session or waiting window uses any more are closed.
     fn drop_unused_macs(&mut self) {
-        let used: HashSet<String> = self.viewers.iter().filter_map(|v| v.mac.clone()).collect();
+        let wanted = self.views.iter().filter_map(|v| v.want.as_ref().map(|w| w.mac.clone()));
+        let used: HashSet<String> = self.sessions.iter().map(|s| s.mac.clone()).chain(wanted).collect();
         self.sh.conns.retain(|k| used.contains(k));
     }
 
@@ -541,7 +525,7 @@ impl App {
         }
     }
 
-    fn process_outbox(&mut self, el: &ActiveEventLoop) {
+    fn process_outbox(&mut self) {
         loop {
             let outs: Vec<Out> = self.sh.outbox.borrow_mut().drain(..).collect();
             if outs.is_empty() {
@@ -550,9 +534,6 @@ impl App {
             for o in outs {
                 match o {
                     Out::Activated => {}
-                    Out::DeviceChanged => self.refresh_lists(),
-                    Out::Choose { win, udid } => self.choose_device(win, udid),
-                    Out::Answer { win, udid, choice } => self.apply_choice(el, win, udid, choice),
                     Out::Home { win, action } => self.on_home(win, action),
                     Out::Expo { win, metro, run } => self.on_expo(win, metro, run),
                 }
@@ -560,58 +541,12 @@ impl App {
         }
     }
 
-    // Updates every window's device list ("open in another window" labels).
-    fn refresh_lists(&mut self) {
-        for i in 0..self.viewers.len() {
-            let taken = self.taken_except(self.viewers[i].id);
-            self.viewers[i].fill_picker(&self.sh, &taken);
-        }
-    }
-
-    // A window's menu picked `udid`.
-    fn choose_device(&mut self, win: u32, udid: String) {
-        let mac = self.viewers.iter().find(|v| v.id == win).and_then(|v| v.mac.clone());
-        if let Some(other) = self.viewers.iter_mut().find(|v| v.id != win && v.mac == mac && v.udid.as_deref() == Some(udid.as_str())) {
-            // Already open: go to that window instead.
-            return other.bring_to_front();
-        }
-        let sh = &self.sh;
-        let Some(v) = self.viewers.iter_mut().find(|v| v.id == win) else { return };
-        if v.udid.is_none() {
-            // Nothing showing yet: no question to ask.
-            v.replace_with(sh, udid);
-        } else {
-            v.open_ask(sh, udid);
-        }
-    }
-
-    fn apply_choice(&mut self, el: &ActiveEventLoop, win: u32, udid: String, choice: Choice) {
-        let Some(i) = self.viewers.iter().position(|v| v.id == win) else { return };
-        let mac = self.viewers[i].mac.clone();
-        // The device may have opened elsewhere while the question was up.
-        if let Some(other) = self.viewers.iter_mut().find(|v| v.mac == mac && v.udid.as_deref() == Some(udid.as_str())) {
-            return other.bring_to_front();
-        }
-        match choice {
-            Choice::ThisWindow => {
-                let sh = &self.sh;
-                self.viewers[i].replace_with(sh, udid);
-                self.viewers[i].bring_to_front();
-            }
-            Choice::NewWindow => {
-                let near = self.viewers[i].window.clone();
-                self.open_window(el, mac, Some(udid), None, Some(&near));
-            }
-            Choice::Cancel => {}
-        }
-    }
-
-    // A window on Mac `mac` (a key in sh.conns, opened already), or on the home screen.
+    // A window on the home screen; with `mac` (a key in sh.conns, opened
+    // already), it starts a session there once the Mac's simulators are known.
     fn open_window(&mut self, el: &ActiveEventLoop, mac: Option<String>, device: Option<String>, quality: Option<String>, near: Option<&Window>) {
         let home = mac.is_none();
         let id = self.next_win;
         self.next_win += 1;
-        let quality = quality.unwrap_or_else(|| "balanced".into());
         let made = el.create_window(viewer::attributes(el, near, home)).map_err(|e| e.to_string()).and_then(|w| {
             let window = Arc::new(w);
             let surface = match self.gpu.as_mut() {
@@ -627,69 +562,97 @@ impl App {
         });
         match made {
             Ok((window, surface)) => {
-                let taken = self.taken(&mac, id);
-                let mut v = Viewer::new(&self.sh, id, mac, window, surface, device, quality);
-                self.catch_up(&mut v, &taken);
+                let mut v = View::new(&self.sh, id, window, surface);
                 v.bring_to_front();
-                self.viewers.push(v);
+                self.views.push(v);
+                if let Some(mac) = mac {
+                    self.want(id, Want { mac, device, quality: quality.unwrap_or_else(|| "balanced".into()) });
+                }
             }
             Err(e) => {
                 let msg = format!("Couldn't open a window: {e}");
                 match self.recent() {
-                    Some(r) => self.viewers[r].toast(msg, true),
+                    Some(r) => self.toast_view(r, msg, true),
                     None => platform::error_box(&format!("iosway-agent: {msg}")),
                 }
             }
         }
     }
 
-    // A window that just came up (or left the home screen) gets its Mac's state so far.
-    fn catch_up(&self, v: &mut Viewer, taken: &[String]) {
-        let Some(c) = v.mac.as_deref().and_then(|k| self.sh.conns.get(k)) else { return };
-        match c.state {
-            Mac::Online if c.devices_loaded => v.on_devices(&self.sh, taken),
-            Mac::Offline => v.on_mac_lost(&self.sh, false, &c.lost_msg),
-            Mac::Refused => v.on_mac_lost(&self.sh, true, &c.lost_msg),
-            _ => {}
+    // Window `win` waits for Mac `want.mac` (open in sh.conns) to start a session there.
+    fn want(&mut self, win: u32, want: Want) {
+        let Some(c) = self.sh.conns.get(&want.mac) else { return };
+        let (refused, msg, name) = (c.state == Mac::Refused, c.lost_msg.clone(), home::name(&c.cfg));
+        let Some(v) = self.views.iter_mut().find(|v| v.id == win) else { return };
+        if refused {
+            return v.note(msg);
+        }
+        v.note(format!("Connecting to {name}…"));
+        v.want = Some(want);
+        self.start_wanted(win);
+    }
+
+    // Starts the session window `win` waits for, once its Mac's simulators are
+    // known: the one asked for, else a booted one, an iPhone or the first, of
+    // those no other session uses.
+    fn start_wanted(&mut self, win: u32) {
+        let Some(i) = self.views.iter().position(|v| v.id == win) else { return };
+        let Some(want) = self.views[i].want.clone() else { return };
+        let Some(c) = self.sh.conns.get(&want.mac).filter(|c| c.devices_loaded) else { return };
+        let free = free_devices(&c.devices, &self.sessions, &want.mac);
+        let pick = match &want.device {
+            Some(q) => match c.match_device(q) {
+                Some(d) if free.iter().any(|f| f.udid == d.udid) => Ok(d),
+                Some(d) => Err(format!("{} is already open in another window.", d.name)),
+                None => Err(format!("No simulator matches \"{q}\".")),
+            },
+            None => default_device(&free).cloned().ok_or_else(|| {
+                if c.devices.is_empty() { "No iOS simulators on the Mac." } else { "Every simulator on this Mac is already open in another window." }.to_string()
+            }),
+        };
+        self.views[i].want = None;
+        match pick {
+            Err(msg) => self.views[i].note(msg),
+            Ok(device) => {
+                let id = self.sessions.next_id();
+                let s = Session::start(&self.sh, id, want.mac, &device, want.quality);
+                self.sessions.add(s);
+                self.views[i].show(&self.sh, &mut self.sessions, Shows::Session(id));
+            }
         }
     }
 
-    // A later `iosway view`.
+    // A later `iosway view`. The device is looked for on the most recently
+    // used window's Mac (or the current Mac); a window showing it comes
+    // forward, else it opens in a new window.
     fn on_request(&mut self, el: &ActiveEventLoop, req: Request) {
         let Some(r) = self.recent() else {
             let mac = self.current_mac();
             return self.open_window(el, mac, req.device, req.quality, None);
         };
-        // The device is looked for on the most recently used window's Mac.
-        let mac = self.viewers[r].mac.clone();
         let Some(query) = req.device.clone() else {
             // No device: the most recently used window comes forward and refreshes.
-            self.viewers[r].refresh(req.quality.as_deref());
-            self.viewers[r].bring_to_front();
-            return self.load_devices(mac.as_deref());
+            if let Some(s) = self.views[r].session().and_then(|id| self.sessions.get_mut(id)) {
+                s.refresh(&self.sh, req.quality.as_deref());
+            }
+            return self.views[r].bring_to_front();
         };
-        let conn = mac.as_deref().and_then(|k| self.sh.conns.get(k)).filter(|c| c.devices_loaded);
-        let Some(conn) = conn else {
-            // Not loaded yet, or the window is on the home screen: tried again with the next list.
-            self.viewers[r].bring_to_front();
-            return self.pending.push(req);
-        };
-        let Some(device) = conn.match_device(&query) else {
-            self.viewers[r].toast(format!("No simulator matches \"{query}\""), true);
-            return self.viewers[r].bring_to_front();
-        };
-        if let Some(v) = self.viewers.iter_mut().find(|v| v.mac == mac && v.udid.as_deref() == Some(device.udid.as_str())) {
-            v.refresh(req.quality.as_deref());
-            v.bring_to_front();
-            return self.load_devices(mac.as_deref());
+        let shown = self.views[r].session().and_then(|id| self.sessions.get(id)).map(|s| s.mac.clone());
+        let mac = if shown.is_some() { shown } else { self.current_mac() };
+        let found = mac.as_deref().and_then(|k| self.sh.conns.get(k)?.match_device(&query));
+        let sid = found.and_then(|d| self.sessions.iter().find(|s| Some(&s.mac) == mac.as_ref() && s.udid == d.udid).map(|s| s.id));
+        if let Some(i) = sid.and_then(|sid| self.views.iter().position(|v| v.session() == Some(sid))) {
+            if let Some(s) = sid.and_then(|sid| self.sessions.get_mut(sid)) {
+                s.refresh(&self.sh, req.quality.as_deref());
+            }
+            return self.views[i].bring_to_front();
         }
-        self.viewers[r].bring_to_front();
-        let win = self.viewers[r].id;
-        self.choose_device(win, device.udid);
+        let near = self.views[r].window.clone();
+        self.open_window(el, mac, req.device, req.quality, Some(&near));
     }
 
-    fn load_devices(&self, mac: Option<&str>) {
-        let Some(c) = mac.and_then(|k| self.sh.conns.get(k)) else { return };
+    fn load_devices(&self, mac: &str) {
+        let Some(c) = self.sh.conns.get(mac) else { return };
         let (client, cfg, ui, mac, epoch) = (c.client.clone(), c.cfg.clone(), self.sh.ui.clone(), c.key.clone(), c.epoch);
         self.sh.rt.spawn(async move {
             let result = net::get_devices(&client, &cfg).await;
@@ -697,7 +660,7 @@ impl App {
         });
     }
 
-    // ---- the home screen and switching Macs ------------------------------------------
+    // ---- the home screen ---------------------------------------------------------------
 
     // Makes the home screen's list again (macs::list: /health on each saved
     // Mac, and a Bonjour browse); it comes back as UiEvent::Macs.
@@ -735,7 +698,7 @@ impl App {
                 let ui = self.sh.ui.clone();
                 self.sh.rt.spawn(async move {
                     if let Err(e) = iosway_core::wake::send(&info).await {
-                        ui.toast(Some(win), format!("Couldn't wake {}: {e}", home::name(&cfg)), true);
+                        ui.toast(None, format!("Couldn't wake {}: {e}", home::name(&cfg)), true);
                     }
                 });
                 self.refresh_macs();
@@ -765,12 +728,12 @@ impl App {
         let ask = should_ask(&self.metros_seen, &self.dismissed, &found);
         self.metros_seen = found.iter().map(metro_key).collect();
         self.dismissed.retain(|k| self.metros_seen.contains(k));
-        if !self.any_mac() {
+        if self.sessions.iter().next().is_none() {
             return;
         }
         for m in ask {
             // The window in front that shows a simulator and has nothing else open asks.
-            let free = self.viewers.iter_mut().filter(|v| v.can_prompt()).max_by_key(|v| v.last_active);
+            let free = self.views.iter_mut().filter(|v| v.can_prompt()).max_by_key(|v| v.last_active);
             match free {
                 Some(v) => v.expo_prompt(m),
                 // No window to ask in: asked at a later poll.
@@ -785,29 +748,30 @@ impl App {
     }
 
     fn toast(&mut self, win: u32, text: String) {
-        if let Some(v) = self.by_id(win) {
-            v.toast(text, true);
+        if let Some(i) = self.views.iter().position(|v| v.id == win) {
+            self.toast_view(i, text, true);
+        }
+    }
+
+    // On window `i`'s session, or its home screen.
+    fn toast_view(&mut self, i: usize, text: String, err: bool) {
+        match self.views[i].session().and_then(|id| self.sessions.get_mut(id)) {
+            Some(s) => s.toast(text, err),
+            None => self.views[i].note(text),
         }
     }
 
     // Window `win` leaves its home screen for Mac `cfg` (opened there, or just
     // paired); other windows keep their Macs. A changed saved Mac is
-    // reconnected first, so its other windows don't keep the old address or token.
+    // reconnected first, so its sessions don't keep the old address or token.
     fn open_mac(&mut self, win: u32, cfg: Config) {
         self.check_config();
         let k = self.sh.conns.open(self.sh.rt.handle(), cfg, &self.sh.ui).key.clone();
-        let Some(i) = self.viewers.iter().position(|v| v.id == win) else { return };
-        let mut v = self.viewers.remove(i);
-        v.mac = Some(k);
-        v.leave_home();
-        let taken = self.taken(&v.mac, v.id);
-        self.catch_up(&mut v, &taken);
-        self.viewers.insert(i, v);
-        self.refresh_lists();
+        self.want(win, Want { mac: k, device: None, quality: "balanced".into() });
     }
 
     // A Mac paired again (a new address or token) or unpaired in a terminal:
-    // only that Mac's windows reconnect, or show it's gone. A file that can't
+    // only that Mac's sessions reconnect, or show it's gone. A file that can't
     // be read changes nothing (its error shows on home screens opened later).
     fn check_config(&mut self) {
         if let Err(e) = config::load() {
@@ -819,13 +783,29 @@ impl App {
         for k in self.sh.conns.refresh(self.sh.rt.handle(), &saved, &self.sh.ui) {
             let Some(c) = self.sh.conns.get(&k) else { continue };
             let (refused, msg) = (c.state == Mac::Refused, c.lost_msg.clone());
-            for v in self.viewers.iter_mut().filter(|v| v.mac.as_deref() == Some(k.as_str())) {
+            for s in self.sessions.iter_mut().filter(|s| s.mac == k) {
                 if refused {
-                    v.on_mac_lost(&self.sh, true, &msg);
+                    s.on_mac_lost(true, &msg);
                 } else {
-                    // Wanted back once the Mac answers again (Viewer::forget_device).
-                    v.forget_device(&self.sh);
+                    s.on_mac_changed(&self.sh);
                 }
+            }
+            if refused {
+                self.mac_lost_views(&k, &msg);
+            }
+        }
+    }
+
+    // Mac `key` went away: windows on its sessions let go of a gesture, and
+    // windows waiting for it say why and stop waiting.
+    fn mac_lost_views(&mut self, key: &str, msg: &str) {
+        for v in self.views.iter_mut() {
+            if v.session().and_then(|id| self.sessions.get(id)).is_some_and(|s| s.mac == key) {
+                v.drop_gesture();
+            }
+            if v.want.as_ref().is_some_and(|w| w.mac == key) {
+                v.want = None;
+                v.note(msg.to_string());
             }
         }
     }
@@ -843,21 +823,16 @@ impl App {
                     Ok(list) => {
                         c.devices = list;
                         c.devices_loaded = true;
-                        // One at a time, so a new window picks a device no other window on this Mac has.
-                        for i in 0..self.viewers.len() {
-                            if self.viewers[i].mac.as_deref() == Some(mac.as_str()) {
-                                let taken = self.taken_except(self.viewers[i].id);
-                                self.viewers[i].on_devices(&self.sh, &taken);
-                            }
-                        }
-                        self.refresh_lists();
-                        for req in std::mem::take(&mut self.pending) {
-                            self.on_request(el, req);
+                        // One at a time, so each window gets a simulator no other session uses.
+                        let waiting: Vec<u32> = self.views.iter().filter(|v| v.want.as_ref().is_some_and(|w| w.mac == mac)).map(|v| v.id).collect();
+                        for win in waiting {
+                            self.start_wanted(win);
                         }
                     }
                     Err(e) => {
-                        for v in self.viewers.iter_mut().filter(|v| v.mac.as_deref() == Some(mac.as_str())) {
-                            v.on_devices_error(&e);
+                        for v in self.views.iter_mut().filter(|v| v.want.as_ref().is_some_and(|w| w.mac == mac)) {
+                            v.want = None;
+                            v.note(format!("Couldn't list simulators: {e}"));
                         }
                     }
                 }
@@ -866,7 +841,7 @@ impl App {
                 self.sh.macs = Some(list);
                 self.refreshing = false;
                 self.next_refresh = Instant::now() + REFRESH;
-                for v in self.viewers.iter().filter(|v| v.home.is_some()) {
+                for v in self.views.iter().filter(|v| v.session().is_none()) {
                     v.window.request_redraw();
                 }
             }
@@ -878,10 +853,10 @@ impl App {
                     Err(e) => self.toast(win, e),
                 },
                 Err(e) => {
-                    if let Some(h) = self.by_id(win).and_then(|v| v.home.as_mut()) {
-                        h.pair_failed(pair_error_text(&e), e.to_string());
-                    }
-                    if let Some(v) = self.by_id(win) {
+                    if let Some(v) = self.views.iter_mut().find(|v| v.id == win) {
+                        if let Some(h) = v.home_mut() {
+                            h.pair_failed(pair_error_text(&e), e.to_string());
+                        }
                         v.window.request_redraw();
                     }
                 }
@@ -889,37 +864,41 @@ impl App {
             UiEvent::Metros(found) => self.on_metros(found),
             UiEvent::Live { gen, ev } => {
                 let sh = &self.sh;
-                let refused = self.viewers.iter_mut().find(|v| v.gen == gen).and_then(|v| Some((v.on_live(sh, ev)?, v.mac.clone()?)));
+                let refused = self.sessions.by_gen(gen).and_then(|s| Some((s.on_live(sh, ev)?, s.mac.clone())));
                 if let Some((reason, mac)) = refused {
                     self.on_mac(&mac, MacState::Refused(reason));
                 }
             }
             UiEvent::FallbackError { gen, msg } => {
-                let sh = &self.sh;
-                if let Some(v) = self.viewers.iter_mut().find(|v| v.gen == gen) {
-                    v.on_fallback_error(sh, &msg);
+                if let Some(s) = self.sessions.by_gen(gen) {
+                    s.on_fallback_error(&self.sh, &msg);
                 }
             }
-            UiEvent::Toast { win, text, err } => {
-                let i = win.and_then(|w| self.viewers.iter().position(|v| v.id == w)).or_else(|| self.recent());
-                if let Some(i) = i {
-                    self.viewers[i].toast(text, err);
+            UiEvent::Toast { session, text, err } => match session {
+                Some(id) => {
+                    if let Some(s) = self.sessions.get_mut(id) {
+                        s.toast(text, err);
+                    }
+                }
+                None => {
+                    if let Some(r) = self.recent() {
+                        self.toast_view(r, text, err);
+                    }
+                }
+            },
+            UiEvent::Video { session, ev } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.on_video(&self.sh, ev);
                 }
             }
-            UiEvent::Video { win, ev } => {
-                let sh = &self.sh;
-                if let Some(v) = self.viewers.iter_mut().find(|v| v.id == win) {
-                    v.on_video(sh, ev);
+            UiEvent::RecordingEnded { session } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.recording_ended();
                 }
             }
-            UiEvent::RecordingEnded { win } => {
-                if let Some(v) = self.by_id(win) {
-                    v.recording_ended();
-                }
-            }
-            UiEvent::Pasteboard { win, text, copied } => {
-                if let Some(v) = self.by_id(win) {
-                    v.on_pasteboard(text, copied);
+            UiEvent::Pasteboard { session, text, copied } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.on_pasteboard(text, copied);
                 }
             }
             UiEvent::Request(req) => self.on_request(el, req),
@@ -928,16 +907,14 @@ impl App {
 
     fn on_mac(&mut self, key: &str, state: MacState) {
         let Some(c) = self.sh.conns.get_mut(key) else { return };
-        let mine = |v: &&mut Viewer| v.mac.as_deref() == Some(key);
         match state {
             MacState::Online => {
-                self.at_start = false;
                 let was = std::mem::replace(&mut c.state, Mac::Online);
-                for v in self.viewers.iter_mut().filter(mine) {
-                    v.on_mac_online(&self.sh, was);
+                for s in self.sessions.iter_mut().filter(|s| s.mac == key) {
+                    s.on_mac_online(&self.sh, was);
                 }
                 if was != Mac::Online {
-                    self.load_devices(Some(key));
+                    self.load_devices(key);
                 }
             }
             MacState::Offline(_) | MacState::Refused(_) if c.state == Mac::Refused => {}
@@ -947,16 +924,10 @@ impl App {
                 c.state = if refused { Mac::Refused } else { Mac::Offline };
                 c.lost_msg = msg.clone();
                 c.renew_client(self.sh.rt.handle(), &self.sh.ui);
-                for v in self.viewers.iter_mut().filter(mine) {
-                    v.on_mac_lost(&self.sh, refused, &msg);
+                for s in self.sessions.iter_mut().filter(|s| s.mac == key) {
+                    s.on_mac_lost(refused, &msg);
                 }
-                // The Mac didn't answer at start: the home screen, saying why.
-                if std::mem::take(&mut self.at_start) {
-                    for v in self.viewers.iter_mut().filter(mine).filter(|v| v.home.is_none()) {
-                        v.go_home(&self.sh);
-                        v.toast(msg.clone(), true);
-                    }
-                }
+                self.mac_lost_views(key, &msg);
             }
         }
     }

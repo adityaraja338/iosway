@@ -1,5 +1,6 @@
-// What a window looks like: the toolbar, footer, phone frame, toasts,
-// colours and tooltips (the device menu and the question are egui, gpu/ui.rs). Icons are Lucide's, from a font cut to the ones used. All sizes are points times `s`.
+// What a session looks like in a window: the toolbar, footer, phone frame,
+// toasts, colours and tooltips, laid out in an area of the window (all of a
+// pop-out, the central part of the main window). Icons are Lucide's, from a font cut to the ones used. All sizes are points times `s`.
 
 use crate::core::layout::{Layout, RectF, Rgb, Theme};
 
@@ -8,7 +9,7 @@ use super::render::{rgba, Align, Font, Fonts, Scene};
 pub const TOOLBAR: f32 = 54.0;
 pub const FOOTER: f32 = 30.0;
 // macOS draws its traffic lights and the title in a transparent strip this
-// tall at the top of the window, above the toolbar.
+// tall at the top of the window; a full-window area starts below it.
 #[cfg(target_os = "macos")]
 pub const TITLEBAR: f32 = 28.0;
 #[cfg(not(target_os = "macos"))]
@@ -16,9 +17,6 @@ pub const TITLEBAR: f32 = 0.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
-    // Back to the home screen (the list of Macs).
-    Macs,
-    Picker,
     Home,
     Rotate,
     Dark,
@@ -31,8 +29,6 @@ pub const BUTTONS: [Hit; 5] = [Hit::Home, Hit::Rotate, Hit::Dark, Hit::Shot, Hit
 pub fn tooltip_text(h: Hit) -> String {
     let (cmd, shift) = super::platform::SHORTCUT;
     match h {
-        Hit::Macs => "Your Macs: switch, pair, wake".into(),
-        Hit::Picker => "Choose a simulator".into(),
         Hit::Home => format!("Home ({cmd}{shift}H, or swipe up from the bottom of the frame). App Switcher: {cmd}{shift}A, or swipe up and hold"),
         Hit::Rotate => "Rotate left (right-click to rotate right)".into(),
         Hit::Dark => "Toggle dark mode".into(),
@@ -41,27 +37,24 @@ pub fn tooltip_text(h: Hit) -> String {
     }
 }
 
-// Where the toolbar's controls are, for a window `w` wide: the Macs button, the picker, the buttons.
-pub fn toolbar(w: f32, s: f32) -> (RectF, RectF, [RectF; 5]) {
-    let top = TITLEBAR * s;
+// Where the toolbar's buttons are, at the right end of the toolbar along the top of `area`.
+pub fn toolbar(area: RectF, s: f32) -> [RectF; 5] {
     let (pad, bh, gap) = ((12.0 * s).floor(), (34.0 * s).floor(), (8.0 * s).floor());
-    let y = top + ((TOOLBAR * s).round() - bh) / 2.0;
-    let mut x = w - pad;
+    let y = (area.top + ((TOOLBAR * s).round() - bh) / 2.0).floor();
+    let mut x = area.right - pad;
     let mut buttons = [RectF::default(); 5];
     for b in buttons.iter_mut().rev() {
         x -= bh;
-        *b = RectF::new(x, y.floor(), bh, bh);
+        *b = RectF::new(x, y, bh, bh);
         x -= gap;
     }
-    let macs = RectF::new(pad, y.floor(), (54.0 * s).floor(), bh);
-    let left = macs.right + gap;
-    (macs, RectF::new(left, y.floor(), (x - left).max(60.0), bh), buttons)
+    buttons
 }
 
-// The video area: between the toolbar and the footer.
-pub fn video_area(w: f32, h: f32, s: f32) -> RectF {
-    let top = ((TITLEBAR + TOOLBAR) * s).round();
-    RectF { left: 0.0, top, right: w, bottom: (h - (FOOTER * s).round()).max(top + 1.0) }
+// The video area: `area` between the toolbar and the footer.
+pub fn video_area(area: RectF, s: f32) -> RectF {
+    let top = area.top + (TOOLBAR * s).round();
+    RectF { left: area.left, top, right: area.right, bottom: (area.bottom - (FOOTER * s).round()).max(top + 1.0) }
 }
 
 // ---- icons -------------------------------------------------------------------
@@ -72,7 +65,6 @@ const ROTATE: &str = "\u{E5D0}"; // rotate-ccw-square
 const SUN_MOON: &str = "\u{E2B2}";
 const CAMERA: &str = "\u{E064}";
 const PHONE: &str = "\u{E163}"; // smartphone
-const CHEVRON_DOWN: &str = "\u{E06D}";
 
 // One icon centred on (cx, cy).
 fn glyph(sc: &mut Scene, g: &str, font: Font, cx: f32, cy: f32, size: f32, c: [f32; 4]) {
@@ -111,7 +103,8 @@ impl Offset for RectF {
 // ---- the parts ---------------------------------------------------------------
 
 pub struct Bars<'a> {
-    pub picker: (&'a str, &'a str),
+    // The simulator's name and iOS version.
+    pub device: (&'a str, &'a str),
     pub hover: Option<Hit>,
     pub pressed: Option<Hit>,
     pub recording: Option<String>,
@@ -121,37 +114,28 @@ pub struct Bars<'a> {
     pub fps: &'a str,
 }
 
-pub fn bars(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, w: f32, h: f32, b: &Bars) {
-    let v = video_area(w, h, s);
-    // The title strip (macOS) and the toolbar read as one bar.
-    sc.rect(RectF { left: 0.0, top: 0.0, right: w, bottom: v.top }, rgba(t.bar, 1.0));
-    sc.rect(RectF { left: 0.0, top: v.top - 1.0, right: w, bottom: v.top }, rgba(t.line, 1.0));
-    sc.rect(RectF { left: 0.0, top: v.bottom, right: w, bottom: h }, rgba(t.bar, 1.0));
-    sc.rect(RectF { left: 0.0, top: v.bottom, right: w, bottom: v.bottom + 1.0 }, rgba(t.line, 1.0));
+pub fn bars(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, area: RectF, b: &Bars) {
+    let v = video_area(area, s);
+    let (l, r, h) = (area.left, area.right, area.bottom);
+    sc.rect(RectF { left: l, top: area.top, right: r, bottom: v.top }, rgba(t.bar, 1.0));
+    sc.rect(RectF { left: l, top: v.top - 1.0, right: r, bottom: v.top }, rgba(t.line, 1.0));
+    sc.rect(RectF { left: l, top: v.bottom, right: r, bottom: h }, rgba(t.bar, 1.0));
+    sc.rect(RectF { left: l, top: v.bottom, right: r, bottom: v.bottom + 1.0 }, rgba(t.line, 1.0));
 
-    let (macs, picker, buttons) = toolbar(w, s);
+    let buttons = toolbar(area, s);
     let fill = |hit: Hit| if b.pressed == Some(hit) || b.hover == Some(hit) { t.fill_hover } else { t.fill };
-    sc.round(macs, macs.height() / 2.0, rgba(fill(Hit::Macs), 1.0));
-    if b.pressed == Some(Hit::Macs) {
-        sc.round(macs, macs.height() / 2.0, rgba(t.accent, 0.14));
-    }
-    sc.text("Macs", Font::Strong, macs, rgba(t.accent, 1.0), Align::Center);
-    // The picker: a pill with the phone icon, the name, the iOS version and a chevron.
-    sc.round(picker, picker.height() / 2.0, rgba(fill(Hit::Picker), 1.0));
-    if b.pressed == Some(Hit::Picker) {
-        sc.round(picker, picker.height() / 2.0, rgba(t.accent, 0.14));
-    }
-    let pad = 12.0 * s;
-    let mid = (picker.top + picker.bottom) / 2.0;
-    glyph(sc, PHONE, Font::Icon, picker.left + pad + 9.0 * s, mid, 18.0 * s, rgba(t.accent, 1.0));
-    glyph(sc, CHEVRON_DOWN, Font::IconSmall, picker.right - pad - 6.0 * s, mid, 13.0 * s, rgba(t.muted, 1.0));
-    let left = picker.left + pad + 26.0 * s;
-    let right = picker.right - pad - 20.0 * s;
-    let (name, runtime) = b.picker;
+    // The phone icon, the simulator's name and its iOS version (fixed for the session).
+    let (pad, gap) = ((12.0 * s).floor(), (8.0 * s).floor());
+    let (top, bottom) = (buttons[0].top, buttons[0].bottom);
+    let mid = (top + bottom) / 2.0;
+    glyph(sc, PHONE, Font::Icon, l + pad + 9.0 * s, mid, 18.0 * s, rgba(t.accent, 1.0));
+    let left = l + pad + 26.0 * s;
+    let right = buttons[0].left - gap;
+    let (name, runtime) = b.device;
     let nw = f.measure(name, Font::Strong).min((right - left).max(0.0));
-    sc.text(name, Font::Strong, RectF { left, top: picker.top, right: left + nw + 1.0, bottom: picker.bottom }, rgba(t.text, 1.0), Align::Left);
+    sc.text(name, Font::Strong, RectF { left, top, right: left + nw + 1.0, bottom }, rgba(t.text, 1.0), Align::Left);
     let x = left + nw + 6.0 * s;
-    sc.text(runtime, Font::Body, RectF { left: x, top: picker.top, right: right.max(x), bottom: picker.bottom }, rgba(t.muted, 1.0), Align::Left);
+    sc.text(runtime, Font::Body, RectF { left: x, top, right: right.max(x), bottom }, rgba(t.muted, 1.0), Align::Left);
 
     for (hit, r) in BUTTONS.iter().zip(buttons) {
         let recording = *hit == Hit::Record && b.recording.is_some();
@@ -183,8 +167,8 @@ pub fn bars(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, w: f32, h: f32, b:
     let pad = 14.0 * s;
     let mid = top + ft / 2.0;
     let d = 7.0 * s;
-    sc.round(RectF::new(pad, mid - d / 2.0, d, d), d / 2.0, rgba(b.dot, 1.0));
-    let mut right = w - pad;
+    sc.round(RectF::new(l + pad, mid - d / 2.0, d, d), d / 2.0, rgba(b.dot, 1.0));
+    let mut right = r - pad;
     if !b.fps.is_empty() {
         let fw = f.measure(b.fps, Font::Small);
         sc.text(b.fps, Font::Small, RectF::new(right - fw, top, fw + 1.0, ft), rgba(t.muted, 1.0), Align::Right);
@@ -208,7 +192,7 @@ pub fn bars(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, w: f32, h: f32, b:
         sc.text(label, Font::Badge, RectF::new(r.left + dot_d + 12.0 * s, r.top, bw - dot_d - 19.0 * s + 2.0, bh), [1.0; 4], Align::Left);
         right = r.left - 8.0 * s;
     }
-    let left = pad + d + 8.0 * s;
+    let left = l + pad + d + 8.0 * s;
     sc.text(b.status, Font::Small, RectF { left, top, right: right.max(left), bottom: h }, rgba(t.text, 0.8), Align::Left);
 }
 
@@ -296,4 +280,22 @@ pub fn tooltip(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, text: &str, und
     card(sc, r, 6.0 * s, t, s);
     sc.para(text, Font::Small, RectF::new(r.left + 8.0 * s, r.top + 5.0 * s, tw + 2.0, th + 2.0), rgba(t.text, 1.0), Align::Left);
     sc.layer = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toolbar_and_video_area_sit_inside_the_area() {
+        let area = RectF::new(240.0, 40.0, 900.0, 700.0);
+        for s in [1.0, 1.5, 2.0] {
+            for r in toolbar(area, s) {
+                assert!(r.left >= area.left && r.right <= area.right && r.top >= area.top && r.bottom <= area.bottom, "{r:?} at {s}");
+            }
+            let v = video_area(area, s);
+            assert_eq!((v.left, v.right), (area.left, area.right));
+            assert!(v.top >= area.top + TOOLBAR * s - 1.0 && v.bottom <= area.bottom, "{v:?} at {s}");
+        }
+    }
 }

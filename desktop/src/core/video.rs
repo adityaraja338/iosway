@@ -1,6 +1,6 @@
 // What the window thread and the video thread tell each other.
 
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, AtomicU64};
 use std::time::Instant;
 
 pub enum VideoCmd {
@@ -30,5 +30,7 @@ pub struct Toast {
 #[derive(Default)]
 pub struct Stats {
     pub presented: AtomicU32,
+    // The newest frame some window drew, so a frame drawn by two windows counts once.
+    pub shown_seq: AtomicU64,
     pub decode_us: AtomicU32,
 }

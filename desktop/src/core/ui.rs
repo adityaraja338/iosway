@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::net::{Device, LiveEvent, MacState};
 use super::video::VideoEvent;
+use super::SessionId;
 
 #[derive(Debug)]
 pub enum UiEvent {
@@ -19,14 +20,14 @@ pub enum UiEvent {
     // Live and fallback streams are told apart by their generation, unique per process.
     Live { gen: u64, ev: LiveEvent },
     FallbackError { gen: u64, msg: String },
-    // `win` is the window it's about; None means whichever window was used last.
-    Toast { win: Option<u32>, text: String, err: bool },
-    Video { win: u32, ev: VideoEvent },
-    // A window's screen recording didn't start, or ended on the Mac's side.
-    RecordingEnded { win: u32 },
-    // The simulator's pasteboard, read for a window, to go on this computer's clipboard.
-    // `copied`: read because the user just copied in the window.
-    Pasteboard { win: u32, text: String, copied: bool },
+    // `session` is the session it's about; None means whichever window was used last.
+    Toast { session: Option<SessionId>, text: String, err: bool },
+    Video { session: SessionId, ev: VideoEvent },
+    // A session's screen recording didn't start, or ended on the Mac's side.
+    RecordingEnded { session: SessionId },
+    // The simulator's pasteboard, read for a session, to go on this computer's clipboard.
+    // `copied`: read because the user just copied in a window showing it.
+    Pasteboard { session: SessionId, text: String, copied: bool },
     // A later launch (`iosway view`) handed its request to this process.
     Request(super::Request),
 }
@@ -50,7 +51,7 @@ impl UiSink {
         }
     }
 
-    pub fn toast(&self, win: Option<u32>, text: impl Into<String>, err: bool) {
-        self.send(UiEvent::Toast { win, text: text.into(), err });
+    pub fn toast(&self, session: Option<SessionId>, text: impl Into<String>, err: bool) {
+        self.send(UiEvent::Toast { session, text: text.into(), err });
     }
 }
