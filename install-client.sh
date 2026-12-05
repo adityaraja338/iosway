@@ -3,9 +3,9 @@
 #
 #   curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-client.sh | sh
 #
-# Downloads iosway and the iosway-agent window for this
-# computer, checks the archive's sha256, and puts them in ~/.local/bin. Safe to
-# run again (it updates them). Windows uses install.ps1 instead.
+# Downloads iosway and the iosway-agent window for this computer, checks the
+# archive's sha256, and puts them in ~/.local/bin, with iwa as a short name for
+# iosway. Safe to run again (it updates them). Windows uses install.ps1 instead.
 #
 # Environment:
 #   IOSWAY_BIN_DIR   where to put them (default ~/.local/bin)
@@ -64,8 +64,10 @@ for f in iosway iosway-agent; do
   chmod 755 "$BIN_DIR/.$f.new"
   mv -f "$BIN_DIR/.$f.new" "$BIN_DIR/$f"
 done
+# iwa: a short name for iosway. Left alone if some other iwa is there.
+if [ ! -e "$BIN_DIR/iwa" ] || [ -L "$BIN_DIR/iwa" ]; then ln -sf iosway "$BIN_DIR/iwa"; fi
 
-echo "Installed iosway $("$BIN_DIR/iosway" --version 2>/dev/null || true) in $BIN_DIR (iosway, iosway-agent)."
+echo "Installed iosway $("$BIN_DIR/iosway" --version 2>/dev/null || true) in $BIN_DIR (iosway, iosway-agent; iwa is short for iosway)."
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "Note: $BIN_DIR isn't on your PATH. Add this to your shell profile: export PATH=\"$BIN_DIR:\$PATH\"" ;;

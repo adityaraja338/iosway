@@ -4,8 +4,8 @@
 #
 # Downloads iosway-windows-x64.zip and its .sha256 from the latest release,
 # checks the hash, unpacks iosway.exe and iosway-agent.exe into
-# %LOCALAPPDATA%\Programs\iosway and puts that folder first on your user
-# PATH. Safe to run again: it upgrades in place. Needs no admin rights and
+# %LOCALAPPDATA%\Programs\iosway (with iwa.exe, a short name for iosway) and
+# puts that folder first on your user PATH. Safe to run again: it upgrades in place. Needs no admin rights and
 # never touches the machine PATH.
 #
 # Environment:
@@ -137,7 +137,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
       if (Test-Path -LiteralPath $installed -PathType Leaf) {
         try { & $installed tunnel stop *> $null } catch { }
       }
-      $running = @(Get-Process -Name 'iosway', 'iosway-agent' -ErrorAction SilentlyContinue | Where-Object {
+      $running = @(Get-Process -Name 'iosway', 'iwa', 'iosway-agent' -ErrorAction SilentlyContinue | Where-Object {
           $p = $null
           try { $p = $_.Path } catch { }
           $p -and $p.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
@@ -178,7 +178,14 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
       # Files from the internet carry a "downloaded" mark that makes Windows
       # warn on every start. The hash above says these are the release's files.
       Get-ChildItem -LiteralPath $installDir -File | Unblock-File
-      Ok ($Exes -join ', ')
+      # iwa.exe: a short name for iosway, as a hard link (no extra disk); a copy
+      # where the drive can't hard-link.
+      $iwa = Join-Path $installDir 'iwa.exe'
+      $exe = Join-Path $installDir 'iosway.exe'
+      Remove-Item -LiteralPath $iwa -Force -ErrorAction SilentlyContinue
+      try { New-Item -ItemType HardLink -Path $iwa -Target $exe | Out-Null }
+      catch { Copy-Item -LiteralPath $exe -Destination $iwa -Force }
+      Ok (($Exes + 'iwa.exe') -join ', ')
     } finally {
       Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -226,7 +233,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
     Ok "iosway $version"
 
     Write-Host ''
-    Write-Host 'Open a new terminal, then run: iosway doctor' -ForegroundColor Green
+    Write-Host 'Open a new terminal, then run: iosway doctor (iwa is short for iosway)' -ForegroundColor Green
   } catch {
     $err = $_.Exception
     Write-Host ''

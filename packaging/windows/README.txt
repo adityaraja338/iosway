@@ -13,7 +13,8 @@ What is in this folder
 ----------------------
 iosway.exe          The command line tool: pair, doctor, sync, run ios,
                      view, sim, logs, reverse, tunnel, wake and the rest.
-                     Run `iosway --help`.
+                     Run `iosway --help`. The installer adds iwa.exe,
+                     a short name for it (`iwa doctor`).
 iosway-agent.exe     The simulator window. `iosway view` starts it; you
                      don't need to run it yourself.
 install.ps1          The installer (see below).
