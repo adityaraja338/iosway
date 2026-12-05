@@ -373,7 +373,7 @@ const MIN_BUFFERED = 256 * 1024;
 
 const sessions = new Map(); // udid -> LiveSession
 
-class LiveSession {
+export class LiveSession {
   constructor(udid, name) {
     this.udid = udid;
     this.name = name;
@@ -486,6 +486,7 @@ class LiveSession {
     const maxBuffered = this.maxBuffered();
     for (const v of this.viewers) {
       if (v.ws.readyState !== 1) continue;
+      if (v.paused) continue;
       if (v.needsKey) {
         if (!key) continue;
         v.needsKey = false;
@@ -635,6 +636,15 @@ class LiveSession {
       }
       case 'orientation':
         this.lastFrameLandscape = !!m.landscape;
+        break;
+      // A tab in the background: no video, but the viewer stays, so the session
+      // isn't idle and its simulator keeps running.
+      case 'pause':
+        viewer.paused = true;
+        break;
+      case 'resume':
+        viewer.paused = false;
+        this.replayTo(viewer);
         break;
       default:
         throw new Error(`Unknown message ${m.t}`);

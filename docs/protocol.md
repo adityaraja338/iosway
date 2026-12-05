@@ -452,6 +452,8 @@ fractions of the picture as displayed (the host maps them using the last
 | `key` | `code` (HID usage 4 to 231), `shift`?, `ctrl`?, `alt`?, `meta`? | A key press with modifiers held. |
 | `text` | `text` (first 2000 characters used) | Typed as US-keyboard key presses. Other characters are skipped with a `warn`. |
 | `orientation` | `landscape`: bool | Tells the host the picture's current shape so touch coordinates follow it. Sent when the decoded frame size changes. |
+| `pause` | | The host stops sending video to this viewer; the connection, its input and text messages stay (protocol 5). |
+| `resume` | | The host sends the current GOP (the frames since the last keyframe), then live frames; with none, it waits for the next keyframe (protocol 5). |
 
 An unknown `t` gets an `error` reply (`Unknown message <t>`).
 
