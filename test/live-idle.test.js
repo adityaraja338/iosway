@@ -14,18 +14,18 @@ import { startTestAgent } from './helpers/agent.js';
 const IDLE_MS = 300;
 const RT = 'com.apple.CoreSimulator.SimRuntime.iOS-26-0';
 const udid = (n) => `AAAAAAAA-0000-4000-8000-00000000000${n}`;
-const devices = [1, 2, 3, 4].map((n) => ({ udid: udid(n), name: `iPhone T${n}`, state: n === 2 ? 'Booted' : 'Shutdown', isAvailable: true }));
+const devices = [1, 2, 3, 4, 5].map((n) => ({ udid: udid(n), name: `iPhone T${n}`, state: n === 2 ? 'Booted' : 'Shutdown', isAvailable: true }));
 
 let agent;
 let live;
-let runtime;
+let locks;
 
 before(async () => {
   const state = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'iosway-idle-')), 'fake-state.json');
   fs.writeFileSync(state, JSON.stringify({ devices: { [RT]: devices } }));
   agent = await startTestAgent({ env: { IOSWAY_LIVE_IDLE_MS: String(IDLE_MS), IOSWAY_FAKE_STATE: state } });
   live = await import('../src/agent/live.js');
-  runtime = await import('../src/agent/runtime.js');
+  locks = await import('../src/agent/locks.js');
 });
 after(() => agent?.stop());
 
@@ -73,13 +73,15 @@ test('a window that joins within the delay keeps it up, and it still goes when t
   assert.equal(shutdowns(3).length, 1);
 });
 
-test('a host busy with a sync or run leaves it running', async () => {
-  runtime.writeStatus({ busy: 'build' }, { now: true });
+test('a simulator a run uses is left running; another one still goes', async () => {
+  const release = locks.useDevice(udid(4));
   try {
     await live.attachViewer(fakeWs(), { device: udid(4) });
+    await live.attachViewer(fakeWs(), { device: udid(5) });
     await sleep(IDLE_MS + 500);
-    assert.equal(shutdowns(4).length, 0);
+    assert.equal(shutdowns(4).length, 0, 'in use by a run');
+    assert.equal(shutdowns(5).length, 1, 'a run on another simulator does not keep this one up');
   } finally {
-    runtime.writeStatus({ busy: null }, { now: true });
+    release();
   }
 });

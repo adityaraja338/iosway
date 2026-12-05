@@ -15,12 +15,13 @@ import * as clients from './clients.js';
 import { HttpError } from './clients.js';
 import { spawnTool } from './exec.js';
 import * as live from './live.js';
+import { buildSlot, projectLock, useDevice } from './locks.js';
 import { developerDir as findDeveloperDir, freeDiskGB, macosVersion, probe, wakeInfo, xcodeVersion } from './macinfo.js';
 import * as pairing from './pairing.js';
 import { pickRecipe } from './recipes/index.js';
 import * as kit from './recipes/kit.js';
 import * as record from './record.js';
-import { agentHealth, isAgentHealth, writeStatus } from './runtime.js';
+import { agentHealth, isAgentHealth } from './runtime.js';
 import * as screen from './screen.js';
 import * as sim from './sim.js';
 import { watchStalls } from './stalls.js';
@@ -28,7 +29,6 @@ import * as tunnel from './tunnel.js';
 import * as ui from './ui.js';
 import { agentHome, hostId, loadAgentConfig, loadState, macName, macNameNow, projectPaths, saveState } from './state.js';
 
-let busy = null; // one sync or build at a time; the Mac mini has enough to do
 let runStep = null; // the run's current step, for the stall log
 
 function sendJson(res, status, body) {
@@ -56,22 +56,8 @@ function requireProject(id) {
   return projectPaths(id);
 }
 
-// Marks the Mac busy and keeps it awake until the returned release() is called
-// (calling it again does nothing).
-function claim(label) {
-  if (busy) throw new HttpError(409, `The Mac is busy (${busy}). Try again when it finishes.`);
-  busy = label;
-  writeStatus({ busy }, { now: true }); // not debounced: `clean` checks it before deleting builds
-  const unhold = awake.hold(label);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    busy = null;
-    writeStatus({ busy });
-    unhold();
-  };
-}
+// What a project's locks are held as, in waiting steps and the status file's `busy`.
+const lockLabel = (project, client) => `${project} from ${client.name}`;
 
 // GET /info. `req` and `client` give the M3 fields that depend on the caller.
 async function info(req, client, agentId) {
@@ -107,11 +93,11 @@ async function info(req, client, agentId) {
 
 // ---- sync ----------------------------------------------------------------
 
-async function syncManifest(body) {
+async function syncManifest(body, client) {
   const { project, files } = body;
   const p = requireProject(project);
   if (!files || typeof files !== 'object') throw new HttpError(400, 'Missing files');
-  const release = claim('sync');
+  const release = await projectLock(project, lockLabel(project, client));
   try {
     fs.mkdirSync(p.src, { recursive: true });
     const state = loadState(project);
@@ -146,9 +132,9 @@ async function syncManifest(body) {
   }
 }
 
-async function syncUpload(req, project) {
+async function syncUpload(req, project, client) {
   const p = requireProject(project);
-  const release = claim('sync');
+  const release = await projectLock(project, lockLabel(project, client));
   try {
     fs.mkdirSync(p.src, { recursive: true });
     await new Promise((resolve, reject) => {
@@ -176,7 +162,7 @@ async function syncUpload(req, project) {
 
 // ---- run -----------------------------------------------------------------
 
-async function runIos(req, res, body) {
+async function runIos(req, res, body, client) {
   const { project, device, rebuild = false, clean = false, cng = true, showUI = false, devServerUrl } = body;
   const p = requireProject(project);
   if (!fs.existsSync(p.src)) throw new HttpError(400, 'Project has not been synced yet');
@@ -186,16 +172,12 @@ async function runIos(req, res, body) {
   } catch (err) {
     throw new HttpError(400, err.message);
   }
-  const release = claim('build');
-  try {
-    await runClaimed(res, { project, device, rebuild, clean, cng, showUI, devServerUrl, p, recipe });
-  } finally {
-    release();
-  }
+  await runLocked(res, { project, device, rebuild, clean, cng, showUI, devServerUrl, p, recipe, label: lockLabel(project, client) });
 }
 
-// The run itself, while claim('build') is held.
-async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, devServerUrl, p, recipe }) {
+// The run itself. It holds the project's lock throughout, so a sync of the
+// project waits for it, and the build slot only around the native build.
+async function runLocked(res, { project, device, rebuild, clean, cng, showUI, devServerUrl, p, recipe, label }) {
   res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' });
   const emit = (event) => {
     if (!res.destroyed) res.write(`${JSON.stringify(event)}\n`);
@@ -212,6 +194,8 @@ async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, d
     logStream.write(`\n=== ${msg} (${new Date().toISOString()})\n`);
     emit({ t: 'step', msg });
   };
+  const releaseProject = await projectLock(project, label, (holder) => step(`Waiting for ${holder}`));
+  let releaseDevice = () => {};
   const started = Date.now();
   const state = loadState(project);
 
@@ -231,6 +215,7 @@ async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, d
   try {
     step('Preparing simulator');
     const dev = await sim.resolveDevice(device);
+    releaseDevice = useDevice(dev.udid); // the idle shutdown leaves it running
     emit({ t: 'info', msg: `${dev.name} (${dev.runtime})` });
     if (dev.state !== 'Booted') await sim.boot(dev.udid);
     if (showUI) await sim.showUI();
@@ -249,9 +234,14 @@ async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, d
 
     let appPath = build.cachedApp(p.builds, fp.hash);
     if (!appPath || rebuild || clean) {
-      step('Building native iOS app (the slow part, only when native code changes)');
-      const built = await recipe.build(ctx);
-      appPath = build.cacheApp(built, p.builds, fp.hash);
+      const releaseBuild = await buildSlot(label, (holder) => step(`Waiting for the build of ${holder}`));
+      try {
+        step('Building native iOS app (the slow part, only when native code changes)');
+        const built = await recipe.build(ctx);
+        appPath = build.cacheApp(built, p.builds, fp.hash);
+      } finally {
+        releaseBuild();
+      }
     } else {
       emit({ t: 'info', msg: 'Native code unchanged, reusing the cached build' });
     }
@@ -271,6 +261,8 @@ async function runClaimed(res, { project, device, rebuild, clean, cng, showUI, d
     logStream.write(`\nFAILED: ${err.message}\n`);
     emit({ t: 'done', ok: false, error: err.message, tail: err.tail || [], ms: Date.now() - started, logFile });
   } finally {
+    releaseDevice();
+    releaseProject();
     runStep = null;
     logStream.end();
     res.end();
@@ -459,12 +451,12 @@ export async function startAgent({ port } = {}) {
           if (!/^https?:\/\//.test(target)) throw new HttpError(400, 'Only http(s) URLs can be probed');
           return sendJson(res, 200, await kit.probe(target));
         }
-        case 'POST /sync/manifest': return sendJson(res, 200, await syncManifest(await readJson(req)));
-        case 'POST /sync/upload': return sendJson(res, 200, await syncUpload(req, url.searchParams.get('project')));
+        case 'POST /sync/manifest': return sendJson(res, 200, await syncManifest(await readJson(req), client));
+        case 'POST /sync/upload': return sendJson(res, 200, await syncUpload(req, url.searchParams.get('project'), client));
         case 'POST /run': {
           const body = await readJson(req);
           logAgent(req, '/run run', body.project, body.device || 'the default simulator');
-          return await runIos(req, res, body);
+          return await runIos(req, res, body, client);
         }
         case 'POST /sim': return sendJson(res, 200, await simAction(req, await readJson(req)));
         case 'GET /crashes': {

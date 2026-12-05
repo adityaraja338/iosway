@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { inOrder, label, runEvents, startDeadMetro, startTestAgent } from './helpers/agent.js';
@@ -8,8 +10,15 @@ const IPHONE = 'AAAAAAAA-0000-4000-8000-000000000001'; // newest iPhone in test/
 let agent;
 let cfg;
 let metro;
+// Fake state, for slow tools (delay); empty means a fully set-up Mac.
+const fakeState = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'iosway-run-')), 'fake-state.json');
+const slow = (delay) => {
+  let state = {};
+  try { state = JSON.parse(fs.readFileSync(fakeState, 'utf8')); } catch { /* none yet */ }
+  fs.writeFileSync(fakeState, JSON.stringify({ ...state, delay }));
+};
 before(async () => {
-  agent = await startTestAgent();
+  agent = await startTestAgent({ env: { IOSWAY_FAKE_STATE: fakeState } });
   cfg = await agent.pair();
   metro = await startDeadMetro();
 });
@@ -165,5 +174,96 @@ describe('expo-synced-ios', () => {
     assert.equal(path.basename(pod.cwd), 'ios');
     const xb = run.calls.find((c) => c.cmd === 'xcodebuild');
     assert.equal(path.basename(xb.args[xb.args.indexOf('-workspace') + 1]), 'IoswaySynced.xcworkspace');
+  });
+});
+
+// Several sessions at once: each project has its own lock, and native builds
+// take turns Mac-wide. Nothing answers 409.
+describe('two sessions at once', () => {
+  const DELAY = 2000;
+  let cfgB;
+  before(async () => { cfgB = await agent.pair({ name: 'PC-B' }); });
+
+  const sync = (c, root) => agent.client.sync.syncProject(c, root, { cng: agent.client.sync.detectCng(root) });
+  const run = (c, id, root) => runEvents(agent.client, c, { project: id, devServerUrl: metro.url, cng: agent.client.sync.detectCng(root) });
+  // Labels are "<project> from <PC name>"; the Node test client names itself after this machine.
+  const steps = (events) => events.filter((e) => e.t === 'step').map((e) => e.msg);
+  const callIn = (cmd, id) => agent.fakeCalls().find((c) => c.cmd === cmd && c.cwd.includes(id));
+  async function until(fn, what) {
+    for (const end = Date.now() + 10000; !fn();) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return fn();
+  }
+
+  test('a second project\'s run waits for the first build, then builds', async () => {
+    const rootA = agent.copyFixture('expo-cng', 'queue-a');
+    const rootB = agent.copyFixture('expo-synced-ios', 'queue-b');
+    const { id: a } = await sync(cfg, rootA);
+    const { id: b } = await sync(cfgB, rootB);
+    agent.resetFakeCalls();
+    slow({ xcodebuild: DELAY });
+    try {
+      const runA = run(cfg, a, rootA);
+      const buildA = await until(() => callIn('xcodebuild', a), 'A\'s xcodebuild');
+      const { readStatus } = await import('../src/agent/runtime.js');
+      assert.ok(readStatus().busy.startsWith(`${a} from `), 'the status file says what runs');
+      const eventsB = await run(cfgB, b, rootB);
+      const eventsA = await runA;
+      assert.equal(eventsA.at(-1).ok, true, eventsA.at(-1).error);
+      assert.equal(eventsB.at(-1).ok, true, eventsB.at(-1).error);
+      assert.ok(steps(eventsB).some((m) => m.startsWith(`Waiting for the build of ${a} from `)), `B's steps:\n${steps(eventsB).join('\n')}`);
+      const podB = callIn('pod', b);
+      assert.ok(podB.at >= buildA.at + DELAY, 'B\'s build started after A\'s ended');
+      assert.equal(steps(eventsA).some((m) => m.startsWith('Waiting')), false);
+    } finally {
+      slow({});
+    }
+  });
+
+  test('the waiting run starts when the first build fails', async () => {
+    const rootA = agent.copyFixture('expo-cng', 'fail-a');
+    const rootB = agent.copyFixture('expo-synced-ios', 'fail-b');
+    const { id: a } = await sync(cfg, rootA);
+    const { id: b } = await sync(cfgB, rootB);
+    agent.resetFakeCalls();
+    slow({ npx: DELAY }); // A's prebuild is slow, then fails; B never runs npx
+    process.env.IOSWAY_FAKE_FAIL = 'npx';
+    try {
+      const runA = run(cfg, a, rootA);
+      await until(() => callIn('npx', a), 'A\'s prebuild');
+      const eventsB = await run(cfgB, b, rootB);
+      const eventsA = await runA;
+      assert.equal(eventsA.at(-1).ok, false);
+      assert.equal(eventsB.at(-1).ok, true, eventsB.at(-1).error);
+      assert.ok(steps(eventsB).some((m) => m.startsWith(`Waiting for the build of ${a} from `)), `B's steps:\n${steps(eventsB).join('\n')}`);
+    } finally {
+      delete process.env.IOSWAY_FAKE_FAIL;
+      slow({});
+    }
+  });
+
+  test('two syncs of different projects run at once; a sync of a project waits for that project\'s run', async () => {
+    const rootA = agent.copyFixture('expo-cng', 'sync-a');
+    const rootB = agent.copyFixture('expo-synced-ios', 'sync-b');
+    const [{ id: a }] = await Promise.all([sync(cfg, rootA), sync(cfgB, rootB)]);
+    agent.resetFakeCalls();
+    slow({ xcodebuild: DELAY });
+    try {
+      let runEnded = 0;
+      const runA = run(cfg, a, rootA).then((events) => { runEnded = Date.now(); return events; });
+      await until(() => callIn('xcodebuild', a), 'A\'s xcodebuild');
+      fs.writeFileSync(path.join(rootA, 'changed.txt'), 'new');
+      fs.writeFileSync(path.join(rootB, 'changed.txt'), 'new');
+      let syncAEnded = 0;
+      const syncA = sync(cfg, rootA).then(() => { syncAEnded = Date.now(); });
+      await sync(cfgB, rootB);
+      assert.equal(runEnded, 0, 'B\'s sync finished while A\'s run was still going');
+      await Promise.all([runA, syncA]);
+      assert.ok(syncAEnded >= runEnded, 'A\'s sync waited for A\'s run');
+    } finally {
+      slow({});
+    }
   });
 });

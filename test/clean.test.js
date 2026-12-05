@@ -228,11 +228,12 @@ test('unavailable simulators: listed with their count, deleted with simctl', () 
   assert.ok(!none.items.some((i) => i.kind === 'unavailable-simulators'));
 });
 
-test('refuses while the agent is busy, unless --force', () => {
-  const s = seed({ status: { pid: process.pid, port: 7878, busy: 'build ios' } });
+test('refuses while a run or sync is active, unless --force', () => {
+  // The host writes what holds its locks: one label per session, joined.
+  const s = seed({ status: { pid: process.pid, port: 7878, busy: 'app-a from PC-A, app-b from PC-B' } });
   const r = s.clean(['--yes']);
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /The host is busy \(build ios\)\. Try again when it finishes, or use --force\./);
+  assert.match(r.stderr, /The host is busy \(app-a from PC-A, app-b from PC-B\)\. Try again when it finishes, or use --force\./);
   assert.ok(exists(s.projectDir('active', 'builds', 'a-old')));
   const forced = s.clean(['--yes', '--force']);
   assert.equal(forced.code, 0, forced.stderr);

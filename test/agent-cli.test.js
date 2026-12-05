@@ -328,7 +328,7 @@ test('restarts when idle after upgrade', { timeout: 30000 }, async (t) => {
   upload.on('error', () => {});
   const answered = new Promise((resolve) => upload.on('response', (res) => { res.resume(); resolve(res.statusCode); }));
   upload.flushHeaders();
-  await waitFor(() => JSON.parse(fs.readFileSync(agent.statusFile, 'utf8')).busy === 'sync', 5000);
+  await waitFor(() => JSON.parse(fs.readFileSync(agent.statusFile, 'utf8')).busy?.startsWith('upgrade-test from '), 5000);
 
   const file = path.join(pkg, 'package.json');
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), version: '0.8.1' }));

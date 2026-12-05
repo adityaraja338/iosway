@@ -57,14 +57,14 @@ export function start(cmd) {
   if (process.env.IOSWAY_FAKE_LOG) {
     fs.appendFileSync(process.env.IOSWAY_FAKE_LOG, `${JSON.stringify({ cmd, args, cwd: process.cwd(), at: Date.now() })}\n`);
   }
+  const state = readState();
+  if (state.delay?.[cmd]) sleep(state.delay[cmd]); // first, so a slow tool can also fail
   const failing = (process.env.IOSWAY_FAKE_FAIL || '').split(',').map((s) => s.trim());
   if (failing.includes(cmd)) {
     console.error(`error: fake ${cmd} was told to fail`);
     process.exit(1);
   }
-  const state = readState();
   if (state.missing.includes(cmd)) notInstalled(cmd);
-  if (state.delay?.[cmd]) sleep(state.delay[cmd]);
   return args;
 }
 

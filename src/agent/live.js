@@ -5,7 +5,7 @@ import grpc from '@grpc/grpc-js';
 import protoLoader from '@grpc/proto-loader';
 import { agentEnv, run, spawnTool, which } from './exec.js';
 import { discardAllRecordings, discardRecording } from './record.js';
-import { readStatus } from './runtime.js';
+import { inUse } from './locks.js';
 import * as sim from './sim.js';
 
 // Real-time simulator streaming through Meta's idb_companion
@@ -646,15 +646,12 @@ class LiveSession {
 const IDLE_MS = Number(process.env.IOSWAY_LIVE_IDLE_MS ?? 30000);
 
 // Shuts down a simulator the host booted for a window, once no window watches it.
-// Busy means a sync or run is going on (the host-wide flag `clean` also reads): a
-// run may be using this simulator, so it's left running and forgotten.
-// ponytail: host-wide flag, not per simulator, and MCP tool calls (describe_ui,
-// tap) aren't counted; a per-udid in-use count in companionFor if that matters.
+// One a run still uses is left running and forgotten.
+// ponytail: MCP tool calls (describe_ui, tap) aren't counted; useDevice around them if that matters.
 function shutDownIfOurs(dev) {
   if (!bootedForWindow.delete(dev.udid)) return;
-  const busy = readStatus()?.busy;
-  if (busy) {
-    log(`left ${dev.name} running: no window watches it, but the host is busy (${busy})`);
+  if (inUse(dev.udid)) {
+    log(`left ${dev.name} running: no window watches it, but a run uses it`);
     return;
   }
   sim.shutdown(dev.udid)

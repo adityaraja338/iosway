@@ -320,8 +320,9 @@ function ask(question) {
 
 const isTTY = () => process.env.IOSWAY_ASSUME_TTY === '1' || Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
-// What the running agent is busy with (a sync or build), or null. A busy flag
-// left by a dead agent doesn't count.
+// What the running agent is busy with (the syncs and runs holding its locks,
+// e.g. "app-a from PC-A, app-b from PC-B"), or null. A busy flag left by a dead
+// agent doesn't count.
 function agentBusy() {
   const status = readStatus();
   return status?.busy && pidAlive(status.pid) ? status.busy : null;
@@ -391,7 +392,7 @@ export async function cleanCmd(args = [], hooks = {}) {
   }
 
   // The agent may have started a build while we planned or asked (and the busy
-  // flag is on disk at once, see claim()), so look again before and between items.
+  // flag is on disk at once, see locks.js), so look again before and between items.
   const busyNow = () => !opts.force && Boolean(agentBusy());
   if (busyNow()) {
     console.error('The host became busy, stopped; run clean again later.');
