@@ -1,6 +1,10 @@
 {
   "name": "iosway-host",
   "version": "0.14.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adityaraja338/iosway.git"
+  },
   "description": "The Mac side of iosway: host this Mac's iOS Simulator for Windows, Linux and Mac clients.",
   "type": "module",
   "bin": {

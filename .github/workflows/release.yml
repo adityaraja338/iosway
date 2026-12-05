@@ -3,7 +3,9 @@ name: Release
 # Push a tag vX.Y.Z (matching package.json, VERSION in src/common.js and the
 # Cargo workspace version) to: build the Windows zip (iosway.exe,
 # iosway-agent.exe) and the macOS and Linux client tarballs, then test, npm
-# pack, publish iosway-host to npm (with the NPM_TOKEN secret), create the
+# pack, publish iosway-host to npm (trusted publishing: GitHub's OIDC token,
+# no npm token; set up on npmjs.com under iosway-host → Settings → Trusted
+# publishing, for this repo and release.yml), create the
 # GitHub release with the tgz, the install scripts, the client archives and
 # their .sha256 files.
 #
@@ -132,18 +134,21 @@ jobs:
   release:
     needs: [windows, unix]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # npm trusted publishing
     env:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # Secrets can't be read in `if:`, so expose whether they exist.
-      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@^11.5.1 && npm --version
 
       - name: The tag matches the version
         run: |
@@ -184,19 +189,12 @@ jobs:
           (cd dist && sha256sum -c ./*.sha256)
 
       - name: Publish iosway-host to npm
-        if: env.HAS_NPM_TOKEN == 'true'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if npm view "iosway-host@$VERSION" version >/dev/null 2>&1; then
             echo "iosway-host $VERSION is on npm already."
           else
             npm publish "$TGZ" --access public
           fi
-
-      - name: No NPM_TOKEN, so npm isn't updated
-        if: env.HAS_NPM_TOKEN != 'true'
-        run: echo "::warning::The NPM_TOKEN secret isn't set, so iosway-host $VERSION wasn't published. Run npm publish $TGZ by hand (the tgz is a release asset)."
 
       - name: GitHub release
         run: |
