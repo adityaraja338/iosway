@@ -13,8 +13,8 @@ pub enum UiEvent {
     Devices { mac: String, epoch: u64, result: Result<Vec<Device>, String> },
     // The home screen's list of Macs.
     Macs(iosway_core::macs::MacList),
-    // A pairing from window `win`'s home screen finished.
-    Paired { win: u32, result: Result<(), iosway_core::Error> },
+    // A pairing from New session's home screen finished.
+    Paired { result: Result<(), iosway_core::Error> },
     // Metros found by the poll (gpu/mod.rs, while a window shows a Mac).
     Metros(Vec<iosway_core::metro::FoundMetro>),
     // Live and fallback streams are told apart by their generation, unique per process.

@@ -1,8 +1,8 @@
 // The home screen (egui only): the Macs this PC knows, in three groups, and
-// pairing with a code. The window it's in becomes the simulator view when a
-// Mac is opened (gpu/mod.rs does the switching).
+// pairing with a code, in the main window's central part while a new session
+// is being set up (gpu/mod.rs moves on to the simulator picker).
 
-use egui::{pos2, vec2, Align, Button, Color32, Context, Frame, Id, Layout, Margin, Order, RichText, Sense, Stroke, TextEdit, TextStyle, Ui};
+use egui::{vec2, Align, Button, Color32, Context, Frame, Id, Layout, Margin, Order, Rect, RichText, Sense, Stroke, TextEdit, TextStyle, Ui};
 use iosway_core::config::key;
 use iosway_core::macs::MacList;
 use iosway_core::pairing::PairProblem;
@@ -140,16 +140,14 @@ fn pairing(ui: &mut Ui, state: &mut HomeState) -> Option<HomeAction> {
     action
 }
 
-// The whole window below the title strip (macOS draws its buttons there).
-pub fn home(ctx: &Context, state: &mut HomeState, list: &MacList) -> Option<HomeAction> {
-    let screen = ctx.content_rect();
+// In `area` (points): the main window's central part, below its tabs.
+pub fn home(ctx: &Context, state: &mut HomeState, list: &MacList, area: Rect) -> Option<HomeAction> {
     let theme = Theme::new(ctx.global_style().visuals.dark_mode);
     let (ok, muted) = (color(theme.ok), color(theme.muted));
     let mut action = None;
-    let top = super::chrome::TITLEBAR;
-    egui::Area::new(Id::unique("home")).fixed_pos(pos2(screen.left(), screen.top() + top)).order(Order::Background).show(ctx, |ui| {
+    egui::Area::new(Id::unique("home")).fixed_pos(area.min).order(Order::Background).show(ctx, |ui| {
         Frame::NONE.inner_margin(Margin::symmetric(20, 14)).show(ui, |ui| {
-            ui.set_width(screen.width() - 40.0);
+            ui.set_width(area.width() - 40.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Macs").size(20.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -162,7 +160,7 @@ pub fn home(ctx: &Context, state: &mut HomeState, list: &MacList) -> Option<Home
                 ui.label(RichText::new(n).color(ui.visuals().warn_fg_color));
             }
             // The full height, not last frame's content height: a refresh that finds more Macs shows them at once.
-            egui::ScrollArea::vertical().auto_shrink(false).max_height((screen.height() - top - 80.0).max(100.0)).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).max_height((area.height() - 80.0).max(100.0)).show(ui, |ui| {
                 let empty = list.paired.is_empty() && list.nearby.is_empty() && list.before.is_empty();
                 if empty && state.pairing.is_none() {
                     ui.add_space(10.0);
@@ -256,7 +254,7 @@ mod tests {
         let ctx = Context::default();
         let mut shapes = Vec::new();
         for _ in 0..2 {
-            shapes = frame(&ctx, vec![], |ctx| _ = home(ctx, state, list));
+            shapes = frame(&ctx, vec![], |ctx| _ = home(ctx, state, list, ctx.content_rect()));
         }
         shapes
     }
@@ -281,10 +279,10 @@ mod tests {
         let mut state = HomeState::default();
         let mut list = list(false);
         for _ in 0..2 {
-            frame(&ctx, vec![], |ctx| _ = home(ctx, &mut state, &list));
+            frame(&ctx, vec![], |ctx| _ = home(ctx, &mut state, &list, ctx.content_rect()));
         }
         list.paired.push(mac("10.0.0.9", "Second mini", false));
-        let shapes = frame(&ctx, vec![], |ctx| _ = home(ctx, &mut state, &list));
+        let shapes = frame(&ctx, vec![], |ctx| _ = home(ctx, &mut state, &list, ctx.content_rect()));
         let p = at(&shapes, "Office MacBook Pro");
         assert!(shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Office") && s.clip_rect.contains(p))), "the last row is cut off");
     }
@@ -308,10 +306,10 @@ mod tests {
         pairing(&mut state);
         let list = list(true);
         for _ in 0..2 {
-            frame(&ctx, vec![], |ctx| assert_eq!(home(ctx, &mut state, &list), None));
+            frame(&ctx, vec![], |ctx| assert_eq!(home(ctx, &mut state, &list, ctx.content_rect()), None));
         }
         let mut action = None;
-        frame(&ctx, vec![Event::Text("12a3456".into())], |ctx| action = home(ctx, &mut state, &list));
+        frame(&ctx, vec![Event::Text("12a3456".into())], |ctx| action = home(ctx, &mut state, &list, ctx.content_rect()));
         assert_eq!(action, Some(HomeAction::Pair { host: "10.0.0.3".into(), port: 7878, code: "123456".into() }));
     }
 }

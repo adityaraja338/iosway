@@ -35,7 +35,10 @@ pub fn fresh(latest: &Latest, session: SessionId, seen: Option<(SessionId, u64)>
 }
 
 pub fn redraw(watchers: &Watchers) {
-    for w in watchers.lock().unwrap().iter() {
+    // Not under the lock: on macOS request_redraw from the decode thread waits
+    // for the main thread, which may be waiting for this lock (watch, unwatch).
+    let windows = watchers.lock().unwrap().clone();
+    for w in windows {
         w.request_redraw();
     }
 }

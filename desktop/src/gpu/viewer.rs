@@ -1,10 +1,11 @@
-// A window: it draws one session (its toolbar, footer, phone frame and
-// picture, from the session's state), or the home screen (gpu/home.rs, egui
-// only) until a Mac is opened there. The window's own part is input gestures,
-// hover, layout and size; the stream and the actions on the simulator are the
-// session's (gpu/session.rs). Input on the picture goes through
-// core::input::ViewerState. Window events reach egui first; what egui takes
-// never reaches the simulator.
+// A window: the main window (the sessions panel, tabs and output around the
+// selected session, or the home screen while a new session is set up) or a
+// pop-out (one session, the whole window). It draws the session's toolbar,
+// footer, phone frame and picture from the session's state. The window's own
+// part is input gestures, hover, layout and size; the stream and the actions
+// on the simulator are the session's (gpu/session.rs). Input on the picture
+// goes through core::input::ViewerState. Window events reach egui first; what
+// egui takes never reaches the simulator.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -19,29 +20,38 @@ use crate::core::input::{HostCall, InputEvent, Mods, ViewerState};
 use crate::core::layout::{Layout, RectF, Theme};
 use crate::core::SessionId;
 
+use super::app_ui::{self, SessionRow};
 use super::chrome::{self, Hit};
-use super::home::{self, HomeAction, HomeState};
+use super::home::{self, HomeAction};
 #[cfg(windows)]
 use super::platform;
 use super::render::{rgba, EguiFrame, Gpu, Scene, Surface};
 use super::session::{Dot, Session, Sessions};
-use super::ui;
+use super::ui::{self, MenuItem};
 use super::video;
-use super::{Out, Shared};
+use super::{NewSession, NewStep, Out, Shared};
 
-// What a window shows.
-pub enum Shows {
-    Home(HomeState),
-    Session(SessionId),
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Main,
+    PopOut(SessionId),
 }
 
-// A Mac a home screen opened: a session starts on it once its simulators are
-// known. `device`: the one `iosway view --device` asked for, else the default.
-#[derive(Clone)]
-pub struct Want {
+// What the main window's egui shows, from the app's state (gpu/mod.rs).
+pub struct MainUi<'a> {
+    pub rows: Vec<SessionRow>,
+    pub selected: Option<SessionId>,
+    // The home screen, in the central part, while a new session is set up.
+    pub new_session: Option<&'a mut NewSession>,
+    // The simulator picker, once the new session's Mac lists its simulators.
+    pub pick: Option<Pick>,
+    pub quitting: bool,
+}
+
+pub struct Pick {
     pub mac: String,
-    pub device: Option<String>,
-    pub quality: String,
+    pub items: Vec<MenuItem>,
+    pub default: Option<String>,
 }
 
 pub struct View {
@@ -51,10 +61,16 @@ pub struct View {
     input: ViewerState,
     scale: f32,
     theme: Theme,
-    pub shows: Shows,
+    pub kind: Kind,
+    shows: Option<SessionId>,
     // The (session, seq) of the frame last uploaded, so each frame is uploaded once.
     seen: Option<(SessionId, u64)>,
-    pub want: Option<Want>,
+    // The main window's central part (physical pixels), from its last frame.
+    central: RectF,
+    // A question is open over the main window (the picker, quitting).
+    modal: bool,
+    // A pop-out asks whether to close.
+    pub closing: bool,
     fitted: Option<(f32, bool)>,
     is_pad: bool,
     // Pointer and keyboard state for the chrome.
@@ -73,7 +89,7 @@ pub struct View {
 const TOOLTIP_AFTER: Duration = Duration::from_millis(600);
 
 impl View {
-    pub fn new(sh: &Shared, id: u32, window: Arc<Window>, surface: Surface) -> View {
+    pub fn new(id: u32, kind: Kind, window: Arc<Window>, surface: Surface) -> View {
         let scale = window.scale_factor() as f32;
         let theme = Theme::new(super::is_dark(&window));
         let mut input = ViewerState::new();
@@ -88,9 +104,12 @@ impl View {
             input,
             scale,
             theme,
-            shows: Shows::Home(HomeState::new(sh.config_error.clone())),
+            kind,
+            shows: None,
             seen: None,
-            want: None,
+            central: RectF::default(),
+            modal: false,
+            closing: false,
             fitted: None,
             is_pad: false,
             cursor: (-1.0, -1.0),
@@ -110,17 +129,7 @@ impl View {
     }
 
     pub fn session(&self) -> Option<SessionId> {
-        match self.shows {
-            Shows::Session(id) => Some(id),
-            Shows::Home(_) => None,
-        }
-    }
-
-    pub fn home_mut(&mut self) -> Option<&mut HomeState> {
-        match &mut self.shows {
-            Shows::Home(h) => Some(h),
-            Shows::Session(_) => None,
-        }
+        self.shows
     }
 
     fn size(&self) -> (f32, f32) {
@@ -128,8 +137,12 @@ impl View {
         (s.width as f32, s.height as f32)
     }
 
-    // The session's part of the window: all of it, below macOS's title strip.
+    // The session's part of the window: the main window's central part, or
+    // all of a pop-out below macOS's title strip.
     fn area(&self) -> RectF {
+        if self.kind == Kind::Main {
+            return self.central;
+        }
         let (w, h) = self.size();
         RectF { left: 0.0, top: chrome::TITLEBAR * self.scale, right: w, bottom: h }
     }
@@ -149,7 +162,8 @@ impl View {
     }
 
     // ---- window shape ----------------------------------------------------------
-    // The window takes the device's shape when the picture's shape changes.
+    // A pop-out takes the device's shape when the picture's shape changes; the
+    // main window keeps its size.
     // ponytail: there's no aspect lock while dragging an edge (winit has no portable hook for it); the phone just fits the space.
 
     fn aspect(&self) -> Option<f32> {
@@ -221,30 +235,30 @@ impl View {
             self.input.frame = s.frame;
             self.is_pad = s.is_pad();
             self.relayout();
-            self.fit_window();
+            if self.kind != Kind::Main {
+                self.fit_window();
+            }
         }
     }
 
-    // Shows another session (or the home screen): a gesture in progress lets
-    // go on the old one, and the new one's kept frame is uploaded at once.
-    pub fn show(&mut self, sh: &Shared, sessions: &mut Sessions, shows: Shows) {
-        if let Some(old) = self.session().and_then(|id| sessions.get_mut(id)) {
-            let calls = self.input.cancel();
-            self.run_calls(sh, old, calls);
-            old.unwatch(&self.window);
+    // Shows another session (or none: the main window's home screen): a
+    // gesture in progress lets go on the old one, and the new one's kept frame
+    // is uploaded at once.
+    pub fn show(&mut self, sh: &Shared, sessions: &mut Sessions, shows: Option<SessionId>) {
+        match self.session().and_then(|id| sessions.get_mut(id)) {
+            Some(old) => {
+                let calls = self.input.cancel();
+                self.run_calls(sh, old, calls);
+                old.unwatch(&self.window);
+            }
+            None => _ = self.input.cancel(),
         }
-        let was_home = self.session().is_none();
         self.shows = shows;
         self.seen = None;
         (self.hover, self.pressed, self.on_video) = (None, None, false);
         self.input.frame = (0, 0);
         if let Some(s) = self.session().and_then(|id| sessions.get(id)) {
             s.watch(self.window.clone());
-            if was_home {
-                // From the home screen's size to the simulator view's.
-                self.fitted = None;
-                place(&self.window);
-            }
         }
         self.update_title(sessions);
         self.relayout();
@@ -257,16 +271,8 @@ impl View {
         self.redraw();
     }
 
-    // A note on the home screen.
-    pub fn note(&mut self, text: impl Into<String>) {
-        if let Some(h) = self.home_mut() {
-            h.note = Some(text.into());
-        }
-        self.redraw();
-    }
-
     pub fn update_title(&self, sessions: &Sessions) {
-        self.window.set_title(&match self.session().and_then(|id| sessions.get(id)) {
+        self.window.set_title(&match self.session().and_then(|id| sessions.get(id)).filter(|_| self.kind != Kind::Main) {
             Some(s) => format!("{} — iosway", s.name),
             None => "iosway".to_string(),
         });
@@ -280,6 +286,10 @@ impl View {
         self.redraw();
     }
 
+    pub fn redraw_now(&self) {
+        self.redraw();
+    }
+
     pub fn bring_to_front(&mut self) {
         self.last_active = SystemTime::now();
         self.window.set_minimized(false);
@@ -288,14 +298,21 @@ impl View {
 
     // ---- painting --------------------------------------------------------------
 
-    pub fn paint(&mut self, gpu: &mut Gpu, sh: &Shared, sess: Option<&Session>) {
-        let Some(s) = sess.filter(|_| self.session().is_some()) else {
+    // The main window's egui (panels, home screen, questions) runs first: it
+    // says where the session goes. Then the session's chrome and picture in
+    // that part, with egui drawn on top.
+    pub fn paint(&mut self, gpu: &mut Gpu, sh: &Shared, sess: Option<&Session>, main: Option<&mut MainUi>) {
+        let sess = sess.filter(|_| self.session().is_some());
+        let empty = std::collections::VecDeque::new();
+        let output = sess.map_or(&empty, |s| &s.output).as_slices().0;
+        let (frame, central) = self.run_egui(sh, sess.map_or("", |s| s.name.as_str()), output, main);
+        if let Some(c) = central.filter(|c| *c != self.central) {
+            self.central = c;
+            self.relayout();
+        }
+        let Some(s) = sess else {
             gpu.forget_picture(&mut self.surface);
-            let (frame, action) = self.run_egui(sh, "");
             gpu.render(&mut self.surface, &Scene::new(self.theme.bg), frame);
-            if let Some(action) = action {
-                sh.out(Out::Home { win: self.id, action });
-            }
             return;
         };
         self.sync(sh, s);
@@ -324,8 +341,10 @@ impl View {
         gpu.fonts.scale = sc_s;
         let mut sc = Scene::new(t.bg);
         let area = self.area();
-        // macOS's title strip reads as part of the toolbar.
-        sc.rect(RectF { left: 0.0, top: 0.0, right: w, bottom: area.top }, rgba(t.bar, 1.0));
+        // macOS's title strip reads as part of a pop-out's toolbar (the main window's panels cover it).
+        if self.kind != Kind::Main {
+            sc.rect(RectF { left: 0.0, top: 0.0, right: w, bottom: area.top }, rgba(t.bar, 1.0));
+        }
         let v = self.video_area();
         let toast = s.toast.as_ref().map(|t| (t.text.as_str(), t.err));
         chrome::picture(
@@ -370,22 +389,48 @@ impl View {
                 chrome::tooltip(&mut sc, &mut gpu.fonts, &t, sc_s, &chrome::tooltip_text(hit), buttons[i], w);
             }
         }
-        let (frame, _) = self.run_egui(sh, &s.name);
         gpu.render(&mut self.surface, &sc, frame);
     }
 
-    // One egui frame: the home screen, or the Expo prompt if open.
-    fn run_egui(&mut self, sh: &Shared, device: &str) -> (EguiFrame, Option<HomeAction>) {
+    // One egui frame. The main window: its panels, the home screen while a
+    // new session is set up, and its questions; a pop-out: the close question.
+    // Either: the Expo prompt if open. The main window's central part (physical pixels).
+    fn run_egui(&mut self, sh: &Shared, device: &str, output: &[iosway_core::run_ios::RunLine], mut main: Option<&mut MainUi>) -> (EguiFrame, Option<RectF>) {
         let ctx = self.egui.egui_ctx().clone();
+        if let Some(m) = &main {
+            self.modal = m.quitting || m.pick.is_some();
+        }
         let was_open = self.popup();
         let input = self.egui.take_egui_input(&self.window);
-        let (mut action, mut expo) = (None, None);
+        let (mut central, mut expo, mut closing) = (None, None, None);
         let empty = iosway_core::macs::MacList { paired: Vec::new(), nearby: Vec::new(), before: Vec::new() };
         let out = ctx.run_pass(input, |ctx| {
-            if let Shows::Home(h) = &mut self.shows {
-                h.loading = sh.macs.is_none();
-                action = home::home(ctx, h, sh.macs.as_ref().unwrap_or(&empty));
-            } else if let Some(m) = &self.expo {
+            if let Some(m) = main.as_deref_mut() {
+                let (action, rect) = app_ui::main_ui(ctx, &m.rows, m.selected, output, chrome::TITLEBAR);
+                central = Some(rect);
+                if let Some(a) = action {
+                    sh.out(Out::Main(a));
+                }
+                if let Some(ns) = m.new_session.as_deref_mut() {
+                    ns.home.loading = sh.macs.is_none();
+                    if let Some(a) = home::home(ctx, &mut ns.home, sh.macs.as_ref().unwrap_or(&empty), rect) {
+                        sh.out(Out::NewSession(NewStep::Home(a)));
+                    }
+                }
+                if let Some(p) = &m.pick {
+                    if let Some(a) = app_ui::pick_simulator(ctx, &p.mac, &p.items, p.default.as_deref()) {
+                        sh.out(Out::NewSession(NewStep::Pick(a)));
+                    }
+                }
+                if m.quitting {
+                    if let Some(q) = app_ui::quit_question(ctx, m.rows.len()) {
+                        sh.out(Out::Quit(q));
+                    }
+                }
+            } else if self.closing {
+                closing = app_ui::popout_close(ctx, device);
+            }
+            if let Some(m) = self.expo.as_ref().filter(|_| !self.modal && !self.closing && self.shows.is_some()) {
                 expo = ui::expo_prompt(ctx, &m.root, device);
             }
         });
@@ -394,18 +439,24 @@ impl View {
                 sh.out(Out::Expo { win: self.id, metro, run });
             }
         }
+        if let Some(answer) = closing {
+            self.closing = false;
+            sh.out(Out::PopOutClose { win: self.id, answer });
+        }
         self.egui.handle_platform_output(&self.window, out.platform_output);
         // egui asks for another frame while it animates (and to draw a new area
-        // after sizing it); with nothing open there's nothing to animate.
+        // after sizing it); a pop-out with nothing open has nothing to animate.
         // A popup answered in this pass is still in the frame just drawn: draw once more without it.
         if was_open && !self.popup() {
             self.redraw();
         }
-        if self.popup() && out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero()) {
+        if self.egui_shown() && out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero()) {
             self.redraw();
         }
         let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
-        (EguiFrame { jobs, textures: out.textures_delta, pixels_per_point: out.pixels_per_point }, action)
+        let s = self.scale;
+        let central = central.map(|r| RectF { left: r.left() * s, top: r.top() * s, right: r.right() * s, bottom: r.bottom() * s });
+        (EguiFrame { jobs, textures: out.textures_delta, pixels_per_point: out.pixels_per_point }, central)
     }
 
     pub fn resized(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
@@ -487,11 +538,11 @@ impl View {
     }
 
     // Returns true when the window should close.
-    pub fn on_event(&mut self, sh: &Shared, gpu: &mut Gpu, mut sess: Option<&mut Session>, ev: WindowEvent) -> bool {
+    pub fn on_event(&mut self, sh: &Shared, gpu: &mut Gpu, mut sess: Option<&mut Session>, main: Option<&mut MainUi>, ev: WindowEvent) -> bool {
         let r = self.egui.on_window_event(&self.window, &ev);
-        // Only the home screen and prompts are egui's, so nothing to redraw without them.
+        // A pop-out with nothing open has no egui, so nothing to redraw for it.
         // egui says "repaint" for a redraw too: that one is being drawn now (redrawing again would never stop).
-        if r.repaint && self.popup() && !matches!(ev, WindowEvent::RedrawRequested) {
+        if r.repaint && self.egui_shown() && !matches!(ev, WindowEvent::RedrawRequested) {
             self.redraw();
         }
         if r.consumed {
@@ -515,7 +566,7 @@ impl View {
                     s.pull_pasteboard(sh, false);
                 }
             }
-            WindowEvent::RedrawRequested => self.paint(gpu, sh, sess.as_deref()),
+            WindowEvent::RedrawRequested => self.paint(gpu, sh, sess.as_deref(), main),
             WindowEvent::ModifiersChanged(m) => {
                 let st = m.state();
                 self.mods = Mods { shift: st.shift_key(), alt: st.alt_key(), primary: if cfg!(target_os = "macos") { st.super_key() } else { st.control_key() } };
@@ -546,9 +597,14 @@ impl View {
         false
     }
 
-    // The home screen or a prompt is up: pointer and keys are egui's.
+    // The home screen or a question is up: pointer and keys are egui's.
     fn popup(&self) -> bool {
-        self.session().is_none() || self.expo.is_some()
+        self.session().is_none() || self.expo.is_some() || self.modal || self.closing
+    }
+
+    // egui draws something: the main window's panels always, a pop-out only a question.
+    fn egui_shown(&self) -> bool {
+        self.kind == Kind::Main || self.popup()
     }
 
     fn pointer_moved(&mut self, sh: &Shared, sess: Option<&mut Session>, x: f32, y: f32) {
@@ -591,8 +647,8 @@ impl View {
             if v.contains(x, y) {
                 self.on_video = true;
                 self.feed(sh, s, InputEvent::PointerDown { x: x - v.left, y: y - v.top });
-            } else if y < v.top {
-                // The empty part of the toolbar moves the window, like a title bar.
+            } else if y < v.top && self.kind != Kind::Main {
+                // The empty part of a pop-out's toolbar moves the window, like a title bar.
                 let _ = self.window.drag_window();
             }
         } else {
@@ -629,45 +685,46 @@ impl View {
         false
     }
 
-    // Debug builds: IOSWAY_VIEW_SCRIPT drives the window through the same path
-    // the OS events take (egui first; coordinates in points from the window's
-    // top left), for checking the window where nothing can click it. Steps:
-    // move X Y, down, up, tap X Y, type TEXT, key HID [cmd] [shift] [alt];
-    // home screen: open NAME (a paired Mac), pair HOST PORT (the code box for
-    // that address), code DIGITS (typed into the code box); expo run|no (the
-    // Expo prompt). A frame is drawn after each step and between tap's move,
+    // Debug builds: IOSWAY_VIEW_SCRIPT drives the main window through the
+    // same path the OS events take (egui first; coordinates in points from the
+    // window's top left), for checking the window where nothing can click it.
+    // Steps: move X Y, down, up, tap X Y, type TEXT, key HID [cmd] [shift]
+    // [alt]; home screen: open NAME (a paired Mac), pair HOST PORT (the code
+    // box for that address), code DIGITS (typed into the code box); expo
+    // run|no (the Expo prompt). The app's own steps are in gpu/mod.rs
+    // (app_step). A frame is drawn after each step and between tap's move,
     // press and release: egui judges a press by the pointer and layers of the
     // frame before (a prompt just answered still takes the next press until a
     // frame without it is drawn).
     #[cfg(debug_assertions)]
-    pub fn script(&mut self, sh: &Shared, gpu: &mut Gpu, mut sess: Option<&mut Session>, step: &str) {
+    pub fn script(&mut self, sh: &Shared, gpu: &mut Gpu, mut sess: Option<&mut Session>, mut main: Option<&mut MainUi>, step: &str) {
         let w: Vec<&str> = step.split_whitespace().collect();
         let n = |i: usize| w.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) * self.scale as f64;
         let device_id = winit::event::DeviceId::dummy();
         let moved = |x, y| WindowEvent::CursorMoved { device_id, position: PhysicalPosition::new(x, y) };
         let button = |state| WindowEvent::MouseInput { device_id, state, button: MouseButton::Left };
         match w.first().copied() {
-            Some("move") => _ = self.on_event(sh, gpu, sess.as_deref_mut(), moved(n(1), n(2))),
-            Some("down") => _ = self.on_event(sh, gpu, sess.as_deref_mut(), button(ElementState::Pressed)),
-            Some("up") => _ = self.on_event(sh, gpu, sess.as_deref_mut(), button(ElementState::Released)),
+            Some("move") => _ = self.on_event(sh, gpu, sess.as_deref_mut(), main.as_deref_mut(), moved(n(1), n(2))),
+            Some("down") => _ = self.on_event(sh, gpu, sess.as_deref_mut(), main.as_deref_mut(), button(ElementState::Pressed)),
+            Some("up") => _ = self.on_event(sh, gpu, sess.as_deref_mut(), main.as_deref_mut(), button(ElementState::Released)),
             Some("tap") => {
                 for ev in [moved(n(1), n(2)), button(ElementState::Pressed), button(ElementState::Released)] {
-                    self.on_event(sh, gpu, sess.as_deref_mut(), ev);
-                    self.paint(gpu, sh, sess.as_deref());
+                    self.on_event(sh, gpu, sess.as_deref_mut(), main.as_deref_mut(), ev);
+                    self.paint(gpu, sh, sess.as_deref(), main.as_deref_mut());
                 }
             }
             Some("open") => {
                 let q = w[1..].join(" ").to_lowercase();
                 let found = sh.macs.iter().flat_map(|l| &l.paired).find(|r| home::name(&r.cfg).to_lowercase() == q || iosway_core::config::key(&r.cfg).to_lowercase() == q);
                 match found {
-                    Some(r) => sh.out(Out::Home { win: self.id, action: HomeAction::Open(iosway_core::config::key(&r.cfg)) }),
+                    Some(r) => sh.out(Out::NewSession(NewStep::Home(HomeAction::Open(iosway_core::config::key(&r.cfg))))),
                     None => eprintln!("iosway-agent: script: no paired Mac {q:?} on the home screen"),
                 }
             }
             Some("pair") => {
                 let (host, port) = (w.get(1).copied().unwrap_or_default(), w.get(2).and_then(|p| p.parse().ok()).unwrap_or(7878));
-                if let Some(h) = self.home_mut() {
-                    h.pair_with(host.to_string(), host.to_string(), port);
+                if let Some(ns) = main.as_deref_mut().and_then(|m| m.new_session.as_deref_mut()) {
+                    ns.home.pair_with(host.to_string(), host.to_string(), port);
                 }
             }
             Some("code") => self.egui.egui_input_mut().events.push(egui::Event::Text(w[1..].concat())),
@@ -686,13 +743,16 @@ impl View {
             }
             _ => eprintln!("iosway-agent: unknown script step {step:?}"),
         }
-        self.paint(gpu, sh, sess.as_deref());
+        self.paint(gpu, sh, sess.as_deref(), main);
     }
 }
 
-// A simulator window is 460 x 960 points, a home screen 460 x 600, no taller than 90% of the screen.
-fn size_on(m: Option<&winit::monitor::MonitorHandle>, home: bool) -> LogicalSize<f64> {
-    let mut size = LogicalSize::new(460.0f64, if home { 600.0 } else { 960.0 });
+// The main window is 1100 x 760 points, a pop-out 460 x 960; neither taller than 90% of the screen.
+fn size_on(m: Option<&winit::monitor::MonitorHandle>, kind: Kind) -> LogicalSize<f64> {
+    let mut size = match kind {
+        Kind::Main => LogicalSize::new(1100.0f64, 760.0),
+        Kind::PopOut(_) => LogicalSize::new(460.0f64, 960.0),
+    };
     if let Some(m) = m {
         let logical = m.size().to_logical::<f64>(m.scale_factor());
         size.height = size.height.min(logical.height * 0.9);
@@ -700,29 +760,12 @@ fn size_on(m: Option<&winit::monitor::MonitorHandle>, home: bool) -> LogicalSize
     size
 }
 
-// A window turned from the home screen into a simulator view takes that size
-// (on Windows, inside the work area).
-fn place(window: &Window) {
-    let m = window.current_monitor();
-    let size = size_on(m.as_ref(), false);
-    #[cfg(windows)]
-    if let (Some(m), Ok(pos)) = (&m, window.outer_position()) {
-        if let Some(work) = super::platform::work_area(m) {
-            let (h, (x, y)) = fit(work, m.scale_factor(), (size.width, size.height), Some((pos.x, pos.y)));
-            window.set_outer_position(PhysicalPosition::new(x, y));
-            let _ = window.request_inner_size(LogicalSize::new(size.width, h));
-            return;
-        }
-    }
-    let _ = window.request_inner_size(size);
-}
-
 // New windows: the size above, inside the screen, beside `near` if given.
 // On Windows, inside the work area too (the taskbar would hide the footer).
-pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<&Window>, home: bool) -> winit::window::WindowAttributes {
+pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<&Window>, kind: Kind) -> winit::window::WindowAttributes {
     let primary = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next());
     #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut size = size_on(primary.as_ref(), home);
+    let mut size = size_on(primary.as_ref(), kind);
     let mut at = None;
     if let Some(other) = near {
         if let (Ok(pos), Some(m)) = (other.outer_position(), other.current_monitor()) {
@@ -741,7 +784,8 @@ pub fn attributes(event_loop: &winit::event_loop::ActiveEventLoop, near: Option<
             at = Some(pos);
         }
     }
-    let mut a = Window::default_attributes().with_title("iosway").with_inner_size(size).with_min_inner_size(LogicalSize::new(320.0, 520.0)).with_visible(true);
+    let min = if kind == Kind::Main { LogicalSize::new(760.0, 520.0) } else { LogicalSize::new(320.0, 520.0) };
+    let mut a = Window::default_attributes().with_title("iosway").with_inner_size(size).with_min_inner_size(min).with_visible(true);
     if let Some((x, y)) = at {
         a = a.with_position(PhysicalPosition::new(x, y));
     }

@@ -6,7 +6,6 @@ use egui::{vec2, Align, Button, Color32, Context, CornerRadius, Frame, Id, Layou
 
 use crate::core::layout::{Rgb, Theme};
 
-#[allow(dead_code)] // the main window's session list (plan 2 Task 7)
 pub struct MenuItem {
     pub udid: String,
     pub name: String,

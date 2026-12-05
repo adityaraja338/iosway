@@ -55,7 +55,6 @@ pub struct Session {
     pub runtime: String,
     #[allow(dead_code)] // plan 2 Task 9
     pub metro: Option<Metro>,
-    #[allow(dead_code)] // plan 2 Task 8's output panel
     pub output: VecDeque<RunLine>,
     #[allow(dead_code)] // plan 2 Task 9
     pub running: bool,
