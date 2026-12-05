@@ -4,7 +4,9 @@
 // (gpu/viewer.rs): the main window, with a tab per session, and pop-outs of
 // single sessions. Background events are routed to the right session or
 // window. New session shows the home screen (gpu/home.rs) in the main window;
-// opening a Mac there asks which of its free simulators to start.
+// opening a Mac there asks which of its free simulators to start. A Metro
+// started on this PC asks which session it's for, and runs that session's
+// project through the CLI's run path (iosway_core::run_ios).
 // The app doesn't follow or change config.json's current Mac; only pairing sets it.
 
 mod app_ui;
@@ -40,17 +42,18 @@ use iosway_core::config::key;
 use iosway_core::metro::{find_metros, FoundMetro};
 use iosway_core::macs::MacList;
 use iosway_core::pairing::{pair_error_text, CodePairRequest};
-use iosway_core::ConfigStore;
+use iosway_core::run_ios::{run_ios, IosOptions, RunLine, Style};
+use iosway_core::{tunnel_files, ConfigStore};
 
 use crate::core::config::{self, Config};
 use crate::core::net::{self, MacState};
 use crate::core::ui::{UiEvent, UiSink};
 use crate::core::{Request, SessionId};
-use app_ui::{MainAction, PopOutClose, SessionRow, SimPick};
+use app_ui::{MainAction, MetroAnswer, MetroState, PopOutClose, SessionRow, SimPick};
 use conn::Conns;
 use home::{HomeAction, HomeState};
 use render::Gpu;
-use session::{default_device, free_devices, Session, Sessions};
+use session::{default_device, free_devices, Metro, Session, Sessions};
 use ui::MenuItem;
 use viewer::{Kind, MainUi, Pick, View};
 
@@ -73,8 +76,8 @@ pub enum Out {
     PopOutClose { win: u32, answer: PopOutClose },
     // The quit question: Quit, or Cancel.
     Quit(bool),
-    // A window's Expo prompt was answered (`run`: Run, else Not now / OK).
-    Expo { win: u32, metro: FoundMetro, run: bool },
+    // The Metro popup was answered for `metro`.
+    Metro { metro: FoundMetro, answer: MetroAnswer },
 }
 
 pub enum NewStep {
@@ -83,16 +86,41 @@ pub enum NewStep {
 }
 
 // New session, being set up in the main window: the home screen, and once a
-// Mac is opened there (`mac`, open in sh.conns), its simulator picker.
+// Mac is opened there (`mac`, open in sh.conns), its simulator picker. Opened
+// from the Metro popup's New session, the new session connects `metro`.
 pub struct NewSession {
     pub home: HomeState,
     pub mac: Option<String>,
+    pub metro: Option<FoundMetro>,
 }
 
 impl NewSession {
     fn new(sh: &Shared) -> NewSession {
-        NewSession { home: HomeState::new(sh.config_error.clone()), mac: None }
+        NewSession { home: HomeState::new(sh.config_error.clone()), mac: None, metro: None }
     }
+}
+
+/// A session's run: its Mac's key, and `run ios` on its simulator with its
+/// Metro's port, through the tunnel (the rest as `iosway run ios` with no options).
+pub fn run_options(s: &Session) -> (String, IosOptions) {
+    // ponytail: only called with a Metro connected; 8081 is Metro's own default.
+    let port = s.metro.as_ref().map_or(8081, |m| m.port);
+    (s.mac.clone(), IosOptions { device: Some(s.udid.clone()), metro_port: port, ..Default::default() })
+}
+
+/// A session's Metro as the left panel shows it: running if the last poll found it.
+pub fn metro_state(m: Option<&Metro>, last_poll: &HashSet<MetroKey>) -> MetroState {
+    match m {
+        None => MetroState::None,
+        Some(m) if last_poll.contains(&(m.port, m.root.clone())) => MetroState::Running { port: m.port, mac_port: m.mac_port },
+        Some(m) => MetroState::Stopped { port: m.port },
+    }
+}
+
+/// Whether a session other than `except` on Mac `mac` has a Metro on `port`
+/// (then its tunnel port stays when `except` stops).
+pub fn port_still_used(sessions: &Sessions, mac: &str, port: u16, except: SessionId) -> bool {
+    sessions.on_mac(mac).any(|s| s.id != except && s.metro.as_ref().is_some_and(|m| m.port == port))
 }
 
 /// The sessions some window shows: the main window's tab and the pop-outs.
@@ -383,6 +411,7 @@ pub fn main(req: Request) {
         next_check: Instant::now() + CONFIG_CHECK,
         metros_seen: HashSet::new(),
         dismissed: HashSet::new(),
+        metro_asks: Vec::new(),
         polling_metros: false,
         next_metro: Instant::now(),
         #[cfg(debug_assertions)]
@@ -408,13 +437,18 @@ pub fn main(req: Request) {
 const REFRESH: Duration = Duration::from_secs(5);
 // config.json is read this often to notice a Mac paired again or unpaired in a terminal.
 const CONFIG_CHECK: Duration = Duration::from_secs(3);
-// Metro is looked for this often while a window shows a Mac (8081-8085, 500 ms each, at once).
+// Metro is looked for this often (8081-8085, 500 ms each, at once).
 const METRO_POLL: Duration = Duration::from_secs(3);
 
-type MetroKey = (u16, PathBuf);
+pub type MetroKey = (u16, PathBuf);
 
 fn metro_key(m: &FoundMetro) -> MetroKey {
     (m.port, m.root.clone())
+}
+
+// A Metro's project as the app names it: its folder's name.
+pub fn project_name(root: &std::path::Path) -> String {
+    root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 // The Metros of this poll to ask about: not in the last poll (`prev`) and not
@@ -448,10 +482,12 @@ struct App {
     next_refresh: Instant,
     // When to look at config.json again for a current Mac changed elsewhere.
     next_check: Instant,
-    // Metros in the last poll (less those no window could ask about yet), and
-    // those answered "Not now"; a poll is running; when the next one is due.
+    // Metros in the last poll, and those answered (not asked about again
+    // until they restart); a poll is running; when the next one is due.
     metros_seen: HashSet<MetroKey>,
     dismissed: HashSet<MetroKey>,
+    // Metros to ask about in the main window, one popup at a time.
+    metro_asks: Vec<FoundMetro>,
     polling_metros: bool,
     next_metro: Instant,
     #[cfg(debug_assertions)]
@@ -544,12 +580,11 @@ impl ApplicationHandler for App {
         if home && !self.refreshing && self.next_refresh <= now {
             self.refresh_macs();
         }
-        let metro = self.sessions.iter().next().is_some() && !self.polling_metros;
-        if metro && self.next_metro <= now {
+        if !self.polling_metros && self.next_metro <= now {
             self.poll_metros();
         }
         self.process_outbox(el);
-        let timers = [Some(self.next_check), (home && !self.refreshing).then_some(self.next_refresh), (metro && !self.polling_metros).then_some(self.next_metro)];
+        let timers = [Some(self.next_check), (home && !self.refreshing).then_some(self.next_refresh), (!self.polling_metros).then_some(self.next_metro)];
         let views = self.main.iter().chain(self.popouts.iter()).filter_map(|v| v.next_deadline());
         match self.sessions.iter().filter_map(|s| s.next_deadline()).chain(views).chain(timers.into_iter().flatten()).min() {
             Some(t) => el.set_control_flow(ControlFlow::WaitUntil(t.max(now + Duration::from_millis(1)))),
@@ -569,7 +604,9 @@ impl App {
             Some(i) => self.popouts.get_mut(i)?,
         };
         let sess = v.session().and_then(|id| self.sessions.get_mut(id));
-        let mut main = parts.map(|(rows, pick)| MainUi { rows, selected: self.selected, new_session: self.new_session.as_mut(), pick, quitting: self.quitting });
+        // The Metro popup waits while another question is open.
+        let metro = self.metro_asks.first().filter(|_| !self.quitting && parts.as_ref().is_some_and(|p| p.1.is_none())).cloned();
+        let mut main = parts.map(|(rows, pick)| MainUi { rows, selected: self.selected, new_session: self.new_session.as_mut(), pick, quitting: self.quitting, metro });
         Some(f(v, &self.sh, gpu, sess, main.as_mut()))
     }
 
@@ -592,11 +629,8 @@ impl App {
                 tab,
                 mac,
                 sim,
-                project: s.metro.as_ref().and_then(|m| m.root.file_name()).map(|n| n.to_string_lossy().into_owned()),
-                metro: match &s.metro {
-                    Some(m) => app_ui::MetroState::Running { port: m.port, mac_port: m.mac_port },
-                    None => app_ui::MetroState::None,
-                },
+                project: s.metro.as_ref().map(|m| project_name(&m.root)),
+                metro: metro_state(s.metro.as_ref(), &self.metros_seen),
                 running: s.running,
             })
             .collect();
@@ -705,6 +739,10 @@ impl App {
                     Out::PopOutClose { win, answer } => self.on_popout_close(win, answer),
                     Out::Quit(true) => {
                         // The sessions stop (and recordings are saved) once the event loop returns, in main().
+                        // Their Metros' tunnel ports go now, so the helpers can exit.
+                        for s in self.sessions.iter() {
+                            self.drop_port(s);
+                        }
                         self.popouts.clear();
                         self.main = None;
                         el.exit();
@@ -713,7 +751,7 @@ impl App {
                         self.quitting = false;
                         self.redraw_main();
                     }
-                    Out::Expo { win, metro, run } => self.on_expo(win, metro, run),
+                    Out::Metro { metro, answer } => self.on_metro_answer(metro, answer),
                 }
             }
         }
@@ -816,6 +854,7 @@ impl App {
     pub fn stop_session(&mut self, id: SessionId) {
         let ids: Vec<SessionId> = self.sessions.iter().map(|s| s.id).collect();
         let Some(i) = ids.iter().position(|x| *x == id) else { return };
+        self.release_port(id);
         if let Some(mut s) = self.sessions.remove(id) {
             s.stop(&self.sh);
         }
@@ -974,8 +1013,14 @@ impl App {
         match pick {
             SimPick::Start(udid) => {
                 let Some(mac) = ns.mac.clone() else { return };
-                if let Err(e) = self.start_session(mac, Some(udid)) {
-                    self.note(e);
+                let metro = ns.metro.clone();
+                match self.start_session(mac, Some(udid)) {
+                    Ok(id) => {
+                        if let Some(m) = metro {
+                            self.connect_metro(id, m);
+                        }
+                    }
+                    Err(e) => self.note(e),
                 }
             }
             SimPick::Back => {
@@ -1008,39 +1053,123 @@ impl App {
         }
     }
 
-    // ---- Expo's Metro -------------------------------------------------------------------
+    // ---- Metro ------------------------------------------------------------------------
 
     // find_metros on the runtime; the result comes back as UiEvent::Metros.
-    // ponytail: it never stops or restarts a Metro, only reads /status.
+    // ponytail: it never starts, stops or restarts a Metro, only reads /status.
     fn poll_metros(&mut self) {
         self.polling_metros = true;
         let ui = self.sh.ui.clone();
         self.sh.rt.spawn(async move { ui.send(UiEvent::Metros(find_metros().await)) });
     }
 
+    // A new Metro, not answered and not a session's already, is asked about;
+    // one that stopped isn't any more. The left panel's Metro states follow the poll.
     fn on_metros(&mut self, found: Vec<FoundMetro>) {
         self.polling_metros = false;
         self.next_metro = Instant::now() + METRO_POLL;
         let ask = should_ask(&self.metros_seen, &self.dismissed, &found);
-        self.metros_seen = found.iter().map(metro_key).collect();
+        let seen: HashSet<MetroKey> = found.iter().map(metro_key).collect();
+        let changed = seen != self.metros_seen;
+        self.metros_seen = seen;
         self.dismissed.retain(|k| self.metros_seen.contains(k));
-        if self.sessions.iter().next().is_none() {
-            return;
-        }
-        for m in ask {
-            // The window in front that shows a simulator and has nothing else open asks.
-            let free = self.main.iter_mut().chain(self.popouts.iter_mut()).filter(|v| v.can_prompt()).max_by_key(|v| v.last_active);
-            match free {
-                Some(v) => v.expo_prompt(m),
-                // No window to ask in: asked at a later poll.
-                None => _ = self.metros_seen.remove(&metro_key(&m)),
-            }
+        self.metro_asks.retain(|m| self.metros_seen.contains(&metro_key(m)));
+        let connected: HashSet<MetroKey> = self.sessions.iter().filter_map(|s| s.metro.as_ref()).map(|m| (m.port, m.root.clone())).collect();
+        self.metro_asks.extend(ask.into_iter().filter(|m| !connected.contains(&metro_key(m))));
+        if changed {
+            self.redraw_main();
         }
     }
 
-    // Nothing here runs it yet (Task 9): not asked about again while it runs.
-    fn on_expo(&mut self, _win: u32, metro: FoundMetro, _run: bool) {
+    fn on_metro_answer(&mut self, metro: FoundMetro, answer: MetroAnswer) {
+        // Answered: not asked about again until it restarts.
+        self.metro_asks.retain(|m| metro_key(m) != metro_key(&metro));
         self.dismissed.insert(metro_key(&metro));
+        match answer {
+            MetroAnswer::Connect(id) => self.connect_metro(id, metro),
+            MetroAnswer::New => {
+                let ns = self.new_session.get_or_insert_with(|| NewSession::new(&self.sh));
+                ns.metro = Some(metro);
+                self.refresh_macs();
+                self.update_main();
+            }
+            MetroAnswer::NotNow => self.redraw_main(),
+        }
+    }
+
+    // Session `id` gets `metro` and runs its project on its simulator. With a
+    // run already going, the Metro is only set (the next run uses it).
+    fn connect_metro(&mut self, id: SessionId, metro: FoundMetro) {
+        if self.sessions.get(id).and_then(|s| s.metro.as_ref()).is_some_and(|m| m.port != metro.port) {
+            self.release_port(id);
+        }
+        let Some(s) = self.sessions.get_mut(id) else { return };
+        s.metro = Some(Metro { port: metro.port, root: metro.root, mac_port: None });
+        if s.running {
+            s.push_output(RunLine::new(Style::Yellow, "! A run is already going; this Metro is used from the next run."));
+            return self.redraw_main();
+        }
+        self.start_run(id);
+    }
+
+    // `run ios` for session `id` on the runtime, its lines and end coming
+    // back as UiEvent::RunLine and RunDone.
+    fn start_run(&mut self, id: SessionId) {
+        let Some(s) = self.sessions.get_mut(id) else { return };
+        let Some(root) = s.metro.as_ref().map(|m| m.root.clone()) else { return };
+        s.running = true;
+        let (mac, opts) = run_options(s);
+        let ui = self.sh.ui.clone();
+        self.sh.rt.spawn(async move {
+            let lines = ui.clone();
+            let mut sink = move |line: RunLine| lines.send(UiEvent::RunLine { session: id, line });
+            let store = ConfigStore::from_env();
+            let result = match run_ios(&store, Some(&mac), &root, opts, &platform::AppHelpers, &mut sink).await {
+                Ok(Some(o)) => Ok(o.mac_port),
+                Ok(None) => Err("Lost the connection to the Mac.".to_string()),
+                Err(e) => {
+                    sink(RunLine::new(Style::Red, format!("✗ {e}")));
+                    for t in e.tail() {
+                        sink(RunLine::new(Style::Dim, t));
+                    }
+                    Err(e.to_string())
+                }
+            };
+            ui.send(UiEvent::RunDone { session: id, result });
+        });
+        self.redraw_main();
+    }
+
+    fn on_run_done(&mut self, id: SessionId, result: Result<Option<u16>, String>) {
+        let Some(s) = self.sessions.get_mut(id) else { return };
+        s.running = false;
+        match result {
+            Ok(mac_port) => {
+                if let Some(m) = s.metro.as_mut() {
+                    m.mac_port = mac_port;
+                }
+            }
+            Err(e) => s.toast(e, true),
+        }
+        self.redraw_main();
+    }
+
+    // Session `id`'s Metro port leaves its Mac's tunnel, unless another session there uses it.
+    fn release_port(&self, id: SessionId) {
+        let Some(s) = self.sessions.get(id) else { return };
+        if s.metro.as_ref().is_some_and(|m| !port_still_used(&self.sessions, &s.mac, m.port, id)) {
+            self.drop_port(s);
+        }
+    }
+
+    // ponytail: a run still going when its session stops can add the port back;
+    // `iosway tunnel stop` clears it.
+    fn drop_port(&self, s: &Session) {
+        let Some(m) = &s.metro else { return };
+        let Some(agent_id) = self.sh.conns.get(&s.mac).and_then(|c| c.cfg.agent_id.clone()).filter(|id| !id.is_empty()) else { return };
+        if let Err(e) = tunnel_files::remove_port(&ConfigStore::from_env(), &agent_id, m.port) {
+            eprintln!("iosway-agent: couldn't remove Metro port {} from the tunnel: {e}", m.port);
+        }
     }
 
     // A Mac paired again (a new address or token) or unpaired in a terminal:
@@ -1169,6 +1298,15 @@ impl App {
                     s.on_pasteboard(text, copied);
                 }
             }
+            UiEvent::RunLine { session, line } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.push_output(line);
+                    if self.main_shows() == Some(session) {
+                        self.redraw_main();
+                    }
+                }
+            }
+            UiEvent::RunDone { session, result } => self.on_run_done(session, result),
             UiEvent::Request(req) => self.on_request(req),
         }
     }
@@ -1203,7 +1341,8 @@ impl App {
     // Debug builds: the app's own script steps (the main window's buttons and
     // questions, by name): new, tab N (from 1), stop, popout (the selected
     // tab), pick [NAME] (in the simulator picker; the default without a
-    // name), closepop back|close|cancel (the first pop-out), quit yes|no.
+    // name), closepop back|close|cancel (the first pop-out), quit yes|no,
+    // metro connect [N]|new|no (the Metro popup: tab N, else the preselected one).
     // False for a step the main window takes (viewer.rs View::script).
     #[cfg(debug_assertions)]
     fn app_step(&mut self, step: &str) -> bool {
@@ -1248,6 +1387,21 @@ impl App {
                 Out::PopOutClose { win, answer }
             }
             (Some("quit"), a) => Out::Quit(a == Some("yes")),
+            (Some("metro"), a) => {
+                let Some(metro) = self.metro_asks.first().cloned() else { return no("no Metro popup") };
+                let answer = match a {
+                    Some("new") => MetroAnswer::New,
+                    Some("connect") => {
+                        let tab = w.get(2).and_then(|n| n.parse::<usize>().ok()).and_then(|n| self.sessions.iter().nth(n.wrapping_sub(1))).map(|s| s.id);
+                        match tab.or_else(|| app_ui::preselect(&self.main_parts().0)) {
+                            Some(id) => MetroAnswer::Connect(id),
+                            None => return no("no session to connect the Metro to"),
+                        }
+                    }
+                    _ => MetroAnswer::NotNow,
+                };
+                Out::Metro { metro, answer }
+            }
             _ => return false,
         };
         self.sh.out(out);
@@ -1304,6 +1458,57 @@ mod tests {
         assert_eq!(request_target(&sessions, "mac-a", "X"), Target::Select(id));
         assert_eq!(request_target(&sessions, "mac-b", "X"), Target::Start);
         assert_eq!(request_target(&sessions, "mac-a", "Y"), Target::Start);
+    }
+
+    const MAC_A: &str = "mac-a";
+    const MAC_B: &str = "mac-b";
+
+    fn session_with(sessions: &mut Sessions, mac: &str, udid: &str, metro: Option<Metro>) -> SessionId {
+        let d = crate::core::net::Device { udid: udid.into(), name: "iPhone 17".into(), state: "Booted".into(), runtime: "iOS 26.0".into(), rank: 0 };
+        let id = sessions.next_id();
+        let mut s = Session::new(id, mac.into(), &d, "balanced".into());
+        s.metro = metro;
+        sessions.add(s);
+        id
+    }
+
+    fn metro(port: u16, root: &str) -> Metro {
+        Metro { port, root: root.into(), mac_port: None }
+    }
+
+    #[test]
+    fn run_options_use_the_sessions_simulator_and_metro_port() {
+        let mut sessions = Sessions::default();
+        let id = session_with(&mut sessions, MAC_B, "UDID-2", Some(metro(8082, "/p/app")));
+        let (mac, o) = run_options(sessions.get(id).unwrap());
+        assert_eq!(mac, MAC_B);
+        assert_eq!(o, IosOptions { device: Some("UDID-2".into()), metro_port: 8082, ..Default::default() });
+    }
+
+    #[test]
+    fn metro_state_follows_the_last_poll() {
+        let m = Metro { port: 8081, root: "/p/app".into(), mac_port: Some(18081) };
+        let poll = HashSet::from([(8081, PathBuf::from("/p/app"))]);
+        assert_eq!(metro_state(Some(&m), &poll), MetroState::Running { port: 8081, mac_port: Some(18081) });
+        assert_eq!(metro_state(Some(&m), &HashSet::new()), MetroState::Stopped { port: 8081 });
+        // Another project on that port isn't this session's Metro.
+        assert_eq!(metro_state(Some(&m), &HashSet::from([(8081, PathBuf::from("/p/other"))])), MetroState::Stopped { port: 8081 });
+        assert_eq!(metro_state(None, &poll), MetroState::None);
+    }
+
+    #[test]
+    fn a_port_another_session_uses_stays() {
+        let mut sessions = Sessions::default();
+        let s1 = session_with(&mut sessions, MAC_A, "X", Some(metro(8081, "/p/app")));
+        let s2 = session_with(&mut sessions, MAC_A, "Y", Some(metro(8081, "/p/app")));
+        let s3 = session_with(&mut sessions, MAC_B, "X", Some(metro(8082, "/p/two")));
+        assert!(port_still_used(&sessions, MAC_A, 8081, s1));
+        assert!(port_still_used(&sessions, MAC_A, 8081, s2));
+        // Mac B's :8082 doesn't count for Mac A, nor its own session for itself.
+        assert!(!port_still_used(&sessions, MAC_A, 8082, s1));
+        assert!(!port_still_used(&sessions, MAC_B, 8082, s3));
+        let s4 = session_with(&mut sessions, MAC_B, "Y", Some(metro(8081, "/p/app")));
+        assert!(!port_still_used(&sessions, MAC_B, 8081, s4));
     }
 
     #[test]

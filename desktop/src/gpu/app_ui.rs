@@ -15,7 +15,6 @@ use crate::core::SessionId;
 pub enum MetroState {
     None,
     Running { port: u16, mac_port: Option<u16> },
-    #[allow(dead_code)] // plan 2 Task 9 (metro_state)
     Stopped { port: u16 },
 }
 
@@ -45,7 +44,6 @@ pub enum SimPick {
     Cancel,
 }
 
-#[allow(dead_code)] // plan 2 Task 9 shows the Metro popup
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetroAnswer {
     Connect(SessionId),
@@ -243,7 +241,6 @@ pub fn pick_simulator(ctx: &Context, mac: &str, items: &[MenuItem], default: Opt
 }
 
 /// "Metro started for <project> on :<port>." "Connect it to:" [each session's tab] [New session]; Escape/outside: NotNow.
-#[allow(dead_code)] // plan 2 Task 9
 pub fn metro_popup(ctx: &Context, project: &str, port: u16, rows: &[SessionRow], pre: Option<SessionId>) -> Option<MetroAnswer> {
     modal(ctx, "metro-popup", MetroAnswer::NotNow, |ui| {
         let mut answer = None;
@@ -273,7 +270,6 @@ pub fn metro_popup(ctx: &Context, project: &str, port: u16, rows: &[SessionRow],
 }
 
 /// The only session without a running Metro, if exactly one.
-#[allow(dead_code)] // plan 2 Task 9
 pub fn preselect(rows: &[SessionRow]) -> Option<SessionId> {
     let mut free = rows.iter().filter(|r| !matches!(r.metro, MetroState::Running { .. }));
     match (free.next(), free.next()) {

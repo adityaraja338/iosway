@@ -9,7 +9,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -46,6 +46,8 @@ pub struct MainUi<'a> {
     // The simulator picker, once the new session's Mac lists its simulators.
     pub pick: Option<Pick>,
     pub quitting: bool,
+    // The Metro to ask about (shown when no other question is open).
+    pub metro: Option<iosway_core::metro::FoundMetro>,
 }
 
 pub struct Pick {
@@ -81,9 +83,6 @@ pub struct View {
     on_video: bool,
     mods: Mods,
     egui: egui_winit::State,
-    pub last_active: SystemTime,
-    // A Metro this window asks about ("Expo is running for …").
-    expo: Option<iosway_core::metro::FoundMetro>,
 }
 
 const TOOLTIP_AFTER: Duration = Duration::from_millis(600);
@@ -119,8 +118,6 @@ impl View {
             on_video: false,
             mods: Mods::default(),
             egui,
-            last_active: SystemTime::now(),
-            expo: None,
         };
         #[cfg(windows)]
         platform::title_bar(&v.window, v.theme.bar, v.theme.text);
@@ -291,7 +288,6 @@ impl View {
     }
 
     pub fn bring_to_front(&mut self) {
-        self.last_active = SystemTime::now();
         self.window.set_minimized(false);
         self.window.focus_window();
     }
@@ -393,16 +389,16 @@ impl View {
     }
 
     // One egui frame. The main window: its panels, the home screen while a
-    // new session is set up, and its questions; a pop-out: the close question.
-    // Either: the Expo prompt if open. The main window's central part (physical pixels).
+    // new session is set up, and its questions (the Metro popup among them); a
+    // pop-out: the close question. The main window's central part (physical pixels).
     fn run_egui(&mut self, sh: &Shared, device: &str, output: &[iosway_core::run_ios::RunLine], mut main: Option<&mut MainUi>) -> (EguiFrame, Option<RectF>) {
         let ctx = self.egui.egui_ctx().clone();
         if let Some(m) = &main {
-            self.modal = m.quitting || m.pick.is_some();
+            self.modal = m.quitting || m.pick.is_some() || m.metro.is_some();
         }
         let was_open = self.popup();
         let input = self.egui.take_egui_input(&self.window);
-        let (mut central, mut expo, mut closing) = (None, None, None);
+        let (mut central, mut closing) = (None, None);
         let empty = iosway_core::macs::MacList { paired: Vec::new(), nearby: Vec::new(), before: Vec::new() };
         let out = ctx.run_pass(input, |ctx| {
             if let Some(m) = main.as_deref_mut() {
@@ -427,18 +423,15 @@ impl View {
                         sh.out(Out::Quit(q));
                     }
                 }
+                if let Some(f) = &m.metro {
+                    if let Some(answer) = app_ui::metro_popup(ctx, &super::project_name(&f.root), f.port, &m.rows, app_ui::preselect(&m.rows)) {
+                        sh.out(Out::Metro { metro: f.clone(), answer });
+                    }
+                }
             } else if self.closing {
                 closing = app_ui::popout_close(ctx, device);
             }
-            if let Some(m) = self.expo.as_ref().filter(|_| !self.modal && !self.closing && self.shows.is_some()) {
-                expo = ui::expo_prompt(ctx, &m.root, device);
-            }
         });
-        if let Some(run) = expo {
-            if let Some(metro) = self.expo.take() {
-                sh.out(Out::Expo { win: self.id, metro, run });
-            }
-        }
         if let Some(answer) = closing {
             self.closing = false;
             sh.out(Out::PopOutClose { win: self.id, answer });
@@ -462,16 +455,6 @@ impl View {
     pub fn resized(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
         gpu.resize(&mut self.surface, size.width, size.height);
         self.relayout();
-        self.redraw();
-    }
-
-    // Free to ask about a Metro: it shows a simulator and nothing else is open.
-    pub fn can_prompt(&self) -> bool {
-        self.session().is_some() && !self.popup()
-    }
-
-    pub fn expo_prompt(&mut self, m: iosway_core::metro::FoundMetro) {
-        self.expo = Some(m);
         self.redraw();
     }
 
@@ -556,10 +539,7 @@ impl View {
                 self.redraw();
             }
             WindowEvent::ThemeChanged(_) => self.apply_theme(),
-            WindowEvent::Focused(true) => {
-                self.last_active = SystemTime::now();
-                sh.out(Out::Activated);
-            }
+            WindowEvent::Focused(true) => sh.out(Out::Activated),
             WindowEvent::Focused(false) => {
                 // Leaving for another app: bring along anything copied in iOS.
                 if let Some(s) = &sess {
@@ -599,7 +579,7 @@ impl View {
 
     // The home screen or a question is up: pointer and keys are egui's.
     fn popup(&self) -> bool {
-        self.session().is_none() || self.expo.is_some() || self.modal || self.closing
+        self.session().is_none() || self.modal || self.closing
     }
 
     // egui draws something: the main window's panels always, a pop-out only a question.
@@ -690,8 +670,8 @@ impl View {
     // window's top left), for checking the window where nothing can click it.
     // Steps: move X Y, down, up, tap X Y, type TEXT, key HID [cmd] [shift]
     // [alt]; home screen: open NAME (a paired Mac), pair HOST PORT (the code
-    // box for that address), code DIGITS (typed into the code box); expo
-    // run|no (the Expo prompt). The app's own steps are in gpu/mod.rs
+    // box for that address), code DIGITS (typed into the code box). The
+    // app's own steps (the Metro popup's among them) are in gpu/mod.rs
     // (app_step). A frame is drawn after each step and between tap's move,
     // press and release: egui judges a press by the pointer and layers of the
     // frame before (a prompt just answered still takes the next press until a
@@ -728,10 +708,6 @@ impl View {
                 }
             }
             Some("code") => self.egui.egui_input_mut().events.push(egui::Event::Text(w[1..].concat())),
-            Some("expo") => match self.expo.take() {
-                Some(metro) => sh.out(Out::Expo { win: self.id, metro, run: w.get(1) == Some(&"run") }),
-                None => eprintln!("iosway-agent: script: no Expo prompt in this window"),
-            },
             Some("type") | Some("key") if sess.is_none() => eprintln!("iosway-agent: script: no simulator in this window"),
             Some("type") => self.feed(sh, sess.as_deref_mut().unwrap(), InputEvent::Text(w[1..].join(" "))),
             Some("key") => {

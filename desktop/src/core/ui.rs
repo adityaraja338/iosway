@@ -15,7 +15,7 @@ pub enum UiEvent {
     Macs(iosway_core::macs::MacList),
     // A pairing from New session's home screen finished.
     Paired { result: Result<(), iosway_core::Error> },
-    // Metros found by the poll (gpu/mod.rs, while a window shows a Mac).
+    // Metros found by the poll (gpu/mod.rs, always while the app runs).
     Metros(Vec<iosway_core::metro::FoundMetro>),
     // Live and fallback streams are told apart by their generation, unique per process.
     Live { gen: u64, ev: LiveEvent },
@@ -28,6 +28,10 @@ pub enum UiEvent {
     // The simulator's pasteboard, read for a session, to go on this computer's clipboard.
     // `copied`: read because the user just copied in a window showing it.
     Pasteboard { session: SessionId, text: String, copied: bool },
+    // A line of a session's run (gpu/mod.rs start_run), for its output panel.
+    RunLine { session: SessionId, line: iosway_core::run_ios::RunLine },
+    // A session's run ended: the Metro's Mac port (when tunneled), or why it couldn't run.
+    RunDone { session: SessionId, result: Result<Option<u16>, String> },
     // A later launch (`iosway view`) handed its request to this process.
     Request(super::Request),
 }

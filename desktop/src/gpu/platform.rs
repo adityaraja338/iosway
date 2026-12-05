@@ -111,10 +111,9 @@ pub fn error_box(msg: &str) {
 }
 
 // Starts `exe` with `args` on its own, with no stdio, and doesn't wait; its pid.
-// (Windows doesn't use it yet: its exe is detached already. The tunnel helper will.)
-// Unix: its own session (setsid), so closing the terminal doesn't take it along.
+// Unix: its own session (setsid), so closing the terminal doesn't take it along,
+// and reaped when it exits, so `pid_alive` doesn't see a zombie.
 // Windows: no console and its own process group.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn spawn_detached(exe: &std::path::Path, args: &[&str], cwd: Option<&std::path::Path>) -> std::io::Result<u32> {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(exe);
@@ -144,7 +143,64 @@ pub fn spawn_detached(exe: &std::path::Path, args: &[&str], cwd: Option<&std::pa
         use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
         cmd.creation_flags((DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).0);
     }
-    cmd.spawn().map(|c| c.id())
+    let child = cmd.spawn()?;
+    let pid = child.id();
+    #[cfg(unix)]
+    std::thread::spawn(move || {
+        let mut child = child;
+        child.wait()
+    });
+    Ok(pid)
+}
+
+// Whether process `pid` is running (the tunnel helper's lock and pid file).
+#[cfg(unix)]
+pub fn pid_alive(pid: u32) -> bool {
+    use std::process::{Command, Stdio};
+    pid != 0 && Command::new("kill").args(["-0", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: the handle is checked and closed here.
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code).is_ok();
+        let _ = CloseHandle(h);
+        ok && code == STILL_ACTIVE.0 as u32
+    }
+}
+
+// The iosway CLI next to this exe (the installers put both in one folder; a
+// dev build needs both built). The app runs its tunnel helper.
+pub fn cli_exe() -> Result<std::path::PathBuf, String> {
+    let me = std::env::current_exe().map_err(|e| format!("Couldn't find the iosway app's own path: {e}"))?;
+    let cli = me.with_file_name(if cfg!(windows) { "iosway.exe" } else { "iosway" });
+    match cli.is_file() {
+        true => Ok(cli),
+        false => Err(format!("The iosway command isn't next to the app: {} is missing.", cli.display())),
+    }
+}
+
+// The tunnel helper for a session's Metro: `iosway tunnel serve --mac <id>`,
+// the same helper `iosway run ios` starts, so the two never replace each other's tunnel.
+pub struct AppHelpers;
+
+impl iosway_core::tunnel_files::HelperProcess for AppHelpers {
+    fn alive(&self, pid: u32) -> bool {
+        pid_alive(pid)
+    }
+
+    fn spawn(&self, store: &iosway_core::ConfigStore, agent_id: &str) -> std::io::Result<u32> {
+        let exe = cli_exe().map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, e))?;
+        spawn_detached(&exe, &["tunnel", "serve", "--mac", agent_id], Some(store.dir()))
+    }
 }
 
 #[cfg(windows)]
@@ -290,3 +346,22 @@ mod win32 {
 pub const SHORTCUT: (&str, &str) = ("⌘", "⇧");
 #[cfg(not(target_os = "macos"))]
 pub const SHORTCUT: (&str, &str) = ("Ctrl+", "Shift+");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_process_is_alive() {
+        assert!(pid_alive(std::process::id()));
+        assert!(!pid_alive(0));
+    }
+
+    #[test]
+    fn cli_exe_is_next_to_the_app() {
+        // Test binaries sit in target/<profile>/deps, where no iosway exe is.
+        let want = std::env::current_exe().unwrap().with_file_name(if cfg!(windows) { "iosway.exe" } else { "iosway" });
+        let err = cli_exe().unwrap_err();
+        assert!(err.contains(&want.display().to_string()), "{err}");
+    }
+}

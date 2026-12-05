@@ -76,18 +76,10 @@ pub fn dialog(ctx: &Context, id: &str, title: &str, detail: &str, buttons: &[&st
     picked.or_else(|| r.should_close().then_some(dismiss))
 }
 
-// Expo's Metro is running for `root`: it says how to run it, with OK (Some(false)).
-// ponytail: Run on `device` comes back with the app's own runs (plan 2, Task 9).
-pub fn expo_prompt(ctx: &Context, root: &std::path::Path, _device: &str) -> Option<bool> {
-    let name = root.file_name().map(|n| n.to_string_lossy()).unwrap_or_else(|| root.to_string_lossy());
-    let title = format!("Expo is running for {name}.");
-    dialog(ctx, "expo", &title, &format!("Run it with iosway run ios in {}.", root.display()), &["OK"], 0).map(|_| false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{pos2, vec2, Event, Modifiers, PointerButton, RawInput, Rect};
+    use egui::{pos2, vec2, Event, RawInput, Rect};
 
     // One frame with `events`; its shapes (the textures are dropped, there's no GPU here).
     fn frame(ctx: &Context, events: Vec<Event>, ui: impl FnMut(&Context)) -> Vec<egui::epaint::ClippedShape> {
@@ -104,33 +96,5 @@ mod tests {
             frame(&ctx, vec![Event::PointerMoved(pos2(200.0, 400.0))], |_| {});
         }
         assert!(!ctx.egui_wants_pointer_input());
-    }
-
-    // Draws `f` for two frames (areas are sized on the first), then clicks `label`; what `f` returned on the click.
-    fn click<T>(label: &str, mut f: impl FnMut(&Context) -> Option<T>) -> Option<T> {
-        let ctx = Context::default();
-        let mut shapes = Vec::new();
-        for _ in 0..2 {
-            shapes = frame(&ctx, vec![], |ctx| assert!(f(ctx).is_none()));
-        }
-        let at = shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.rect.center().to_vec2()),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("no {label:?} on screen"));
-        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        let mut got = None;
-        for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)]] {
-            frame(&ctx, events, |ctx| got = got.take().or(f(ctx)));
-        }
-        got
-    }
-
-    #[test]
-    fn expo_prompt_says_how_to_run() {
-        let root = std::path::Path::new("/Users/me/my-app");
-        assert_eq!(click("OK", |ctx| expo_prompt(ctx, root, "iPhone 17")), Some(false));
     }
 }

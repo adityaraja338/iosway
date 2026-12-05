@@ -37,8 +37,7 @@ pub enum Dot {
     Err,
 }
 
-// The Metro connected to a session (plan 2 Task 9 connects one).
-#[allow(dead_code)]
+// The Metro connected to a session (the Metro popup's Connect).
 pub struct Metro {
     pub port: u16,
     pub root: PathBuf,
@@ -53,10 +52,9 @@ pub struct Session {
     pub udid: String,
     pub name: String,
     pub runtime: String,
-    #[allow(dead_code)] // plan 2 Task 9
     pub metro: Option<Metro>,
     pub output: VecDeque<RunLine>,
-    #[allow(dead_code)] // plan 2 Task 9
+    // A run (gpu/mod.rs start_run) is going.
     pub running: bool,
     quality: String,
     // The stream's generation: events and frames of an older stream are dropped.
@@ -177,7 +175,6 @@ impl Session {
         self.watchers.lock().unwrap().clear();
     }
 
-    #[allow(dead_code)] // plan 2 Task 9's runs
     pub fn push_output(&mut self, line: RunLine) {
         if self.output.len() >= OUTPUT_LINES {
             self.output.pop_front();
