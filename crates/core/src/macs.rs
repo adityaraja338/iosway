@@ -9,6 +9,16 @@ use crate::client::Client;
 use crate::config::{key, Config, ConfigStore};
 use crate::discovery::{browse, FoundMac, DEFAULT_TIMEOUT, HEALTH_TIMEOUT};
 
+/// A host ID as a person reads it out: "740078558" → "740 078 558".
+pub fn format_host_id(id: &str) -> String {
+    let chars: Vec<char> = id.chars().collect();
+    chars
+        .chunks(3)
+        .map(|c| c.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The three groups, each sorted by name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MacList {
@@ -132,6 +142,11 @@ mod tests {
 
     fn hosts(rows: &[MacRow]) -> Vec<&str> {
         rows.iter().map(|r| r.cfg.host.as_str()).collect()
+    }
+
+    #[test]
+    fn host_id_in_groups_of_three() {
+        assert_eq!(format_host_id("740078558"), "740 078 558");
     }
 
     #[test]

@@ -45,6 +45,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use iosway_core::macs::format_host_id;
 use iosway_core::sync::project_id;
 use serde_json::Value;
 
@@ -515,10 +516,10 @@ impl TestAgent {
             .keep();
         let home = tmp.join("home");
         fs::create_dir_all(&home).unwrap();
-        if name != "Test Mac" {
-            let state = serde_json::json!({ "computerName": name });
-            fs::write(tmp.join("fake-state.json"), state.to_string()).unwrap();
-        }
+        // Each test Mac has its own hardware UUID (fake ioreg), so its own host ID.
+        let uuid = tmp.file_name().unwrap().to_string_lossy().into_owned();
+        let state = serde_json::json!({ "computerName": name, "platformUUID": uuid });
+        fs::write(tmp.join("fake-state.json"), state.to_string()).unwrap();
         let mut cmd = agent_command(repo, &tmp, &["serve", "--port", "0"]);
         let offset = match env.iter().find(|(k, _)| *k == "IOSWAY_TUNNEL_PORT_OFFSET") {
             Some((_, v)) => v.parse().unwrap(),
@@ -563,6 +564,14 @@ impl TestAgent {
             thread::sleep(Duration::from_millis(50));
         }
         agent
+    }
+
+    /// The host ID (`agentId` in /health).
+    fn agent_id(&self) -> String {
+        let res = http_get(self.port, "/health").unwrap();
+        let (_, body) = res.split_once("\r\n\r\n").unwrap();
+        let health: Value = serde_json::from_str(body).unwrap();
+        health["agentId"].as_str().unwrap().to_string()
     }
 
     /// Runs the agent's CLI (`iosway-host <args>`) against this agent.
@@ -2325,12 +2334,11 @@ fn m3_code_pairing_through_discovery() {
     assert!(lines[3].starts_with("  macOS "), "{}", out.stdout);
     assert!(lines[4].starts_with("  Saved to "), "{}", out.stdout);
 
-    let agent_json = read_json(&w.tmp().join("agent").join("agent.json"));
     let cfg = current_mac(&pc);
     assert_eq!(cfg["host"], "127.0.0.1");
     assert_eq!(cfg["port"], w.agent.port);
     assert_eq!(cfg["tokenKind"], "pc", "{cfg}");
-    assert_eq!(cfg["agentId"], agent_json["agentId"], "{cfg}");
+    assert_eq!(cfg["agentId"], w.agent.agent_id(), "{cfg}");
     assert_eq!(cfg["macName"], "Test Mac");
     let token = cfg["token"].as_str().unwrap();
     // clients.json keeps the token's hash, never the token.
@@ -2921,8 +2929,11 @@ fn macs_lists_current_first() {
     assert_eq!(
         strip_ansi(&out.stdout),
         format!(
-            "● Mac mini  127.0.0.1:{}\n○ Studio    127.0.0.1:{}\n",
-            mini.agent.port, studio.agent.port
+            "● Mac mini  {}  127.0.0.1:{}\n○ Studio    {}  127.0.0.1:{}\n",
+            format_host_id(&mini.agent.agent_id()),
+            mini.agent.port,
+            format_host_id(&studio.agent.agent_id()),
+            studio.agent.port
         )
     );
 }

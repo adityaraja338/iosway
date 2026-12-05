@@ -238,8 +238,8 @@ test('with serve running: pair, status, and a second serve', async (t) => {
   assert.equal(pairJson.attemptsLeft, 3);
   assert.equal(pairJson.port, agent.port);
   assert.ok(Array.isArray(pairJson.addresses));
-  const cfg = JSON.parse(fs.readFileSync(path.join(agent.env.IOSWAY_HOME, 'agent.json'), 'utf8'));
-  assert.equal(pairJson.agentId, cfg.agentId);
+  assert.equal(pairJson.agentId, JSON.parse((await get(agent.port, '/health')).body).agentId);
+  assert.match(pairJson.agentId, /^\d{9}$/);
   assert.ok(pairJson.macName);
   assert.ok(Math.abs(Date.parse(pairJson.expiresAt) - Date.now() - 120000) < 10000, 'about 2 minutes');
   assert.equal(JSON.parse((await get(agent.port, '/health')).body).pairing, true);
@@ -251,12 +251,14 @@ test('with serve running: pair, status, and a second serve', async (t) => {
   assert.equal(out.running, true);
   assert.equal(out.pid, agent.child.pid);
   assert.equal(out.port, agent.port);
+  assert.equal(out.agentId, pairJson.agentId);
   assert.equal(out.manager, 'foreground');
   assert.equal(out.version.running, VERSION);
   assert.equal(out.pairedPC.name, 'TEST-PC');
   assert.equal(out.pcs, 1);
   const text = agent.run('status');
   assert.equal(text.status, 0);
+  assert.match(text.stdout, new RegExp(`ID: {12}${pairJson.agentId.replace(/(.{3})(?=.)/g, '$1 ')}\n`));
   assert.match(text.stdout, /Active PC: {5}TEST-PC\n/);
   assert.match(text.stdout, /Paired PCs: {4}1 \(iosway-host pcs\)/);
   assert.match(text.stdout, /Bonjour: {7}\S/);

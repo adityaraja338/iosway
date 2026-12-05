@@ -26,7 +26,7 @@ import * as sim from './sim.js';
 import { watchStalls } from './stalls.js';
 import * as tunnel from './tunnel.js';
 import * as ui from './ui.js';
-import { agentHome, loadAgentConfig, loadState, macName, macNameNow, projectPaths, saveState } from './state.js';
+import { agentHome, hostId, loadAgentConfig, loadState, macName, macNameNow, projectPaths, saveState } from './state.js';
 
 let busy = null; // one sync or build at a time; the Mac mini has enough to do
 let runStep = null; // the run's current step, for the stall log
@@ -74,7 +74,7 @@ function claim(label) {
 }
 
 // GET /info. `req` and `client` give the M3 fields that depend on the caller.
-async function info(req, client, cfg) {
+async function info(req, client, agentId) {
   const developerDir = await findDeveloperDir();
   const local = String(req.socket.localAddress || '').replace(/^::ffff:/, '');
   let wake = null;
@@ -96,7 +96,7 @@ async function info(req, client, cfg) {
     freeMemoryGB: Number((os.freemem() / 1e9).toFixed(1)),
     freeDiskGB: await freeDiskGB(),
     awake: awake.awakeStatus(),
-    agentId: cfg.agentId,
+    agentId,
     macName: macNameNow(),
     pcs: clients.list().length,
     wake,
@@ -402,8 +402,11 @@ async function screenStatus(query) {
 // The protocol this request's client and the agent agree on (plan 2.1).
 const protocolOf = (req) => negotiateProtocol(req.headers[PROTOCOL_HEADER]);
 
-export function startAgent({ port } = {}) {
+// Resolves once the server is created (listening follows); rejects when the
+// host ID can't be read.
+export async function startAgent({ port } = {}) {
   const cfg = loadAgentConfig();
+  const agentId = await hostId();
   clients.startServing();
   macName(); // asked once at start, so /health soon has it
   const listenPort = Number(port || process.env.IOSWAY_PORT || cfg.port);
@@ -417,7 +420,7 @@ export function startAgent({ port } = {}) {
       if (route === 'GET /health') {
         return sendJson(res, 200, {
           ok: true, name: 'iosway-host', version: VERSION, protocol: protocolOf(req),
-          protocolMin: MIN_CLIENT_PROTOCOL, protocolMax: PROTOCOL, agentId: cfg.agentId, macName: macNameNow(),
+          protocolMin: MIN_CLIENT_PROTOCOL, protocolMax: PROTOCOL, agentId, macName: macNameNow(),
           pairing: pairing.status().open, platform: process.platform, features: ['doctor'],
         });
       }
@@ -432,7 +435,7 @@ export function startAgent({ port } = {}) {
         const body = await readJson(req, 64 * 1024);
         const paired = pairing.tryCode(client, body.code, body.force === true);
         return sendJson(res, 200, {
-          ok: true, token: paired.token, agentId: cfg.agentId, macName: macNameNow(),
+          ok: true, token: paired.token, agentId, macName: macNameNow(),
           previous: paired.previous, active: true,
         });
       }
@@ -449,7 +452,7 @@ export function startAgent({ port } = {}) {
       }
       if (route === 'POST /token/rotate') {
         const { token, issuedAt } = clients.rotate(client);
-        return sendJson(res, 200, { token, agentId: cfg.agentId, macName: macNameNow(), issuedAt });
+        return sendJson(res, 200, { token, agentId, macName: macNameNow(), issuedAt });
       }
       // 8. Admission: the active PC, or a switch to this one.
       clients.admit(client);
@@ -457,7 +460,7 @@ export function startAgent({ port } = {}) {
       clients.track(req.socket, client.id, via);
 
       switch (route) {
-        case 'GET /info': return sendJson(res, 200, await info(req, client, cfg));
+        case 'GET /info': return sendJson(res, 200, await info(req, client, agentId));
         case 'GET /doctor': return sendJson(res, 200, { checks: (await runChecks({ scope: 'doctor' })).map(publicResult) });
         case 'GET /devices': return sendJson(res, 200, { devices: await sim.listDevices({ all: url.searchParams.has('all') }) });
         case 'GET /probe': {
@@ -619,7 +622,7 @@ export function startAgent({ port } = {}) {
     console.log(`Data folder: ${agentHome}`);
     if (process.platform !== 'darwin') console.log(color.yellow('Warning: not running on macOS, so builds and simulators will fail.'));
     console.log(`\nPair a PC: run ${color.cyan('iosway-host pair')} on this Mac, then ${color.cyan('iosway pair')} on the PC.`);
-    macName().then((name) => bonjour.start({ port: boundPort, agentId: cfg.agentId, macName: name }));
+    macName().then((name) => bonjour.start({ port: boundPort, agentId, macName: name }));
   });
   const stopWatching = watchStalls({ during: () => (runStep ? `run step "${runStep}"` : '') });
   server.on('close', stopWatching);

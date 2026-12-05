@@ -31,9 +31,10 @@ async function session(cfg) {
   return { ws, closed };
 }
 
-test('a fresh install has an agent id and an admin token', () => {
+test('a fresh install has an admin token; the agent id is the 9-digit host ID, not in agent.json', () => {
   const cfg = agent.agentJson();
-  assert.match(cfg.agentId, /^[A-Za-z0-9_-]{22}$/);
+  assert.equal(cfg.agentId, undefined);
+  assert.match(agent.agentId, /^\d{9}$/);
   assert.match(cfg.adminToken, /^[A-Za-z0-9_-]{32}$/);
   assert.equal(cfg.bonjour, true);
 });

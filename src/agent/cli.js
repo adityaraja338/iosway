@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { DEFAULT_PORT, VERSION, color } from '../common.js';
 import { AGENT_LABEL, LOG_FILE, isMac } from './paths.js';
 import { agentHealth, agentPort, clearStatus, isAgentHealth, pidAlive, readStatus, watchForUpgrade, writeStatus } from './runtime.js';
-import { loadAgentConfig, readAgentConfigSafe } from './state.js';
+import { formatHostId, loadAgentConfig, readAgentConfigSafe } from './state.js';
 
 // Exit codes (sysexits where one fits).
 const USAGE = 64;
@@ -486,6 +486,7 @@ async function statusCmd(args) {
     running,
     version: { running: health?.version || null, installed: VERSION },
     port,
+    agentId: running ? health.agentId ?? null : null,
     pid: running ? alive?.pid ?? null : null,
     startedAt: running ? startedAt : null,
     uptimeSeconds,
@@ -513,6 +514,7 @@ async function statusCmd(args) {
   }
   const rows = [
     ['Version', running && out.version.running !== VERSION ? `${out.version.running} running, ${VERSION} installed (restart the host to update)` : VERSION],
+    running && out.agentId && ['ID', formatHostId(out.agentId)],
     running && ['Pid', out.pid ?? 'unknown'],
     running && ['Uptime', formatUptime(uptimeSeconds) ?? 'unknown'],
     running && ['Started by', out.manager],

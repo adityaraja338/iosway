@@ -48,6 +48,7 @@ export const DEFAULT_STATE = {
   defaults: {}, // other `defaults write` values: { domain: { key: value } }
   missing: [], // fakes that act as not installed
   delay: {}, // fake name -> ms it waits before doing anything (a slow build, say)
+  platformUUID: '00000000-1111-2222-3333-444444444444', // ioreg's IOPlatformUUID; null: none
   logStreamExits: false, // simctl spawn log stream: exit after its lines instead of running on
 };
 

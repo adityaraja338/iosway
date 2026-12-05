@@ -39,7 +39,7 @@ export async function startTestAgent({ env = {} } = {}) {
   fs.mkdirSync(path.join(tmp, 'agent'), { recursive: true });
 
   const { startAgent } = await import('../../src/agent/server.js');
-  const server = startAgent({ port: '0' });
+  const server = await startAgent({ port: '0' });
   if (!server.listening) await once(server, 'listening');
   const { port } = server.address();
   // The agent asks scutil for the Mac's name and then starts dns-sd in the
@@ -55,7 +55,9 @@ export async function startTestAgent({ env = {} } = {}) {
   }
   fs.writeFileSync(fakeLog, '');
   const agentJson = () => JSON.parse(fs.readFileSync(path.join(tmp, 'agent', 'agent.json'), 'utf8'));
-  const { adminToken, agentId } = agentJson();
+  const { adminToken } = agentJson();
+  const { hostId } = await import('../../src/agent/state.js');
+  const agentId = await hostId();
   const client = await clientModules();
   const adminHeaders = { authorization: `Bearer ${adminToken}` };
 

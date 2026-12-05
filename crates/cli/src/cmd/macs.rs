@@ -1,9 +1,11 @@
 //! `iosway macs`: the paired Macs, the current one first (●, the others ○),
-//! as "● {macName}  {host}:{port}"; none → "No Macs paired yet. Run iosway
-//! pair.". `iosway macs use <name>` makes one current ("Now using {macName}.");
-//! a name that matches none or several is an error (exit 1).
+//! as "● {macName}  {host ID}  {host}:{port}" (the ID in groups of three);
+//! none → "No Macs paired yet. Run iosway pair.". `iosway macs use <name>`
+//! makes one current ("Now using {macName}."); a name that matches none or
+//! several is an error (exit 1).
 
 use iosway_core::config::key;
+use iosway_core::macs::format_host_id;
 use iosway_core::{Config, ConfigStore, Error, Result};
 
 use crate::args;
@@ -59,7 +61,14 @@ fn lines(macs: &[Config], current: Option<&str>) -> Vec<String> {
         .into_iter()
         .map(|m| {
             let mark = if is_current(m) { "●" } else { "○" };
-            format!("{mark} {}  {}:{}", out::pad_end(name(m), w), m.host, m.port)
+            let id = format_host_id(m.agent_id.as_deref().unwrap_or_default());
+            format!(
+                "{mark} {}  {:<11}  {}:{}",
+                out::pad_end(name(m), w),
+                id,
+                m.host,
+                m.port
+            )
         })
         .collect()
 }
@@ -77,14 +86,14 @@ mod tests {
             c
         };
         let macs = [
-            mac("a", "Studio", "192.168.1.30"),
-            mac("b", "Aditya's Mac mini", "192.168.1.20"),
+            mac("482915306", "Studio", "192.168.1.30"),
+            mac("740078558", "Aditya's Mac mini", "192.168.1.20"),
         ];
         assert_eq!(
-            lines(&macs, Some("b")),
+            lines(&macs, Some("740078558")),
             [
-                "● Aditya's Mac mini  192.168.1.20:7878",
-                "○ Studio             192.168.1.30:7878",
+                "● Aditya's Mac mini  740 078 558  192.168.1.20:7878",
+                "○ Studio             482 915 306  192.168.1.30:7878",
             ]
         );
         assert_eq!(lines(&[], None), ["No Macs paired yet. Run iosway pair."]);

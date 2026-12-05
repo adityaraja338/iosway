@@ -18,7 +18,6 @@ export function newToken() {
 
 // agent.json. Keys:
 // - port
-// - agentId: the Mac's identity, 16 random bytes in base64url (created at first start)
 // - adminToken: for the Mac-local /admin API, 24 random bytes (created at first start)
 // - bonjour: advertise with dns-sd (default true)
 // - extraPath (see readAgentConfigSafe)
@@ -29,10 +28,6 @@ export function loadAgentConfig() {
   let changed = false;
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
     cfg = { port: DEFAULT_PORT };
-    changed = true;
-  }
-  if (typeof cfg.agentId !== 'string' || !cfg.agentId) {
-    cfg.agentId = crypto.randomBytes(16).toString('base64url');
     changed = true;
   }
   if (typeof cfg.adminToken !== 'string' || !cfg.adminToken) {
@@ -78,6 +73,32 @@ export function macName() {
 
 // macName() without waiting: the answer once known, else the hostname.
 export const macNameNow = () => macNameKnown || hostName();
+
+// The host ID (agentId everywhere): 9 digits from the Mac's hardware UUID, so
+// it survives a reinstall or a deleted ~/.iosway, and the UUID itself is never
+// sent. The prefix keeps it from matching other apps' hashes of the same UUID.
+export function hostIdFrom(uuid) {
+  const h = crypto.createHash('sha256').update(`iosway-host-id:${uuid}`).digest();
+  return (h.readBigUInt64BE(0) % 1_000_000_000n).toString().padStart(9, '0');
+}
+
+// "740078558" -> "740 078 558", as a person reads it out.
+export const formatHostId = (id) => String(id).replace(/(.{3})(?=.)/g, '$1 ');
+
+// The IOPlatformUUID from ioreg, hashed (hostIdFrom). Asked once per process.
+// No UUID is an error, not a random ID: a host that changes ID is a new Mac to
+// every PC.
+let hostIdAsked = null;
+export function hostId() {
+  hostIdAsked ??= (async () => {
+    const { probe } = await import('./macinfo.js'); // see macName()
+    const out = await probe('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']);
+    const uuid = out?.match(/"IOPlatformUUID" = "([^"]+)"/)?.[1];
+    if (!uuid) throw new Error("Can't read this Mac's hardware ID (ioreg)");
+    return hostIdFrom(uuid);
+  })();
+  return hostIdAsked;
+}
 
 // For readers that must not create agent.json or a token as a side effect
 // (agentEnv, CLI checks). Missing or unreadable means {}. Optional keys:
