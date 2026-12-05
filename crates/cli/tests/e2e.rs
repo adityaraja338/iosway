@@ -1350,9 +1350,9 @@ fn transcript_basics() {
         "basics",
         &t,
         &[
-            "$ iosway --version\n[exit 0]\nout| 0.13.0\n",
-            "$ iosway -v\n[exit 0]\nout| 0.13.0\n",
-            "$ iosway --help\n[exit 0]\nout| iosway 0.13.0 — ",
+            "$ iosway --version\n[exit 0]\nout| 0.14.0\n",
+            "$ iosway -v\n[exit 0]\nout| 0.14.0\n",
+            "$ iosway --help\n[exit 0]\nout| iosway 0.14.0 — ",
             "out|   iosway pair                      Find the Mac on this network and pair with the code that\n",
             "out|   iosway doctor                    Check the Mac, Metro and the network\n",
             "$ iosway frobnicate\n[exit 1]\nerr| ✗ Unknown command 'frobnicate'. Run iosway --help for the list.\n",
@@ -1484,7 +1484,7 @@ fn transcript_pair() {
     }) else {
         return;
     };
-    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (host 0.13.0).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
+    let paired = "[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (host 0.14.0).\nout|   macOS 26.0, Xcode 26.0, # GB RAM\nout|   Saved to <TMP>/pcs/pc/config.json\n";
     assert_has(
         "pair",
         &t,
@@ -1492,7 +1492,7 @@ fn transcript_pair() {
             "$ iosway pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
             "$ iosway pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac host at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
             &format!("$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
-            "$ iosway pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (host 0.13.0).\nout|   The Mac was paired with ",
+            "$ iosway pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (host 0.14.0).\nout|   The Mac was paired with ",
             "out|   Saved to <TMP>/pcs/other/config.json\n",
             "$ iosway devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
         ],
@@ -1854,7 +1854,7 @@ fn transcript_doctor() {
             run,
             &[
                 "]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
-                 out| ✓ Host 0.13.0 on macOS 26.0 (<ARCH>)\n\
+                 out| ✓ Host 0.14.0 on macOS 26.0 (<ARCH>)\n\
                  out| ✓ Protocol 4 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM",
@@ -1863,7 +1863,7 @@ fn transcript_doctor() {
                  out| ! No Wake-on-LAN address saved\n\
                  out| \nout| The Mac (Test Mac)\n",
                 // The Mac's own checks (GET /doctor).
-                "out| ✓ Host version: 0.13.0\n",
+                "out| ✓ Host version: 0.14.0\n",
             ],
         );
     }
@@ -2318,7 +2318,7 @@ fn m3_code_pairing_through_discovery() {
     );
     assert_eq!(lines[1], "Found Test Mac (127.0.0.1).", "{}", out.stdout);
     assert_eq!(
-        lines[2], "Paired with Test Mac at 127.0.0.1 (host 0.13.0).",
+        lines[2], "Paired with Test Mac at 127.0.0.1 (host 0.14.0).",
         "{}",
         out.stdout
     );
@@ -2711,7 +2711,7 @@ fn m3_two_pcs() {
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(
-        lines[0], "Paired with Test Mac at 127.0.0.1 (host 0.13.0).",
+        lines[0], "Paired with Test Mac at 127.0.0.1 (host 0.14.0).",
         "{}",
         out.stdout
     );

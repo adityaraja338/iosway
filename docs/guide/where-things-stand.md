@@ -1,4 +1,4 @@
-# Where iosway stands (0.13.0 + M4, not released yet, 2026-12-04)
+# Where iosway stands (0.14.0, 2026-12-05)
 
 The setup the maintainer wants, step by step, and what iosway does today.
 
@@ -20,7 +20,7 @@ The setup the maintainer wants, step by step, and what iosway does today.
 
 1. **Internet connections**, encrypted, with no manual VPN. Planned in M9.
 
-Finding and pairing a Mac in the window, and the offer to run the app when Expo starts, are done (M4, not released yet).
+Finding and pairing a Mac in the window, and the offer to run the app when Expo starts, are done (M4, 0.14.0).
 
 ## Names
 
