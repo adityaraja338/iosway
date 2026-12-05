@@ -1252,11 +1252,8 @@ async fn pair_with_code_saves_this_pcs_own_token() {
     // /info with the new token.
     let info = &requests_to(&agent, "GET", "/info")[0];
     assert_eq!(info.header("authorization"), Some("Bearer own-code-token"));
-    // tunnel.json is for this Mac now.
-    assert_eq!(
-        tunnel_files::load(&store).agent_id.as_deref(),
-        Some("mac-1")
-    );
+    // Pairing writes no tunnel file.
+    assert!(tunnel_files::helper_macs(&store).is_empty());
 }
 
 #[tokio::test]
@@ -1627,7 +1624,7 @@ async fn unpair_tells_the_mac_and_forgets_it() {
     assert_eq!(v, json!({ "clientId": "kept-client-id-1", "macs": [] }));
     assert!(matches!(store.require(), Err(Error::NotPaired)));
     // A running helper is told to stop, and the ports are gone.
-    let t = tunnel_files::load(&store);
+    let t = tunnel_files::load(&store, "mac-1");
     assert!(t.stop && t.ports.is_empty());
 
     // Not paired any more.
@@ -1642,7 +1639,15 @@ async fn unpair_tells_the_mac_and_forgets_it() {
         (out.mac_name.as_str(), out.mac_forgot),
         ("127.0.0.1", false)
     );
-    assert!(!tunnel_files::tunnel_file(&store).exists());
+    assert!(tunnel_files::helper_macs(&store).is_empty());
+}
+
+fn metro_spec(port: u16) -> iosway_core::tunnel::PortSpec {
+    iosway_core::tunnel::PortSpec {
+        port,
+        pc_port: port,
+        name: iosway_core::tunnel::PortName::Metro,
+    }
 }
 
 /// A second mock Mac ("mac-2", "Mini") that pairs with any code and forgets
@@ -1673,9 +1678,15 @@ async fn pairing_a_second_mac_keeps_the_first() {
         .await
         .unwrap();
     let id = store.client_id().unwrap();
+    tunnel_files::add_port(&store, "mac-1", metro_spec(8081)).unwrap();
     pair_with_code(&store, code_request(mini.port, "123456"))
         .await
         .unwrap();
+    // Pairing another Mac leaves the first Mac's tunnel alone.
+    assert_eq!(
+        tunnel_files::load(&store, "mac-1").ports,
+        vec![metro_spec(8081)]
+    );
     let macs = store.macs();
     assert_eq!(
         macs.iter()
@@ -1708,7 +1719,19 @@ async fn unpair_by_name_removes_only_that_mac() {
     pair_with_code(&store, code_request(mini.port, "123456"))
         .await
         .unwrap();
+    tunnel_files::add_port(&store, "mac-1", metro_spec(8081)).unwrap();
+    tunnel_files::add_port(&store, "mac-2", metro_spec(8081)).unwrap();
     let out = unpair(&store, Some("studio")).await.unwrap();
+    // Studio isn't current, and its helper is still told to stop; Mini's isn't.
+    let t = tunnel_files::load(&store, "mac-1");
+    assert!(t.stop && t.ports.is_empty());
+    assert_eq!(
+        tunnel_files::load(&store, "mac-2"),
+        tunnel_files::TunnelFile {
+            ports: vec![metro_spec(8081)],
+            stop: false
+        }
+    );
     assert_eq!((out.mac_name.as_str(), out.mac_forgot), ("Studio", true));
     let del = &requests_to(&studio, "DELETE", "/pair")[0];
     assert_eq!(del.header("authorization"), Some("Bearer own-code-token"));

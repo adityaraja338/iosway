@@ -126,8 +126,8 @@ fn apply_rotation(cfg: &mut Config, r: &RotateResponse, health: &Health) {
 /// 3. `GET /info` with the new token (a failure here doesn't undo the
 ///    pairing: the info is left empty)
 /// 4. save a config of {host, port, token, clientId, agentId, macName,
-///    tokenKind: pc, tokenIssuedAt, wake}, and reset `tunnel.json` if the
-///    agent id changed (`tunnel_files::reset_for`)
+///    tokenKind: pc, tokenIssuedAt, wake}. Tunnel files are per Mac, so
+///    another Mac's ports are left alone.
 pub async fn pair_with_code(store: &ConfigStore, req: CodePairRequest) -> Result<PairOutcome> {
     let health = Client::probe_health(&req.host, req.port, HEALTH_TIMEOUT).await?;
     if let Some(problem) = protocol_problem(&health) {
@@ -153,9 +153,6 @@ pub async fn pair_with_code(store: &ConfigStore, req: CodePairRequest) -> Result
         .unwrap_or_default();
     cfg.wake = info.wake.clone();
     let file = store.save(&cfg)?;
-    if let Some(id) = &cfg.agent_id {
-        crate::tunnel_files::reset_for(store, id)?;
-    }
     Ok(PairOutcome {
         host: req.host,
         agent_version: version,
@@ -184,15 +181,14 @@ pub struct Unpaired {
 /// (a 401 counts as done: the Mac already forgot this PC; any other failure,
 /// such as an unreachable Mac, is not an error, see
 /// [`Unpaired::mac_forgot`]), then the Mac's entry is removed, keeping
-/// `clientId`. When it was the current Mac, a `tunnel.json` that exists is
-/// cleared and marked `stop`, so a running helper exits.
+/// `clientId`. That Mac's tunnel file, when it exists, is cleared and marked
+/// `stop` (current Mac or not), so its helper exits.
 /// `Error::NotPaired` when there is no pairing.
 pub async fn unpair(store: &ConfigStore, name: Option<&str>) -> Result<Unpaired> {
     let cfg = match name {
         Some(name) => store.find_mac(name)?,
         None => store.require()?,
     };
-    let was_current = store.current_key() == Some(key(&cfg));
     let mac_name = non_empty(cfg.mac_name.as_deref()).unwrap_or_else(|| cfg.host.clone());
     // A 401 means the Mac doesn't know this token any more: it already forgot
     // this PC (unpaired on the Mac).
@@ -205,13 +201,14 @@ pub async fn unpair(store: &ConfigStore, name: Option<&str>) -> Result<Unpaired>
         Err(e) => e.status() == Some(401),
     };
     store.remove_mac(&key(&cfg))?;
-    if was_current && crate::tunnel_files::tunnel_file(store).exists() {
-        let file = crate::tunnel_files::TunnelFile {
-            agent_id: None,
-            ports: Vec::new(),
-            stop: true,
-        };
-        crate::tunnel_files::save(store, &file)?;
+    if let Some(id) = cfg.agent_id.as_deref().filter(|id| !id.is_empty()) {
+        if crate::tunnel_files::tunnel_file(store, id).exists() {
+            let file = crate::tunnel_files::TunnelFile {
+                ports: Vec::new(),
+                stop: true,
+            };
+            crate::tunnel_files::save(store, id, &file)?;
+        }
     }
     Ok(Unpaired {
         mac_name,

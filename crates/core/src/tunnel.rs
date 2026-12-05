@@ -11,7 +11,7 @@
 //!   `Upgrade: iosway-tcp` ([`connect_data`]) at the same time, then copies
 //!   bytes both ways ([`serve_one`]). If the local port doesn't answer, the PC
 //!   sends `refused`.
-//! - Only ports in the PC's own allowlist (`tunnel.json`) are ever connected
+//! - Only ports in the PC's own allowlist (`tunnel-<agentId>.json`) are ever connected
 //!   to, and only on loopback: an agent can't make the PC connect anywhere else.
 
 use std::io;
@@ -71,7 +71,7 @@ pub enum PortName {
     Reverse,
 }
 
-/// A port the PC wants on the Mac (`tunnel.json` and the PC's `ports` message):
+/// A port the PC wants on the Mac (`tunnel-<agentId>.json` and the PC's `ports` message):
 /// `localhost:<port>` on the Mac reaches `localhost:<pc_port>` on this PC. The
 /// Mac port equals `port` (plus the test-only offset); `pc_port` differs from
 /// `port` only with `reverse <port>:<pc-port>`.

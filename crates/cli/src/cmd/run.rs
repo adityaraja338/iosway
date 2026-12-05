@@ -8,12 +8,12 @@ use iosway_core::doctor::direct_from_env;
 use iosway_core::metro;
 use iosway_core::tunnel::{PortName, PortSpec};
 use iosway_core::tunnel_files;
-use iosway_core::types::Health;
 
-use super::tunnel::PortWait;
+use super::tunnel::CliHelpers;
 use iosway_core::run::{Recent, RunDone, RunEvent, RunRequest, RECENT_SHOWN};
 use iosway_core::session::Session;
 use iosway_core::sync::{detect_cng, find_project_root, project_id};
+use iosway_core::tunnel_files::PortWait;
 use iosway_core::{Client, Config, Error, Result, DEFAULT_METRO_PORT};
 
 use crate::args::{self, flag, value, Opt};
@@ -211,7 +211,7 @@ pub(crate) async fn run_ios_with(
     let cfg = super::ready_with(&store, sink).await?;
     // A Mac that doesn't answer fails here, before any Metro warning, as in
     // Node (whose first request fails before it looks at Metro).
-    let health = Client::new(cfg.clone())
+    Client::new(cfg.clone())
         .with_json_timeout(Duration::from_secs(5))
         .health()
         .await?;
@@ -229,7 +229,7 @@ pub(crate) async fn run_ios_with(
     let tunneled = if wants_direct(&opts, direct_from_env()) {
         None
     } else {
-        tunnel_url(&store, &cfg, &health, opts.metro_port, sink).await?
+        tunnel_url(&store, &cfg, opts.metro_port, sink).await?
     };
     let metro_url = match tunneled {
         Some(url) => url,
@@ -268,15 +268,11 @@ fn wants_direct(opts: &IosOptions, env: Option<bool>) -> bool {
 async fn tunnel_url(
     store: &ConfigStore,
     cfg: &Config,
-    health: &Health,
     port: u16,
     sink: &mut Sink<'_>,
 ) -> Result<Option<String>> {
-    let agent_id = cfg
-        .agent_id
-        .clone()
-        .or(health.agent_id.clone())
-        .filter(|id| !id.is_empty());
+    // The saved id: the helper finds its Mac by it.
+    let agent_id = cfg.agent_id.clone().filter(|id| !id.is_empty());
     let Some(agent_id) = agent_id else {
         sink(not_up("the Mac didn't say who it is"));
         return Ok(None);
@@ -287,8 +283,11 @@ async fn tunnel_url(
         name: PortName::Metro,
     };
     tunnel_files::add_port(store, &agent_id, spec)?;
-    let wait = match super::tunnel::ensure_helper(store) {
-        Ok(h) => (h, super::tunnel::wait_for_port(store, cfg, h, port).await),
+    let wait = match tunnel_files::ensure_helper(store, &agent_id, &CliHelpers) {
+        Ok(h) => (
+            h,
+            tunnel_files::wait_for_port(store, cfg, h, port, &CliHelpers).await,
+        ),
         Err(e) => {
             sink(not_up(&e.to_string()));
             return Ok(None);
@@ -310,7 +309,7 @@ async fn tunnel_url(
             Ok(Some(metro::tunnel_url(mac_port)))
         }
         (_, PortWait::Failed(p)) => {
-            tunnel_files::remove_port(store, port)?;
+            tunnel_files::remove_port(store, &agent_id, port)?;
             let mac_port = if p.mac_port != 0 { p.mac_port } else { port };
             Err(Error::Other(busy_port(
                 mac_port,

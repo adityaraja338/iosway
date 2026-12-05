@@ -768,9 +768,11 @@ impl World {
         out
     }
 
-    /// The tunnel helper of `pc`: the pid in its `tunnel.lock`, when alive.
+    /// The tunnel helper of `pc` for this world's Mac: the pid in its
+    /// `tunnel-<agentId>.lock`, when alive.
     fn helper_pid(&self, pc: &Path) -> Option<u32> {
-        let pid = fs::read_to_string(pc.join("tunnel.lock"))
+        let lock = format!("tunnel-{}.lock", self.agent.agent_id());
+        let pid = fs::read_to_string(pc.join(lock))
             .ok()?
             .trim()
             .parse()
@@ -780,33 +782,46 @@ impl World {
 
     /// Stops every tunnel helper the PCs of this world started: `iosway
     /// tunnel stop` for each PC folder that has tunnel files, then a kill of
-    /// any pid still alive in `tunnel-state.json` or `tunnel.lock`. Never
-    /// panics (it runs in Drop).
+    /// any pid still alive in a `tunnel-*-state.json` or `tunnel-*.lock`.
+    /// Never panics (it runs in Drop).
     fn stop_helpers(&self) {
         let Ok(dirs) = fs::read_dir(self.tmp().join("pcs")) else {
             return;
         };
         for pc in dirs.flatten().map(|e| e.path()) {
-            let files = ["tunnel.json", "tunnel.lock", "tunnel-state.json"];
-            if !files.iter().any(|f| pc.join(f).exists()) {
+            let tunnel_files: Vec<PathBuf> = fs::read_dir(&pc)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("tunnel-"))
+                })
+                .collect();
+            if tunnel_files.is_empty() {
                 continue;
             }
             let mut cmd = self.command(&pc, self.tmp(), &["tunnel", "stop"], &[]);
             run_quietly(&mut cmd, Duration::from_secs(20));
             let mut pids = Vec::new();
-            if let Ok(text) = fs::read_to_string(pc.join("tunnel-state.json")) {
-                if let Some(pid) = serde_json::from_str::<Value>(&text)
-                    .ok()
-                    .and_then(|v| v["pid"].as_u64())
-                {
-                    pids.push(pid as u32);
+            for f in &tunnel_files {
+                let name = f.file_name().unwrap().to_string_lossy().into_owned();
+                let Ok(text) = fs::read_to_string(f) else {
+                    continue;
+                };
+                if name.ends_with("-state.json") {
+                    if let Some(pid) = serde_json::from_str::<Value>(&text)
+                        .ok()
+                        .and_then(|v| v["pid"].as_u64())
+                    {
+                        pids.push(pid as u32);
+                    }
+                } else if name.ends_with(".lock") {
+                    if let Ok(pid) = text.trim().parse() {
+                        pids.push(pid);
+                    }
                 }
-            }
-            if let Some(pid) = fs::read_to_string(pc.join("tunnel.lock"))
-                .ok()
-                .and_then(|t| t.trim().parse().ok())
-            {
-                pids.push(pid);
             }
             for pid in pids {
                 if pid_alive(pid) {

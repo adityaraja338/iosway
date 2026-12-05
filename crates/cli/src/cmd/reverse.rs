@@ -1,13 +1,13 @@
 //! `iosway reverse <port>[:<pc-port>]`, `--list`, `--remove <port>` and
 //! `--remove-all`: a port on this PC reachable as `localhost:<port>` on the
-//! Mac (a backend for the app), through the tunnel helper. The ports are kept in `tunnel.json` until removed, or until this PC
-//! pairs with another Mac (Q10).
+//! Mac (a backend for the app), through the current Mac's tunnel helper. The
+//! ports are kept in that Mac's `tunnel-<agentId>.json` until removed.
 
 use iosway_core::tunnel::{PortName, PortSpec};
-use iosway_core::tunnel_files;
+use iosway_core::tunnel_files::{self, PortWait};
 use iosway_core::{Client, Config, ConfigStore, Error, Result};
 
-use super::tunnel::{self as helper, PortWait};
+use super::tunnel::{self as helper, CliHelpers};
 use crate::args::{self, flag, value, Opt};
 use crate::out;
 
@@ -83,45 +83,46 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
     let store = ConfigStore::from_env();
     match action {
         Action::Remove(port) => {
-            let before = tunnel_files::load(&store);
+            let agent_id = agent_of(&store.require()?)?;
+            let before = tunnel_files::load(&store, &agent_id);
             if !before.ports.iter().any(|p| p.port == port) {
                 return Err(Error::Other(format!(
                     "Port {port} isn't in the tunnel (iosway reverse --list shows the ports)."
                 )));
             }
-            tunnel_files::remove_port(&store, port)?;
+            tunnel_files::remove_port(&store, &agent_id, port)?;
             out::ok(format!(
                 "Removed port {port}: localhost:{port} on the Mac no longer reaches this PC."
             ));
             Ok(0)
         }
         Action::RemoveAll => {
-            let file = tunnel_files::load(&store);
+            let agent_id = agent_of(&store.require()?)?;
+            let file = tunnel_files::load(&store, &agent_id);
             for p in file.ports.iter().filter(|p| p.name == PortName::Reverse) {
-                tunnel_files::remove_port(&store, p.port)?;
+                tunnel_files::remove_port(&store, &agent_id, p.port)?;
             }
             out::ok("Removed every reverse port.");
             Ok(0)
         }
         Action::List => {
             let cfg = super::ready(&store).await?;
-            check_agent(&cfg).await?;
-            list(&store, &cfg).await
+            let agent_id = agent_of(&cfg)?;
+            list(&store, &cfg, &agent_id).await
         }
         Action::Add { port, pc_port } => {
             let cfg = super::ready(&store).await?;
-            let agent_id = check_agent(&cfg).await?;
+            let agent_id = agent_of(&cfg)?;
             add(&store, &cfg, &agent_id, port, pc_port).await
         }
     }
 }
 
-/// The Mac's agent id (the tunnel is per Mac).
-async fn check_agent(cfg: &Config) -> Result<String> {
-    let health = Client::new(cfg.clone()).health().await?;
+/// The Mac's saved agent id: the tunnel files and helper are per Mac, and the
+/// helper finds the Mac by it.
+fn agent_of(cfg: &Config) -> Result<String> {
     cfg.agent_id
         .clone()
-        .or(health.agent_id)
         .filter(|id| !id.is_empty())
         .ok_or_else(|| Error::Other(NO_ID.into()))
 }
@@ -139,8 +140,8 @@ async fn add(
         name: PortName::Reverse,
     };
     tunnel_files::add_port(store, agent_id, spec)?;
-    let h = helper::ensure_helper(store)?;
-    match helper::wait_for_port(store, cfg, h, port).await {
+    let h = tunnel_files::ensure_helper(store, agent_id, &CliHelpers)?;
+    match tunnel_files::wait_for_port(store, cfg, h, port, &CliHelpers).await {
         PortWait::Listening(p) => {
             let mac = if p.mac_port != 0 { p.mac_port } else { port };
             out::ok(format!(
@@ -155,7 +156,7 @@ async fn add(
             Ok(0)
         }
         PortWait::Failed(p) => {
-            tunnel_files::remove_port(store, port)?;
+            tunnel_files::remove_port(store, agent_id, port)?;
             Err(Error::Other(p.error.unwrap_or_default()))
         }
         PortWait::TimedOut(why) => Err(Error::Other(format!(
@@ -164,13 +165,8 @@ async fn add(
     }
 }
 
-async fn list(store: &ConfigStore, cfg: &Config) -> Result<i32> {
-    let file = tunnel_files::load(store);
-    let ports: Vec<PortSpec> = if file.agent_id == cfg.agent_id {
-        file.ports
-    } else {
-        Vec::new()
-    };
+async fn list(store: &ConfigStore, cfg: &Config, agent_id: &str) -> Result<i32> {
+    let ports = tunnel_files::load(store, agent_id).ports;
     if ports.is_empty() {
         println!("No tunnel ports. Add one: iosway reverse <port>");
         return Ok(0);

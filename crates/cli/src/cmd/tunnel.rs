@@ -1,15 +1,18 @@
-//! `iosway tunnel` (status), `tunnel stop`, and the hidden `tunnel serve`:
-//! the background helper that keeps the tunnel up after `run ios` exits.
+//! `iosway tunnel` (status), `tunnel stop`, and the hidden
+//! `tunnel serve --mac <agentId>`: the background helper that keeps one Mac's
+//! tunnel up after `run ios` exits. Each paired Mac gets its own helper.
 //!
-//! The helper (docs/plans/m3-connect.md section 5):
-//! - is single-instance through `tunnel.lock`
-//! - logs to `<config dir>/tunnel.log`, truncated at 1 MB
-//! - reads `tunnel.json` every 500 ms and feeds the wanted ports to the tunnel
-//! - writes `tunnel-state.json` on each state change
-//! - exits on a refusal, on `stop`, when this PC is unpaired or paired with
-//!   another Mac, and when no ports are left (`reverse --remove`)
+//! The helper (docs/plans/m3-connect.md section 5), for its Mac:
+//! - is single-instance through `tunnel-<agentId>.lock`
+//! - logs to `<config dir>/tunnel-<agentId>.log`, truncated at 1 MB
+//! - reads `tunnel-<agentId>.json` every 500 ms and feeds the wanted ports to
+//!   the tunnel
+//! - writes `tunnel-<agentId>-state.json` on each state change
+//! - exits on a refusal, on `stop`, when its Mac is unpaired, and when no
+//!   ports are left (`reverse --remove`)
 //!
-//! `run ios` and `reverse` share [`ensure_helper`] and [`wait_for_port`].
+//! `run ios` and `reverse` use `tunnel_files::ensure_helper` and
+//! `tunnel_files::wait_for_port` with [`CliHelpers`].
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -17,149 +20,82 @@ use std::time::{Duration, Instant, SystemTime};
 
 use iosway_core::time::iso_string;
 use iosway_core::tunnel::{PortName, PortSpec, PortStatus, Tunnel, TunnelState};
-use iosway_core::tunnel_files::{self, TunnelFile, TunnelStateFile};
-use iosway_core::{Client, Config, ConfigStore, Error, Result};
+use iosway_core::tunnel_files::{self, HelperProcess, TunnelFile, TunnelStateFile};
+use iosway_core::{Config, ConfigStore, Error, Result};
 use tokio::sync::watch;
 
-use crate::args;
+use crate::args::{self, value};
 use crate::{out, platform};
 
 const USAGE: &str = "Usage: iosway tunnel [stop]";
 
-/// How often the helper reads `tunnel.json` and config.json.
+/// How often the helper reads its tunnel file and config.json.
 const POLL: Duration = Duration::from_millis(500);
 /// `tunnel.log` is emptied when it grows past this.
 const LOG_LIMIT: u64 = 1024 * 1024;
 /// `tunnel stop` waits this long for the helper to exit by itself.
 const STOP_WAIT: Duration = Duration::from_secs(3);
-/// `run ios` and `reverse` wait this long for their port to listen on the Mac.
-pub(crate) const PORT_WAIT: Duration = Duration::from_secs(5);
 
 pub async fn run(args: Vec<String>) -> Result<i32> {
-    let p = args::parse(&args, &[], true)?;
+    let p = args::parse(&args, &[value("mac")], true)?;
     let store = ConfigStore::from_env();
-    match p.positionals.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => {
+    match (
+        &p.positionals.iter().map(String::as_str).collect::<Vec<_>>()[..],
+        p.value("mac"),
+    ) {
+        ([], None) => {
             status(&store);
             Ok(0)
         }
-        ["stop"] => {
-            if stop_helper(&store).await? {
+        (["stop"], None) => {
+            // Every Mac's helper.
+            let mut any = false;
+            for id in tunnel_files::helper_macs(&store) {
+                any |= stop_helper(&store, &id).await?;
+            }
+            if any {
                 println!("Stopped the tunnel.");
             } else {
                 println!("The tunnel isn't running.");
             }
             Ok(0)
         }
-        ["serve"] => serve(&store).await,
+        (["serve"], Some(id)) if !id.is_empty() => serve(&store, id).await,
         _ => Err(Error::Usage(USAGE.into())),
     }
 }
 
 // ---------------------------------------------------------------------------
-// For run ios and reverse
+// For run ios, reverse and unpair
 // ---------------------------------------------------------------------------
 
-/// The pid of the running helper: `tunnel.lock`'s, when that process is alive.
-pub(crate) fn helper_pid(store: &ConfigStore) -> Option<u32> {
-    let text = std::fs::read_to_string(tunnel_files::lock_file(store)).ok()?;
-    let pid = text.trim().parse().ok()?;
-    platform::pid_alive(pid).then_some(pid)
-}
+/// This binary's pid checks and detached start of `iosway tunnel serve --mac`.
+pub(crate) struct CliHelpers;
 
-/// The helper `run ios` or `reverse` relies on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Helper {
-    pub pid: u32,
-    /// Started by this command (so it says it runs in the background).
-    pub started: bool,
-}
-
-/// Starts the helper (`iosway tunnel serve`, detached, in the config
-/// folder) unless one runs.
-pub(crate) fn ensure_helper(store: &ConfigStore) -> Result<Helper> {
-    if let Some(pid) = helper_pid(store) {
-        return Ok(Helper {
-            pid,
-            started: false,
-        });
+impl HelperProcess for CliHelpers {
+    fn alive(&self, pid: u32) -> bool {
+        platform::pid_alive(pid)
     }
-    std::fs::create_dir_all(store.dir())?;
-    let exe = std::env::current_exe()?;
-    let pid = platform::spawn_detached(&exe, &["tunnel", "serve"], Some(store.dir()))
-        .map_err(|e| Error::Other(format!("Couldn't start the tunnel helper: {e}")))?;
-    Ok(Helper { pid, started: true })
-}
 
-/// How waiting for a port went.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PortWait {
-    /// It listens on the Mac (its status, with the Mac port).
-    Listening(PortStatus),
-    /// The Mac couldn't listen on it (its status; `error` is "Port 8081 is
-    /// in use on the Mac." …).
-    Failed(PortStatus),
-    /// No answer in time; why, as far as the helper says.
-    TimedOut(String),
-}
-
-/// Waits up to [`PORT_WAIT`] for `GET /tunnel/ports` to show `port` listening
-/// (or failing) on a connected tunnel.
-pub(crate) async fn wait_for_port(
-    store: &ConfigStore,
-    cfg: &Config,
-    helper: Helper,
-    port: u16,
-) -> PortWait {
-    let client = Client::new(cfg.clone()).with_json_timeout(Duration::from_secs(2));
-    let deadline = Instant::now() + PORT_WAIT;
-    loop {
-        if let Ok(tp) = client.tunnel_ports().await {
-            if let Some(p) = tp.ports.iter().find(|p| p.port == port) {
-                if tp.connected && p.listening {
-                    return PortWait::Listening(p.clone());
-                }
-                if p.error.as_ref().is_some_and(|e| !e.is_empty()) {
-                    return PortWait::Failed(p.clone());
-                }
-            }
-        }
-        let gone = !platform::pid_alive(helper.pid);
-        if gone || Instant::now() >= deadline {
-            return PortWait::TimedOut(why_not_up(store, helper));
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+    fn spawn(&self, store: &ConfigStore, agent_id: &str) -> std::io::Result<u32> {
+        let exe = std::env::current_exe()?;
+        platform::spawn_detached(
+            &exe,
+            &["tunnel", "serve", "--mac", agent_id],
+            Some(store.dir()),
+        )
     }
 }
 
-/// Why the helper's tunnel isn't up, from its state file.
-fn why_not_up(store: &ConfigStore, helper: Helper) -> String {
-    let alive = platform::pid_alive(helper.pid);
-    match tunnel_files::load_state(store).filter(|s| s.pid == helper.pid) {
-        Some(s) => match s.detail.filter(|d| !d.is_empty()) {
-            Some(d) => d,
-            None if alive => format!("still {}", s.state),
-            None => format!("the helper stopped; see {}", log_path(store).display()),
-        },
-        None if alive => "the helper didn't answer yet".into(),
-        None => format!("the helper stopped; see {}", log_path(store).display()),
-    }
-}
-
-fn log_path(store: &ConfigStore) -> PathBuf {
-    tunnel_files::log_file(store)
-}
-
-/// `iosway tunnel stop` (also after `unpair`): sets `stop` in
-/// `tunnel.json`, waits [`STOP_WAIT`] for the helper to exit, then ends it.
-/// Whether a helper was running.
-pub(crate) async fn stop_helper(store: &ConfigStore) -> Result<bool> {
-    let pid = helper_pid(store);
-    if pid.is_some() || tunnel_files::tunnel_file(store).exists() {
-        let mut file = tunnel_files::load(store);
+/// Sets `stop` in that Mac's tunnel file, waits [`STOP_WAIT`] for its helper
+/// to exit, then ends it. Whether a helper was running.
+pub(crate) async fn stop_helper(store: &ConfigStore, agent_id: &str) -> Result<bool> {
+    let pid = tunnel_files::helper_pid(store, agent_id, &CliHelpers);
+    if pid.is_some() || tunnel_files::tunnel_file(store, agent_id).exists() {
+        let mut file = tunnel_files::load(store, agent_id);
         if !file.stop {
             file.stop = true;
-            tunnel_files::save(store, &file)?;
+            tunnel_files::save(store, agent_id, &file)?;
         }
     }
     let Some(pid) = pid else {
@@ -177,6 +113,14 @@ pub(crate) async fn stop_helper(store: &ConfigStore) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+/// The paired Mac with this agent id.
+fn paired_mac(store: &ConfigStore, agent_id: &str) -> Option<Config> {
+    store
+        .macs()
+        .into_iter()
+        .find(|c| c.agent_id.as_deref() == Some(agent_id))
 }
 
 /// "  8081 → 8081  listening", "  3000 → 3000  ✗ Port 3000 is in use on the
@@ -215,47 +159,60 @@ pub(crate) fn name_suffix(name: Option<PortName>) -> String {
 // ---------------------------------------------------------------------------
 
 fn status(store: &ConfigStore) {
-    let state = tunnel_files::load_state(store);
-    let Some(pid) = helper_pid(store) else {
+    let macs = tunnel_files::helper_macs(store);
+    let running: Vec<(String, u32)> = macs
+        .iter()
+        .filter_map(|id| {
+            Some((
+                id.clone(),
+                tunnel_files::helper_pid(store, id, &CliHelpers)?,
+            ))
+        })
+        .collect();
+    if running.is_empty() {
         println!("Tunnel: not running (iosway run ios or iosway reverse starts it)");
-        if let Some(s) = state.filter(|s| s.state == "refused") {
-            if let Some(d) = s.detail {
+        for id in &macs {
+            let state = tunnel_files::load_state(store, id).filter(|s| s.state == "refused");
+            if let Some(d) = state.and_then(|s| s.detail) {
                 println!("{}", out::dim(format!("  It stopped: {d}")));
             }
         }
         return;
-    };
-    let state = state.filter(|s| s.pid == pid);
-    let cfg = store.load();
-    let mac = cfg
-        .as_ref()
-        .and_then(|c| c.mac_name.clone())
-        .filter(|n| !n.is_empty());
-    let host = state
-        .as_ref()
-        .map(|s| s.host.clone())
-        .filter(|h| !h.is_empty())
-        .or_else(|| cfg.as_ref().map(|c| c.host.clone()))
-        .unwrap_or_default();
-    let what = state.as_ref().map_or("starting", |s| s.state.as_str());
-    let to = match mac {
-        Some(m) => format!("{m} ({host})"),
-        None => host,
-    };
-    println!("Tunnel: {what} to {to}, pid {pid}");
-    if let Some(d) = state.as_ref().and_then(|s| s.detail.clone()) {
-        println!("{}", out::dim(format!("  {d}")));
     }
-    let file = tunnel_files::load(store);
-    let reported = state.map(|s| s.ports).unwrap_or_default();
-    for spec in &file.ports {
-        match reported.iter().find(|p| p.port == spec.port) {
-            Some(p) => println!("{}{}", port_line(p), name_suffix(Some(spec.name))),
-            None => println!(
-                "{}{}",
-                wanted_line(spec, "waiting"),
-                name_suffix(Some(spec.name))
-            ),
+    // One block per Mac, headed by its name.
+    for (id, pid) in running {
+        let state = tunnel_files::load_state(store, &id).filter(|s| s.pid == pid);
+        let cfg = paired_mac(store, &id);
+        let mac = cfg
+            .as_ref()
+            .and_then(|c| c.mac_name.clone())
+            .filter(|n| !n.is_empty());
+        let host = state
+            .as_ref()
+            .map(|s| s.host.clone())
+            .filter(|h| !h.is_empty())
+            .or_else(|| cfg.as_ref().map(|c| c.host.clone()))
+            .unwrap_or_default();
+        let what = state.as_ref().map_or("starting", |s| s.state.as_str());
+        let to = match mac {
+            Some(m) => format!("{m} ({host})"),
+            None => host,
+        };
+        println!("Tunnel: {what} to {to}, pid {pid}");
+        if let Some(d) = state.as_ref().and_then(|s| s.detail.clone()) {
+            println!("{}", out::dim(format!("  {d}")));
+        }
+        let file = tunnel_files::load(store, &id);
+        let reported = state.map(|s| s.ports).unwrap_or_default();
+        for spec in &file.ports {
+            match reported.iter().find(|p| p.port == spec.port) {
+                Some(p) => println!("{}{}", port_line(p), name_suffix(Some(spec.name))),
+                None => println!(
+                    "{}{}",
+                    wanted_line(spec, "waiting"),
+                    name_suffix(Some(spec.name))
+                ),
+            }
         }
     }
 }
@@ -264,7 +221,7 @@ fn status(store: &ConfigStore) {
 // iosway tunnel serve
 // ---------------------------------------------------------------------------
 
-/// `tunnel.log`, emptied when it grows past [`LOG_LIMIT`].
+/// The helper's log, emptied when it grows past [`LOG_LIMIT`].
 struct Log {
     path: PathBuf,
 }
@@ -289,60 +246,41 @@ impl Log {
     }
 }
 
-/// The ports wanted for the Mac `agent_id`: none when `tunnel.json` is for
-/// another Mac.
-fn wanted(file: &TunnelFile, agent_id: &Option<String>) -> Vec<PortSpec> {
-    if &file.agent_id == agent_id {
-        file.ports.clone()
-    } else {
-        Vec::new()
-    }
-}
-
-/// Why the helper should stop, given the config it started with and the
-/// files now; None to keep going.
-fn reason_to_stop(first: &Config, now: Option<&Config>, file: &TunnelFile) -> Option<&'static str> {
+/// Why the helper should stop, given its Mac's saved pairing (None once
+/// unpaired) and its tunnel file; None to keep going. Which Mac is current
+/// doesn't matter: each Mac has its own helper.
+fn reason_to_stop(paired: Option<&Config>, file: &TunnelFile) -> Option<&'static str> {
     if file.stop {
         return Some("stopped (iosway tunnel stop)");
     }
-    let Some(now) = now.filter(|c| !c.host.is_empty() && !c.token.is_empty()) else {
-        return Some("this PC isn't paired any more");
-    };
-    let other_mac = match (&first.agent_id, &now.agent_id) {
-        (Some(a), Some(b)) => a != b,
-        (None, None) => first.host != now.host || first.port != now.port,
-        _ => true,
-    };
-    if other_mac {
-        return Some("this PC is paired with another Mac now");
+    if paired
+        .filter(|c| !c.host.is_empty() && !c.token.is_empty())
+        .is_none()
+    {
+        return Some("this Mac isn't paired any more");
     }
-    if wanted(file, &first.agent_id).is_empty() {
+    if file.ports.is_empty() {
         return Some("no tunnel ports left");
     }
     None
 }
 
-async fn serve(store: &ConfigStore) -> Result<i32> {
+async fn serve(store: &ConfigStore, agent_id: &str) -> Result<i32> {
     std::fs::create_dir_all(store.dir())?;
-    let Some(_lock) = tunnel_files::lock(store, platform::pid_alive)? else {
-        // Another helper runs.
+    let Some(_lock) = tunnel_files::lock(store, agent_id, platform::pid_alive)? else {
+        // Another helper runs for this Mac.
         return Ok(0);
     };
     let log = Log {
-        path: log_path(store),
+        path: tunnel_files::log_file(store, agent_id),
     };
-    let first = match store.require() {
-        Ok(c) => c,
-        Err(e) => {
-            log.line(&format!("not starting: {e}"));
-            return Ok(1);
-        }
-    };
-    let file = tunnel_files::load(store);
-    if let Some(why) = reason_to_stop(&first, Some(&first), &file) {
+    let file = tunnel_files::load(store, agent_id);
+    let first = paired_mac(store, agent_id);
+    if let Some(why) = reason_to_stop(first.as_ref(), &file) {
         log.line(&format!("not starting: {why}"));
         return Ok(0);
     }
+    let first = first.expect("paired, as reason_to_stop checked");
     log.line(&format!(
         "started for {}:{} ({} ports)",
         first.host,
@@ -364,14 +302,21 @@ async fn serve(store: &ConfigStore) -> Result<i32> {
             detail: state.detail().map(str::to_string),
             ports,
         };
-        if let Err(e) = tunnel_files::save_state(store, &s) {
+        if let Err(e) = tunnel_files::save_state(store, agent_id, &s) {
             log.line(&format!("couldn't write the state file: {e}"));
         }
     };
 
-    let (ports_tx, ports_rx) = watch::channel(wanted(&file, &first.agent_id));
-    let cfg_store = store.clone();
-    let mut tunnel = Tunnel::start(move || cfg_store.require(), ports_rx);
+    let (ports_tx, ports_rx) = watch::channel(file.ports.clone());
+    let (cfg_store, id) = (store.clone(), agent_id.to_string());
+    let mut tunnel = Tunnel::start(
+        move || {
+            paired_mac(&cfg_store, &id)
+                .filter(|c| !c.host.is_empty() && !c.token.is_empty())
+                .ok_or(Error::NotPaired)
+        },
+        ports_rx,
+    );
     let mut states = tunnel.watch();
     let mut host = first.host.clone();
     write_state(&tunnel.state(), &host);
@@ -392,9 +337,9 @@ async fn serve(store: &ConfigStore) -> Result<i32> {
                 }
             }
             _ = tick.tick() => {
-                let file = tunnel_files::load(store);
-                let now = store.load();
-                if let Some(why) = reason_to_stop(&first, now.as_ref(), &file) {
+                let file = tunnel_files::load(store, agent_id);
+                let now = paired_mac(store, agent_id);
+                if let Some(why) = reason_to_stop(now.as_ref(), &file) {
                     break (tunnel.state(), why.to_string());
                 }
                 if let Some(c) = &now {
@@ -403,7 +348,7 @@ async fn serve(store: &ConfigStore) -> Result<i32> {
                         host = c.host.clone();
                     }
                 }
-                let ports = wanted(&file, &first.agent_id);
+                let ports = file.ports;
                 ports_tx.send_if_modified(|p| {
                     if *p == ports {
                         false
@@ -437,7 +382,7 @@ async fn serve(store: &ConfigStore) -> Result<i32> {
     if s.detail.is_none() {
         s.detail = Some(why.clone());
     }
-    let _ = tunnel_files::save_state(store, &s);
+    let _ = tunnel_files::save_state(store, agent_id, &s);
     log.line(&format!("exiting: {why}"));
     Ok(0)
 }
@@ -476,9 +421,8 @@ mod tests {
         c
     }
 
-    fn file(agent: Option<&str>, ports: &[u16], stop: bool) -> TunnelFile {
+    fn file(ports: &[u16], stop: bool) -> TunnelFile {
         TunnelFile {
-            agent_id: agent.map(str::to_string),
             ports: ports
                 .iter()
                 .map(|&p| PortSpec {
@@ -493,36 +437,45 @@ mod tests {
 
     #[test]
     fn when_the_helper_stops() {
-        let first = cfg("10.0.0.2", Some("mac-1"));
-        let f = file(Some("mac-1"), &[8081], false);
-        assert_eq!(reason_to_stop(&first, Some(&first), &f), None);
-        // A moved Mac (same id) keeps it going.
+        let mac = cfg("10.0.0.2", Some("mac-1"));
+        let f = file(&[8081], false);
+        assert_eq!(reason_to_stop(Some(&mac), &f), None);
+        // A moved Mac keeps it going, and so does another Mac becoming
+        // current (that's no input at all).
         let moved = cfg("10.0.0.9", Some("mac-1"));
-        assert_eq!(reason_to_stop(&first, Some(&moved), &f), None);
+        assert_eq!(reason_to_stop(Some(&moved), &f), None);
         assert_eq!(
-            reason_to_stop(&first, Some(&first), &file(Some("mac-1"), &[8081], true)),
+            reason_to_stop(Some(&mac), &file(&[8081], true)),
             Some("stopped (iosway tunnel stop)")
         );
         assert_eq!(
-            reason_to_stop(&first, None, &f),
-            Some("this PC isn't paired any more")
+            reason_to_stop(None, &f),
+            Some("this Mac isn't paired any more")
         );
         assert_eq!(
-            reason_to_stop(&first, Some(&cfg("", None)), &f),
-            Some("this PC isn't paired any more")
+            reason_to_stop(Some(&cfg("", None)), &f),
+            Some("this Mac isn't paired any more")
         );
         assert_eq!(
-            reason_to_stop(&first, Some(&cfg("10.0.0.2", Some("mac-2"))), &f),
-            Some("this PC is paired with another Mac now")
-        );
-        assert_eq!(
-            reason_to_stop(&first, Some(&first), &file(Some("mac-1"), &[], false)),
+            reason_to_stop(Some(&mac), &file(&[], false)),
             Some("no tunnel ports left")
         );
+        // stop wins over everything.
         assert_eq!(
-            reason_to_stop(&first, Some(&first), &file(Some("mac-2"), &[8081], false)),
-            Some("no tunnel ports left")
+            reason_to_stop(None, &file(&[], true)),
+            Some("stopped (iosway tunnel stop)")
         );
+    }
+
+    #[test]
+    fn the_helper_is_found_by_agent_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::at(dir.path());
+        store.save(&cfg("10.0.0.2", Some("mac-1"))).unwrap();
+        store.save(&cfg("10.0.0.3", Some("mac-2"))).unwrap();
+        // mac-2 is current; mac-1 is still found.
+        assert_eq!(paired_mac(&store, "mac-1").unwrap().host, "10.0.0.2");
+        assert!(paired_mac(&store, "mac-3").is_none());
     }
 
     #[test]
