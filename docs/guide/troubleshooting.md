@@ -2,7 +2,7 @@
 
 Most errors print their fix on the line below them, so start there. This page covers what iosway can't detect by itself.
 
-**Start with the checks.** `iosway doctor` (or `d` in iosway's terminal) checks this computer and the Mac. On the Mac, `iosway-host status` says whether the host is running, `iosway-host doctor` checks everything else, and `iosway-host logs -f` follows the host's log.
+**Start with the checks.** `iosway doctor` checks this computer and the Mac. On the Mac, `iosway-host status` says whether the host is running, `iosway-host doctor` checks everything else, and `iosway-host logs -f` follows the host's log.
 
 **The host doesn't start, or starts without access to the screen.** The host must run as you, in your login session. Never start it with `sudo`. Starting it over SSH can also put it in a session without access to the screen, so run `iosway-host setup` from a terminal on the Mac's own desktop. `iosway-host doctor` reports when the LaunchAgent is loaded but not answering.
 

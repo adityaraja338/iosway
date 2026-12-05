@@ -129,7 +129,7 @@ Goal: the app is the product; the CLI is an optional extra.
 Done when: a new user installs one MSI, follows the wizard and runs their app, without a terminal.
 
 - Replaced 2026-12-04 by the maintainer: the Tauri 2 main window. M4 is now window-first `iosway` in the native window (spec `docs/superpowers/specs/2026-12-04-m4-window-first-iosway-design.md`, plan `docs/superpowers/plans/2026-12-04-m4-window-first-iosway.md`). Tray icon and start at login: not planned.
-- [x] [gui] Plain `iosway`, from any folder, opens the window and keeps a small server in the terminal (keys v i r l d a c ? q). Closing the last window asks Close the window / Stop iosway / Cancel; a window that dies leaves the server with "Window closed. Press v for a new one, q to quit."
+- [x] [gui] Plain `iosway`, from any folder, opens the window and keeps a small server in the terminal (keys v i r l d a c ? q). Replaced in M5 round 2 plan 2: plain `iosway` / `iwa start` opens the app and returns; the server and its keys are gone.
 - [x] [gui] Home screen in the window: Paired, On this network, Paired before (Wake, Forget), refreshed every few seconds; a Macs button in the simulator view goes back to it.
 - [x] [gui] Pairing in the window: the code box, wrong code with tries left, "Take over" when another PC uses the Mac.
 - [x] [client] Several paired Macs, one current: `iosway macs`, `macs use <name>`, `unpair [<name>]`. No migration: a PC paired with 0.13.0 or earlier pairs again once.
@@ -182,6 +182,7 @@ Done when: Claude Code, through the MCP server, can run the app, sign in through
 - [ ] [mcp] Frameworks other than Expo (as `run ios`). Regression suites or test files, XCTest: not planned for M5.
 - [ ] [mcp] Agent activity in the simulator window: a banner "Claude is controlling this simulator", a dot where it taps, and a Stop button.
 - [x] [host] M5 round 2 plan 1: one host serves several sessions from one PC or several (protocol 5; no active PC, `--force` or take-over), one native build at a time with a waiting step, a Mac port per Metro from 18081, and a fixed 9-digit host ID.
+- [x] [gui] M5 round 2 plan 2, the app (phase 1): `iwa start` (plain `iosway`, `iosway-agent start`) opens one app per PC with many sessions (one Mac and one simulator each, on one Mac or several), a left panel, tabs, New/Stop session, an output panel per session, pop-outs (Back to the app / Close the session / Cancel), the Metro popup that connects a session and runs it through the core's `run_ios`, background tabs paused (`/live` pause/resume), a tunnel helper per Mac, and Quit asking first. The terminal server, its keys, the window link and the window registry are deleted. Real-machine check left for the maintainer (PROGRESS.md, 2026-12-05).
 - [x] [mcp] Safety: only the paired Mac, an optional read-only mode (`iosway mcp --read-only`), every action logged in the host log (0.13).
 - Dropped 2026-12-04 by the maintainer: `iosway ui …` CLI commands and `--json` on every command.
 - [x] [docs] `AGENTS.md` explaining the loop: run the app, describe UI, act, wait, screenshot, check logs (and `docs/guide/ai-agents.md`).

@@ -43,9 +43,9 @@ app loads JS from your dev server ◀─────────
    iosway
    ```
 
-   A window opens and lists the Macs on your network. Pick yours and type the code the Mac shows (`iwh pair` shows a new one). The simulator opens in the window. The terminal stays open as a small server that prints what iosway does.
+   The iosway app opens, and the command returns. New session lists the Macs on your network. Pick yours, type the code the Mac shows (`iwh pair` shows a new one), and pick a simulator: it opens in a tab. Add more sessions, on the same Mac or another, as tabs.
 
-4. **Run.** Start your dev server in your project (`npx expo start --dev-client`). The window notices it and asks to run the app on the simulator. Or press `i` in iosway's terminal, `?` for the other keys.
+4. **Run.** Start your dev server in your project (`npx expo start --dev-client`). The app notices it and asks which session to connect it to, then syncs, builds and launches there; the steps show in that session's output panel. Or run `iosway run ios` in the project.
 
 Every step is also a command, if you prefer the terminal: `iosway pair`, `iosway view`, `iosway run ios` (see [Daily use](docs/guide/daily-use.md)).
 

@@ -6,15 +6,11 @@ iosway view --device "iPhone 16e"
 iosway view --quality sharp
 ```
 
-Or type `iosway` (see [Daily use](daily-use.md)), which opens it with a small server in the terminal, or press `v` there for another window. `iosway view` opens it on its own, without the server.
+Or type `iosway` (see [Daily use](daily-use.md)), which opens the iosway app. `iosway view` opens the app too, on a simulator of the Mac in use: the default one, or the one `--device` names. A session that already has that simulator is brought forward instead of starting another.
 
-This opens the simulator in its own window on your computer, inside a phone frame with working hardware buttons, a device picker, and buttons for Home, rotation, dark mode, screenshots and screen recording. The window, `iosway-agent`, is a native app on Windows, macOS and Linux, with the same look on each. The client installers include it. The Macs button in the toolbar goes back to the list of Macs (see [The window](daily-use.md#the-window)).
+Each session in the app shows one simulator, in the app's main window or in its own pop-out window. Inside a phone frame it has working hardware buttons, and buttons for Home, rotation, dark mode, screenshots and screen recording. The app, `iosway-agent`, is a native app on Windows, macOS and Linux, with the same look on each. The client installers include it. Sessions, tabs and pop-outs are described in [The app](daily-use.md#the-app).
 
-Each window shows one simulator, and all windows share one connection to the Mac. The terminal isn't needed once a window is open.
-
-- `iosway view` brings your most recently used window to the front, or opens one.
-- `iosway view --device "iPhone 16e"` brings that device's window to the front if it's open. If not, it asks whether to switch your most recent window to it (which shuts that window's simulator down on the Mac) or open a new window. `--new-window` and `--replace` answer for you.
-- Picking a different device in a window's device list asks the same question in a popup. Picking one that's already open in another window brings that window forward.
+Sessions on the same Mac share one connection to it. The terminal isn't needed once the app is open.
 
 **Close Device Hub (Xcode 27) or Simulator (Xcode 26) on the Mac while you use the window.** When either app shows a simulator, it takes that simulator's screen and the window gets no picture. The window tells you when it sees one of them open. `iosway run ios` doesn't open them; add `--show-mac` if you want it to.
 
@@ -40,13 +36,13 @@ The modifier key is Ctrl on Windows and Linux, and ⌘ on macOS. Below, "Mod" me
 
 The clipboard works both ways. Mod+V puts your clipboard on the simulator's pasteboard and pastes it, so any text works, not just what a US keyboard can type. Text you copy in iOS (Mod+C, Mod+X, or iOS's own Copy menu) is on your clipboard by the time you switch to another app. Only new iOS copies come across, so whatever you copy on your computer meanwhile isn't overwritten.
 
-A recording is made on the Mac and saved on your computer when you stop it. One left running stops by itself after 15 minutes. Closing the window or switching it to another device stops and saves it, unless it was the last window.
+A recording is made on the Mac and saved on your computer when you stop it. One left running stops by itself after 15 minutes. Stopping the session or quitting the app stops and saves it. Closing a pop-out with Back to the app doesn't: the session keeps recording in its tab.
 
 The footer shows the mode (Live or Fallback), the frame rate and the decode time, and the recording time while you record.
 
 Quality presets trade sharpness for bandwidth and Mac load: `sharp` is full resolution at about 14 Mbit/s, `balanced` (the default) is 75% resolution at about 8 Mbit/s, and `light` is half resolution at about 4 Mbit/s for Wi-Fi or a busy Mac.
 
-Several windows can watch the same simulator; they share one stream. The Mac stops streaming 30 seconds after the last window closes, so it doesn't use the Mac's resources when you're not looking. If the host booted the simulator for the window, it shuts it down then too (unless a sync or run is going on); a simulator that was already running is left alone.
+A session's tab and its pop-out share one stream. A session in a background tab keeps its connection, and the Mac stops sending it video until it's shown again. The Mac stops streaming 30 seconds after the session stops, so it doesn't use the Mac's resources when you're not looking. If the host booted the simulator for the window, it shuts it down then too (unless a sync or run is going on); a simulator that was already running is left alone.
 
 Current limits in live mode: pinch and other two-finger gestures aren't supported yet, and typing uses a US keyboard layout.
 

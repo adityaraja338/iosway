@@ -66,4 +66,4 @@ The Mac ends anything it was running for your computer, such as live views and l
 iosway doctor
 ```
 
-It runs this computer's checks (pairing, the connection, Metro, the tunnel), then the Mac's own checks, the same ones `iosway-host doctor` runs there. Press `d` in [iosway's terminal](daily-use.md#the-servers-keys) for the same thing.
+It runs this computer's checks (pairing, the connection, Metro, the tunnel), then the Mac's own checks, the same ones `iosway-host doctor` runs there.

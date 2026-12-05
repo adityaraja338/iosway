@@ -642,20 +642,25 @@ Backpressure: `pipe()` on the host, `copy_bidirectional` on the PC.
   after the header belong to the stream and are written to the local socket
   first.
 - It connects only to `127.0.0.1:pcPort`, then `[::1]:pcPort` (2 s each), and
-  only for ports in its own allowlist (`tunnel.json`): a host can't make the
+  only for ports in its own allowlist (that Mac's `tunnel-<agentId>.json`): a host can't make the
   PC connect anywhere else.
 - It does the local connect and the upgrade at the same time (the connection
   to the host and its answer get 3 s each, inside the host's 5 s); if either
   fails, it closes both (and sends `refused` if the local side failed).
 - It copies with `copy_bidirectional` (64 KiB buffers each way), with
   `TCP_NODELAY` on both sockets.
-- A background helper (`iosway tunnel serve`) holds the tunnel so it
-  outlives `iosway run ios`. It is single-instance (`tunnel.lock`), reads
-  `tunnel.json` every 500 ms, writes `tunnel-state.json` and logs to
-  `tunnel.log` (truncated at 1 MB), all in the PC's config folder. It reloads
-  config.json before each connect and reconnects 1 s after a loss. It exits on
-  401/403, 4001, 4009, a protocol mismatch, `iosway tunnel stop`,
-  `iosway unpair`, or a change of Mac. `iosway tunnel` shows its state.
+- A background helper per Mac (`iosway tunnel serve --mac <agentId>`) holds
+  that Mac's tunnel so it outlives `iosway run ios`, and one helper serves the
+  app, `run ios`, `reverse` and `mcp` alike. Each Mac has its own files in the
+  PC's config folder: it is single-instance per Mac (`tunnel-<agentId>.lock`),
+  reads `tunnel-<agentId>.json` every 500 ms, writes
+  `tunnel-<agentId>-state.json` and logs to `tunnel-<agentId>.log` (truncated
+  at 1 MB). Adding or removing a port for one Mac never touches another Mac's
+  file. It reloads that Mac's entry in config.json before each connect and
+  reconnects 1 s after a loss. It exits on 401/403, 4001, 4009, a protocol
+  mismatch, `iosway tunnel stop`, `iosway unpair` of that Mac, or when that
+  Mac has no tunnel ports left; the current Mac changing is no reason.
+  `iosway tunnel` shows each Mac's helper.
 
 ## Bonjour
 
