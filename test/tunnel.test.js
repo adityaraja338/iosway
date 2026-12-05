@@ -274,7 +274,7 @@ async function pcWithPort(opts = {}, service) {
   const pc = new FakePC(opts);
   await pc.connect();
   const port = await freePort();
-  const ports = await pc.setPorts([{ port, pcPort: service.port, name: 'metro' }]);
+  const ports = await pc.setPorts([{ port, pcPort: service.port, name: 'reverse' }]);
   assert.deepEqual(ports, [{ port, pcPort: service.port, macPort: port, listening: true }]);
   return { pc, port, service };
 }
@@ -291,7 +291,7 @@ describe('the control connection', () => {
     assert.deepEqual(pc.messages[1].ports, []);
     const svc = await echoService();
     const port = await freePort();
-    const ports = await pc.setPorts([{ port, pcPort: svc.port, name: 'metro' }]);
+    const ports = await pc.setPorts([{ port, pcPort: svc.port, name: 'reverse' }]);
     assert.deepEqual(ports, [{ port, pcPort: svc.port, macPort: port, listening: true }]);
     assert.equal(tunnel.listening(port), true);
     assert.deepEqual(tunnel.portsFor(pc.id), { connected: true, ports: [{ port, pcPort: svc.port, macPort: port, listening: true, connections: 0 }] });
@@ -647,6 +647,112 @@ describe('losing the control connection', () => {
   });
 });
 
+// `n` consecutive ports nothing listens on right now (the Metro range for a
+// test), below the ports the system hands out, so the test's own servers can't
+// land in it.
+async function freeRange(n) {
+  for (;;) {
+    const base = 20000 + Math.floor(Math.random() * 10000);
+    const servers = [];
+    let ok = true;
+    for (let p = base; p < base + n && ok; p++) {
+      const s = net.createServer();
+      ok = await new Promise((resolve) => {
+        s.once('error', () => resolve(false));
+        s.listen(p, '127.0.0.1', () => resolve(true));
+      });
+      if (ok) servers.push(s);
+    }
+    await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
+    if (ok) return base;
+  }
+}
+
+describe('Metro ports', () => {
+  let base;
+  let restore;
+  before(async () => {
+    base = await freeRange(4);
+    restore = setEnv({ IOSWAY_TUNNEL_METRO_BASE: base });
+  });
+  after(() => restore());
+  // At once, not after the grace, so the next test finds the range free.
+  const done = async (pc) => {
+    tunnel.closeFor(pc.id, 4001, 'test over');
+    await pc.closed;
+  };
+
+  test('METRO_BASE is 18081', () => assert.equal(tunnel.METRO_BASE, 18081));
+
+  test('two PCs each asking for metro 8081 get the first two Mac ports, and connections reach each PC\'s own server', async () => {
+    const svcA = await pcService((sock) => sock.end('A'));
+    const svcB = await pcService((sock) => sock.end('B'));
+    const a = new FakePC();
+    const b = new FakePC();
+    await a.connect();
+    await b.connect();
+    assert.deepEqual(await a.setPorts([{ port: 8081, pcPort: svcA.port, name: 'metro' }]), [{ port: 8081, pcPort: svcA.port, macPort: base, listening: true }]);
+    assert.deepEqual(await b.setPorts([{ port: 8081, pcPort: svcB.port, name: 'metro' }]), [{ port: 8081, pcPort: svcB.port, macPort: base + 1, listening: true }]);
+    assert.equal(await roundTrip(base, ''), 'A');
+    assert.equal(await roundTrip(base + 1, ''), 'B');
+
+    // Re-sending the same ports keeps the macPort.
+    assert.deepEqual(await a.setPorts([{ port: 8081, pcPort: svcA.port, name: 'metro' }]), [{ port: 8081, pcPort: svcA.port, macPort: base, listening: true }]);
+    // A PC's second Metro (8082) gets the next free one.
+    const two = await a.setPorts([{ port: 8081, pcPort: svcA.port, name: 'metro' }, { port: 8082, pcPort: svcA.port, name: 'metro' }]);
+    assert.deepEqual(two.map((p) => p.macPort), [base, base + 2]);
+    await done(a);
+    await done(b);
+    await svcA.close();
+    await svcB.close();
+  });
+
+  test('a Mac port held by another program is skipped', async () => {
+    const blocker = net.createServer();
+    blocker.listen(base, '127.0.0.1');
+    await once(blocker, 'listening');
+    const svc = await echoService();
+    const pc = new FakePC();
+    await pc.connect();
+    assert.deepEqual(await pc.setPorts([{ port: 8081, pcPort: svc.port, name: 'metro' }]), [{ port: 8081, pcPort: svc.port, macPort: base + 1, listening: true }]);
+    assert.equal(await roundTrip(base + 1, 'hi'), 'hi');
+    await done(pc);
+    await svc.close();
+    await new Promise((r) => blocker.close(r));
+  });
+
+  test('no free port in the range: an error naming it', async () => {
+    const restoreBase = setEnv({ IOSWAY_TUNNEL_METRO_BASE: 65500 }); // 65500..65599 runs past 65535
+    const blockers = [];
+    try {
+      for (let p = 65500; p <= 65535; p++) {
+        const s = net.createServer();
+        await new Promise((resolve) => { s.once('error', resolve); s.listen(p, '127.0.0.1', resolve); });
+        blockers.push(s);
+      }
+      const pc = new FakePC();
+      await pc.connect();
+      assert.deepEqual(await pc.setPorts([{ port: 8081, pcPort: 8081, name: 'metro' }]), [
+        { port: 8081, pcPort: 8081, macPort: 0, listening: false, error: 'No free port for Metro on the Mac (65500–65599).' },
+      ]);
+      await done(pc);
+    } finally {
+      restoreBase();
+      for (const s of blockers) s.close();
+    }
+  });
+
+  test('reverse ports still listen on their own port (+ the test offset)', async () => {
+    const svc = await echoService();
+    const pc = new FakePC();
+    await pc.connect();
+    const port = await freePort();
+    assert.deepEqual(await pc.setPorts([{ port, pcPort: svc.port, name: 'reverse' }]), [{ port, pcPort: svc.port, macPort: port, listening: true }]);
+    await done(pc);
+    await svc.close();
+  });
+});
+
 describe('through the real agent', () => {
   test('/tunnel and /tunnel/data go through server.js, and GET /tunnel/ports reports the port', async () => {
     const cfg = await agent.pair();
@@ -655,7 +761,7 @@ describe('through the real agent', () => {
     const hello = await pc.connect();
     assert.equal(hello.protocol, 2);
     const port = await freePort();
-    assert.deepEqual(await pc.setPorts([{ port, pcPort: svc.port, name: 'metro' }]), [{ port, pcPort: svc.port, macPort: port, listening: true }]);
+    assert.deepEqual(await pc.setPorts([{ port, pcPort: svc.port, name: 'reverse' }]), [{ port, pcPort: svc.port, macPort: port, listening: true }]);
     assert.equal(await roundTrip(port, 'through the agent'), 'through the agent');
     const ports = await agent.client.http.requestJson(cfg, 'GET', '/tunnel/ports');
     assert.equal(ports.connected, true);

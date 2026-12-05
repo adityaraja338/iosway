@@ -64,7 +64,8 @@ These environment variables exist for tests. Don't rely on them in real use.
 | `IOSWAY_FAKE_DNSSD_MAX_MS` | `test/fakes/dns-sd.js` | How long the fake runs at most (default 30 minutes), so it's never left behind |
 | `IOSWAY_WAKE_TARGET` | Rust core (`wake.rs`) | `<ip:port>` sends the Wake-on-LAN packets there instead of broadcasting; `off` (or any value that isn't an address) sends nothing |
 | `IOSWAY_NETWORK` | Rust CLI (`run ios`, `doctor`) | `direct` or `tunnel`. `direct` makes `run ios` connect directly, as `--direct` does. `tunnel` doesn't override `--direct` or `--metro-host`. Also for users |
-| `IOSWAY_TUNNEL_PORT_OFFSET` | Host (`tunnel.js`), Rust CLI (`reverse`) | The Mac listens on the PC's port plus this offset, so the PC side and the Mac side of a tunnel can run on one machine. Only with it may `reverse <port>:<pc-port>` use two different ports |
+| `IOSWAY_TUNNEL_PORT_OFFSET` | Host (`tunnel.js`), Rust CLI (`reverse`) | A reverse port listens on the Mac on the PC's port plus this offset, so the PC side and the Mac side of a tunnel can run on one machine. Only with it may `reverse <port>:<pc-port>` use two different ports |
+| `IOSWAY_TUNNEL_METRO_BASE` | Host (`tunnel.js`) | Where the Metro ports' range starts on the Mac (default 18081, 100 ports), so test hosts don't take the real 18081 |
 | `IOSWAY_TUNNEL_PENDING_MS` | Host (`tunnel.js`) | How long an accepted connection waits for the PC's data stream (default 5000) |
 | `IOSWAY_TUNNEL_GRACE_MS` | Host (`tunnel.js`) | How long the tunnel's listeners stay up after the PC's control connection is lost (default 10000) |
 | `IOSWAY_PAIRING_MS` | Host (`pairing.js`) | How long a pairing code lasts, in ms (default 2 minutes) |

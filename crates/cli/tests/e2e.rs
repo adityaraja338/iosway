@@ -505,8 +505,9 @@ fn agent_command(repo: &Path, tmp: &Path, args: &[&str]) -> Command {
 
 impl TestAgent {
     /// Starts an agent. `env` adds to (or overrides) its environment; without
-    /// `IOSWAY_TUNNEL_PORT_OFFSET` there, it gets an offset that puts Metro's
-    /// 8081 on a free port. The Mac is called `name` (the fake scutil's
+    /// `IOSWAY_TUNNEL_PORT_OFFSET` there, it gets an offset that puts a reverse
+    /// 8081 on a free port, and without `IOSWAY_TUNNEL_METRO_BASE` a Metro
+    /// range starting on a free port (not the real 18081). The Mac is called `name` (the fake scutil's
     /// `computerName`; "Test Mac" by default).
     fn start_named(repo: &Path, env: &[(&str, &str)], name: &str) -> TestAgent {
         let tmp = tempfile::Builder::new()
@@ -526,6 +527,7 @@ impl TestAgent {
             None => i32::from(closed_port()) - 8081,
         };
         cmd.env("IOSWAY_TUNNEL_PORT_OFFSET", offset.to_string());
+        cmd.env("IOSWAY_TUNNEL_METRO_BASE", closed_port().to_string());
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -2274,10 +2276,20 @@ fn free_udp_port() -> u16 {
     s.local_addr().unwrap().port()
 }
 
-/// An agent whose tunnel puts PC port `port` on a free port on the "Mac".
+/// An agent whose tunnel puts PC port `port` on a free port on the "Mac":
+/// as a reverse port (the offset), and as the first Metro (the Metro range
+/// starts there), so `mac_port(port)` is right for both.
 fn tunnel_world(repo: &Path, port: u16) -> World {
-    let offset = (i32::from(closed_port()) - i32::from(port)).to_string();
-    World::with_env(repo, &[("IOSWAY_TUNNEL_PORT_OFFSET", &offset)])
+    let mac = closed_port();
+    let offset = (i32::from(mac) - i32::from(port)).to_string();
+    let base = mac.to_string();
+    World::with_env(
+        repo,
+        &[
+            ("IOSWAY_TUNNEL_PORT_OFFSET", &offset),
+            ("IOSWAY_TUNNEL_METRO_BASE", &base),
+        ],
+    )
 }
 
 /// Sends `data` through `port` on 127.0.0.1 (the "Mac" side of a tunnel) and

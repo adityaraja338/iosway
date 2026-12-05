@@ -7,6 +7,7 @@
 // State, per PC (by client id):
 //   control   the live /tunnel WebSocket, or null (lost: the grace runs)
 //   ports     port -> { port, pcPort, macPort, name, servers, listening, error, connections }
+//             (a Metro's macPort is picked from METRO_BASE up; 0 while it has none)
 //   pending   accepted Mac-side sockets, paused, waiting for their data stream
 //   streams   joined pairs { mac, pc } (the Mac-side socket and the upgraded one)
 // A PC's entry lives while it has a control connection or is in its grace.
@@ -20,8 +21,14 @@ export const MAX_PORTS = 16;
 export const MAX_CONNECTIONS = 256; // waiting or open, per PC
 export const PENDING_MS = 5000; // an accepted connection waits this long for its data stream
 export const GRACE_MS = 10000; // listeners stay up this long after the control connection is lost
-// Test-only: macPort = port + offset (0 in real use).
+// Test-only: a reverse port's macPort = port + offset (0 in real use).
 export const portOffset = () => Number(process.env.IOSWAY_TUNNEL_PORT_OFFSET) || 0;
+// Each Metro gets its own Mac port, the first free one from here up (100 of
+// them), so sessions never collide, whatever port Metro uses on its PC.
+export const METRO_BASE = 18081;
+const METRO_PORTS = 100;
+// Test-only: IOSWAY_TUNNEL_METRO_BASE moves the range.
+const metroBase = () => Number(process.env.IOSWAY_TUNNEL_METRO_BASE) || METRO_BASE;
 // Test-only: shorter timers (IOSWAY_TUNNEL_PENDING_MS, IOSWAY_TUNNEL_GRACE_MS).
 const msFromEnv = (name, fallback) => {
   const ms = Number(process.env[name]);
@@ -191,7 +198,7 @@ async function reconcile(pc, list) {
   if (!Array.isArray(list)) return;
 
   for (const [port, p] of pc.ports) {
-    if (wanted.has(port)) continue;
+    if (wanted.get(port)?.name === p.name) continue; // a name change reopens (Metro and reverse pick macPort differently)
     pc.ports.delete(port);
     closePort(p);
     log(`${pc.name}: closed port ${p.macPort}`);
@@ -201,10 +208,9 @@ async function reconcile(pc, list) {
     const p = pc.ports.get(want.port);
     if (p) {
       p.pcPort = want.pcPort;
-      p.name = want.name;
       if (!p.listening) opening.push(openPort(pc, p));
     } else {
-      const fresh = { ...want, macPort: want.port + portOffset(), servers: [], listening: false, error: null, connections: 0, closed: false };
+      const fresh = { ...want, macPort: want.name === 'metro' ? 0 : want.port + portOffset(), servers: [], listening: false, error: null, connections: 0, closed: false };
       pc.ports.set(want.port, fresh);
       opening.push(openPort(pc, fresh));
     }
@@ -252,16 +258,52 @@ const errorText = (macPort, err) => (
     : err.code === 'EACCES' ? 'Ports below 1024 can\'t be used on the Mac.'
       : `Port ${macPort} can't be used on the Mac (${err.code || err.message}).`);
 
+// Whether another port entry (any PC's) holds Mac port `n`: listening, or a
+// Metro trying it right now.
+function held(self, n) {
+  for (const pc of pcs.values()) {
+    for (const q of pc.ports.values()) {
+      if (q !== self && !q.closed && q.macPort === n && (q.listening || (q.name === 'metro' && !q.error))) return true;
+    }
+  }
+  return false;
+}
+
 async function openPort(pc, p) {
+  if (p.name !== 'metro') return bind(pc, p);
+  // The lowest Mac port in the range that nobody holds and that binds. A
+  // candidate is claimed (p.macPort) before the await, so ports opening at the
+  // same time never pick the same one.
+  const base = metroBase();
+  const last = base + METRO_PORTS - 1;
+  if (p.port < 1024) return bind(pc, p);
+  for (let n = base; n <= Math.min(last, 65535); n++) {
+    if (n === agentPort || held(p, n)) continue;
+    p.macPort = n;
+    const inUse = await bind(pc, p);
+    if (p.listening || !inUse || p.closed || pc.closed) return;
+  }
+  p.macPort = 0;
+  p.error = `No free port for Metro on the Mac (${base}–${last}).`;
+  log(`${pc.name}: Metro on port ${p.pcPort}: ${p.error}`);
+}
+
+// Listens on p.macPort. On failure sets p.error and returns true when the port
+// was in use (the Metro range then tries the next one).
+async function bind(pc, p) {
   const { port, macPort } = p;
   p.error = null;
   if (port < 1024 || macPort < 1024) p.error = 'Ports below 1024 can\'t be used on the Mac.';
   else if (macPort > 65535) p.error = `Port ${macPort} can't be used on the Mac.`;
   else if (macPort === agentPort) p.error = `Port ${macPort} is the iosway host's own port.`;
-  else if (await answers(macPort)) p.error = `Port ${macPort} is in use on the Mac.`;
+  else if (await answers(macPort)) {
+    p.error = `Port ${macPort} is in use on the Mac.`;
+    log(`${pc.name}: port ${macPort}: ${p.error}`);
+    return true;
+  }
   if (p.error) {
     log(`${pc.name}: port ${macPort}: ${p.error}`);
-    return;
+    return false;
   }
   const make = () => net.createServer({ pauseOnConnect: true, allowHalfOpen: true }, (sock) => accept(pc, p, sock));
   const v4 = make();
@@ -270,7 +312,7 @@ async function openPort(pc, p) {
   } catch (err) {
     p.error = errorText(macPort, err);
     log(`${pc.name}: port ${macPort}: ${p.error}`);
-    return;
+    return err.code === 'EADDRINUSE';
   }
   const servers = [v4];
   const v6 = make();
@@ -283,16 +325,17 @@ async function openPort(pc, p) {
       v4.close();
       p.error = errorText(macPort, err);
       log(`${pc.name}: port ${macPort} on ::1: ${p.error}`);
-      return;
+      return err.code === 'EADDRINUSE';
     }
   }
   if (p.closed || pc.closed) { // removed or torn down while listening
     for (const s of servers) s.close();
-    return;
+    return false;
   }
   p.servers = servers;
   p.listening = true;
   log(`${pc.name}: localhost:${macPort} on the Mac -> port ${p.pcPort} on the PC`);
+  return false;
 }
 
 // ---- connections -----------------------------------------------------------

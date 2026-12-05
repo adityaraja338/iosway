@@ -36,10 +36,12 @@ In direct mode, macOS's Local Network privacy can keep the host off your network
 
 ## One Mac as host and client
 
-One Mac can be both: the host runs the simulator and builds, and `iosway` runs in your project on the same Mac. Metro on `8081` and the host's tunnel listener on `localhost:8081` would collide, so give the host's listener an offset:
+One Mac can be both: the host runs the simulator and builds, and `iosway` runs in your project on the same Mac. Pair with `iosway pair 127.0.0.1`. Metro needs nothing more: the host's tunnel gives each Metro its own port from `18081` up, so it never collides with Metro on `8081`, and runs tell the app to use that port.
+
+A port from `iosway reverse` listens on the same port on the Mac, so it would collide with your backend on that port. To reverse ports on one Mac, give the host's listeners an offset:
 
 ```bash
 IOSWAY_TUNNEL_PORT_OFFSET=10000 iosway-host install
 ```
 
-This puts the offset in the host's LaunchAgent and restarts it. The host then listens on `18081`, and runs tell the app to use that port. Then pair with `iosway pair 127.0.0.1`.
+This puts the offset in the host's LaunchAgent and restarts it. `iosway reverse 3000` then listens on `13000` on the Mac.

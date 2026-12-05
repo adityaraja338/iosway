@@ -559,6 +559,8 @@ A port's `error` is one of:
 - `Port <macPort> is the iosway host's own port.`
 - `Port <macPort> can't be used on the Mac.` (above 65535 with the test
   offset), or `Port <macPort> can't be used on the Mac (<error code>).`
+- `No free port for Metro on the Mac (18081–18180).` (a Metro port; its
+  `macPort` is then 0)
 
 PC to host:
 
@@ -567,11 +569,21 @@ PC to host:
 | `ports` | `ports: [ { port, pcPort, name: "metro" \| "reverse" } ]` | The whole wanted set: after the hello and after every change. `pcPort` defaults to `port`. The host reconciles: it opens new ports, closes removed ones (connections already open on a removed port keep going), and tries ports that failed again. Duplicates are ignored. |
 | `refused` | `id`, `msg` | The PC's local port for `id` didn't answer. |
 
+**Mac ports:** each port named `metro` gets its own Mac port: the lowest from
+**18081** up (`METRO_BASE`, 100 ports, to 18180) that no port of any PC holds
+and that the host can listen on (one in use by another program is skipped).
+It keeps that `macPort` while it stays in the PC's wanted set, so re-sending
+the same ports changes nothing. So two sessions never collide, from one PC or
+several, and every PC's Metro can stay on 8081; `iosway run ios` sends the
+`macPort` it gets back as `devServerUrl`. Changing a port's `name` reopens it.
+`IOSWAY_TUNNEL_METRO_BASE` moves the range, for tests only. A `reverse` port
+listens on `port + IOSWAY_TUNNEL_PORT_OFFSET`, an offset for tests on one
+machine that is 0 in real use (so the Mac port equals the PC port). The PC's
+`iosway reverse` refuses a PC port that differs from the Mac port unless that
+offset is set.
+
 **Limits:** at most 16 ports per PC (more are left out, with an `error`); ports
-1024–65535 only; never the host's own port. `macPort = port +
-IOSWAY_TUNNEL_PORT_OFFSET`, an offset for tests on one machine that is 0 in
-real use (so the Mac port equals the PC port). The PC's `iosway reverse`
-refuses a PC port that differs from the Mac port unless that offset is set.
+1024–65535 only; never the host's own port.
 
 **Mac listeners:** for each port, `net.createServer({ pauseOnConnect: true,
 allowHalfOpen: true })` on `127.0.0.1:macPort` and on `[::1]:macPort`

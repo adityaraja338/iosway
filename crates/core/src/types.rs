@@ -186,7 +186,9 @@ pub struct RotateResponse {
 }
 
 /// One tunnel port as the Mac sees it, in `GET /tunnel/ports` and in the
-/// `/tunnel` `ports` message. `mac_port` is `port` plus the test-only
+/// `/tunnel` `ports` message. For a Metro port, `mac_port` is the host's pick,
+/// the first free port from 18081 up (0 when none is free), so sessions never
+/// collide; for a reverse port it is `port` plus the test-only
 /// `IOSWAY_TUNNEL_PORT_OFFSET` (0 in real use).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
