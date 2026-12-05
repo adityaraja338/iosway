@@ -306,8 +306,7 @@ impl Client {
             .await
     }
 
-    /// `GET /crashes` (protocol 4: check `version::agent_tools_2_supported`
-    /// first): the app's crash reports, newest first. Query order and encoding
+    /// `GET /crashes`: the app's crash reports, newest first. Query order and encoding
     /// as `URLSearchParams`.
     pub async fn crashes(&self, q: &CrashQuery) -> Result<Vec<CrashReport>> {
         let params = [
@@ -358,7 +357,7 @@ impl Client {
             .await
     }
 
-    /// `POST /ui/describe` (protocol 3: check `version::ui_supported` first).
+    /// `POST /ui/describe`.
     pub async fn ui_describe(&self, req: &UiDescribe) -> Result<UiScreen> {
         self.json(
             Method::POST,

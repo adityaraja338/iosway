@@ -10,9 +10,6 @@ use iosway_core::sync::{find_project_root, project_id};
 use iosway_core::types::{
     CrashQuery, LogsQuery, SimRequest, UiAction, UiDescribe, UiIdle, UiScreen,
 };
-use iosway_core::version::{
-    agent_tools_2_supported, ui_supported, AGENT_TOOLS_2_HOST_TOO_OLD, UI_HOST_TOO_OLD,
-};
 use iosway_core::{Client, ConfigStore, Error, Result};
 use serde_json::{json, Value};
 
@@ -287,28 +284,10 @@ impl Tools {
         Ok(Client::new(cfg).with_caller("mcp"))
     }
 
-    /// [`Tools::client`] for a host with protocol 4's routes (long press, grant, crashes).
-    async fn tools_2_client(&self) -> Result<Client> {
-        let client = self.client().await?;
-        if !agent_tools_2_supported(&client.health().await?) {
-            return Err(Error::Other(AGENT_TOOLS_2_HOST_TOO_OLD.into()));
-        }
-        Ok(client)
-    }
-
     /// The project id, when the server runs inside a project (the host finds
     /// the app under test from it).
     fn project(&self) -> Option<String> {
         self.root().ok().map(|r| project_id(&r))
-    }
-
-    /// [`Tools::client`] for a host that has the `/ui` routes.
-    async fn screen_client(&self) -> Result<Client> {
-        let client = self.client().await?;
-        if !ui_supported(&client.health().await?) {
-            return Err(Error::Other(UI_HOST_TOO_OLD.into()));
-        }
-        Ok(client)
     }
 
     fn root(&self) -> Result<PathBuf> {
@@ -345,7 +324,6 @@ impl Tools {
             "reachable": true,
             "name": client.config().mac_name,
             "version": health.version,
-            "uiTools": ui_supported(&health),
         });
         Ok((mac, json!(idb)))
     }
@@ -449,7 +427,7 @@ impl Tools {
     /// to 90 s: the idle wait sees Expo's "Bundling 99%…" as quiet), then
     /// describes it.
     async fn settled_screen(&self, req: UiDescribe) -> Result<UiScreen> {
-        let client = self.screen_client().await?;
+        let client = self.client().await?;
         self.settle(&client).await;
         let (wait, every) = BUNDLE_WAIT;
         let end = Instant::now() + wait;
@@ -501,7 +479,7 @@ impl Tools {
     }
 
     async fn describe_ui(&self, args: &Value) -> Result<Value> {
-        let client = self.screen_client().await?;
+        let client = self.client().await?;
         let req = UiDescribe {
             device: None,
             all: args["all"] == true,
@@ -512,7 +490,7 @@ impl Tools {
     }
 
     async fn screenshot(&self, args: &Value) -> Result<Value> {
-        let client = self.screen_client().await?;
+        let client = self.client().await?;
         let width = (args["full"] != true).then_some(SCREENSHOT_WIDTH);
         let png = client
             .screenshot_scaled(self.device.as_deref(), width)
@@ -524,11 +502,7 @@ impl Tools {
 
     /// tap, type, scroll and longpress through `/ui/action`.
     async fn act(&self, action: &str, args: &Value) -> Result<Value> {
-        let client = if action == "longpress" {
-            self.tools_2_client().await?
-        } else {
-            self.screen_client().await?
-        };
+        let client = self.client().await?;
         let req = UiAction {
             device: self.device.clone(),
             action: action.into(),
@@ -550,7 +524,7 @@ impl Tools {
     /// A swipe between two points, through `/input` (which takes them as
     /// fractions of the screen).
     async fn swipe(&self, args: &Value) -> Result<Value> {
-        let client = self.screen_client().await?;
+        let client = self.client().await?;
         let [x, y, x2, y2] = ["x", "y", "x2", "y2"].map(|k| args[k].as_f64());
         let (Some(x), Some(y), Some(x2), Some(y2)) = (x, y, x2, y2) else {
             return Err(Error::Other("swipe needs x, y, x2 and y2 (points).".into()));
@@ -572,7 +546,7 @@ impl Tools {
     }
 
     async fn press_button(&self, args: &Value) -> Result<Value> {
-        let client = self.screen_client().await?;
+        let client = self.client().await?;
         let button = str_arg(args, "button").unwrap_or_default();
         let ev = json!({ "kind": "button", "button": button, "device": self.device });
         client.input(&ev).await?;
@@ -621,11 +595,7 @@ impl Tools {
 
     /// A `POST /sim` action on the server's device, for the app under test.
     async fn sim(&self, action: &str, value: Option<Value>) -> Result<Value> {
-        let client = if action == "grant" {
-            self.tools_2_client().await?
-        } else {
-            self.client().await?
-        };
+        let client = self.client().await?;
         let req = SimRequest {
             action: action.into(),
             value,
@@ -688,12 +658,12 @@ impl Tools {
             bundle_id: None,
             since: str_arg(args, "since"),
         };
-        let crashes = self.tools_2_client().await?.crashes(&q).await?;
+        let crashes = self.client().await?.crashes(&q).await?;
         Ok(result(serde_json::to_value(crashes)?, false))
     }
 
     async fn wait_for(&self, args: &Value) -> Result<Value> {
-        let client = self.screen_client().await?;
+        let client = self.client().await?;
         let req = UiIdle {
             device: self.device.clone(),
             timeout_ms: args["timeout_ms"].as_u64(),
@@ -997,20 +967,6 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn a_host_without_ui_routes_is_told_to_update() {
-        fn old(_: &str, path: &str) -> (u16, Value) {
-            match path {
-                "/health" => (200, json!({ "ok": true, "protocol": 2 })),
-                _ => (404, json!({ "error": "No route" })),
-            }
-        }
-        let (_home, mut tools) = paired(mock_agent(old));
-        let r = tools.call("tap", &json!({ "label": "x" })).await.unwrap();
-        assert_eq!(r["isError"], true);
-        assert_eq!(text(&r), UI_HOST_TOO_OLD);
-    }
-
-    #[tokio::test]
     async fn bad_arguments_are_tool_errors() {
         let (_home, mut tools) = paired(mock_agent(two_deletes));
         let r = tools.call("logs", &json!({ "source": "x" })).await.unwrap();
@@ -1092,14 +1048,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn long_press_needs_a_new_host_and_lists_ambiguous_matches() {
-        let (_home, mut tools) = paired(mock_agent(two_deletes));
-        let r = tools
-            .call("long_press", &json!({ "label": "Delete" }))
-            .await
-            .unwrap();
-        assert_eq!(text(&r), AGENT_TOOLS_2_HOST_TOO_OLD);
-
+    async fn long_press_lists_ambiguous_matches() {
         let (_home, mut tools) = paired(mock_agent(four));
         let r = tools
             .call("long_press", &json!({ "label": "Delete", "seconds": 2 }))

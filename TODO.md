@@ -138,7 +138,7 @@ Done when: a new user installs one MSI, follows the wizard and runs their app, w
 - [ ] [gui] Home screen: show the address when two paired Macs share a name.
 - [ ] [view] The JPEG-fallback footer runs the reason into the status line.
 - [ ] [view] `iosway view` with no device may reopen a same-named device on another runtime.
-- [ ] [host] A per-simulator "in use" count for shutting down a simulator the host booted for a window (today it checks the host-wide busy flag).
+- [x] [host] A per-simulator "in use" count for shutting down a simulator the host booted for a window (M5 round 2 plan 1: a run counts its simulator as in use).
 - [ ] [view] Windows: measure the title bar's size instead of the fixed allowance.
 - [ ] [client] `doctor` on a Mac or Linux client says "This PC" and shows a Wake-on-LAN address of 02:00:00:00:00:00 when host and client are the same Mac.
 - [ ] [host] setup marks the iOS runtime and simulator "Waiting for: Xcode components" even when runtimes are installed; the Mac block's Xcode line shows /Applications/Xcode.app when another Xcode is selected.
@@ -181,6 +181,7 @@ Done when: Claude Code, through the MCP server, can run the app, sign in through
 - [x] [mcp] Structured results and clear errors ("element 'Sign in' not found; visible buttons: ..."), never just "failed".
 - [ ] [mcp] Frameworks other than Expo (as `run ios`). Regression suites or test files, XCTest: not planned for M5.
 - [ ] [mcp] Agent activity in the simulator window: a banner "Claude is controlling this simulator", a dot where it taps, and a Stop button.
+- [x] [host] M5 round 2 plan 1: one host serves several sessions from one PC or several (protocol 5; no active PC, `--force` or take-over), one native build at a time with a waiting step, a Mac port per Metro from 18081, and a fixed 9-digit host ID.
 - [x] [mcp] Safety: only the paired Mac, an optional read-only mode (`iosway mcp --read-only`), every action logged in the host log (0.13).
 - Dropped 2026-12-04 by the maintainer: `iosway ui …` CLI commands and `--json` on every command.
 - [x] [docs] `AGENTS.md` explaining the loop: run the app, describe UI, act, wait, screenshot, check logs (and `docs/guide/ai-agents.md`).

@@ -93,33 +93,6 @@ async fn lost_fires_when_the_agent_closes() {
 }
 
 #[tokio::test]
-async fn paired_elsewhere_while_online() {
-    let agent = MockAgent::session(|_| {
-        SessionPlan::Hello(
-            hello(Some(5)),
-            Then::CloseAfter(
-                Duration::from_millis(300),
-                4003,
-                "This Mac was paired with DESKTOP-2".into(),
-            ),
-        )
-    })
-    .await;
-    let session = Session::hold(&agent.config()).await.unwrap();
-    let state = tokio::time::timeout(Duration::from_secs(3), session.lost())
-        .await
-        .unwrap();
-    assert_eq!(
-        state,
-        SessionState::Refused("This Mac was paired with DESKTOP-2".into())
-    );
-    assert_eq!(
-        state.node_message("h", 1, true).as_deref(),
-        Some("This Mac was paired with DESKTOP-2")
-    );
-}
-
-#[tokio::test]
 async fn hold_when_unreachable() {
     let port = closed_port();
     let cfg = support::config(port);

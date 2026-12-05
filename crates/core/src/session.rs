@@ -12,8 +12,7 @@ use tokio::sync::{mpsc, watch};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::ws::{
-    check_hello, connect_ws, pump, ConnectError, End, Hello, CLOSE_TAKEN_OVER, CLOSE_UNPAIRED,
-    UNPAIRED_REASON,
+    check_hello, connect_ws, pump, ConnectError, End, Hello, CLOSE_UNPAIRED, UNPAIRED_REASON,
 };
 
 /// How long to wait between attempts while the Mac is unreachable (`Reconnect::Immediately`).
@@ -32,7 +31,7 @@ pub enum Reconnect {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Offline {
     /// It was online and the Mac stopped answering, or closed it with a code
-    /// other than 4001 or 4003.
+    /// other than 4001.
     Lost,
     /// It couldn't connect; the detail is `ws::ConnectError::Unreachable`'s.
     Unreachable(String),
@@ -54,7 +53,6 @@ pub enum SessionState {
     /// - a 401/403 on the upgrade: the `x-iosway-error` text
     /// - a 404: `ws::OLDER_AGENT`
     /// - a hello with another protocol: `version::protocol_problem`
-    /// - a 4003 close: its reason, or "This Mac was paired with another PC." if empty
     /// - a 4001 close (this PC was unpaired on the Mac, or its token revoked):
     ///   its reason, or `ws::UNPAIRED_REASON` ("This PC was unpaired on the Mac.
     ///   Pair again: iosway pair") if empty
@@ -236,14 +234,6 @@ fn unpaired(reason: String) -> SessionState {
     })
 }
 
-fn paired_elsewhere(reason: String) -> SessionState {
-    SessionState::Refused(if reason.is_empty() {
-        "This Mac was paired with another PC.".into()
-    } else {
-        reason
-    })
-}
-
 /// The session task: the window's `session_task` retry policy, reporting
 /// through `report`, ending at once when `stop` fires.
 async fn run(cfg: Config, reconnect: Reconnect, report: Reporter, mut stop: watch::Receiver<bool>) {
@@ -287,10 +277,6 @@ async fn run(cfg: Config, reconnect: Reconnect, report: Reporter, mut stop: watc
                 };
                 match ended {
                     End::Stopped => return,
-                    End::Closed(CLOSE_TAKEN_OVER, reason) => {
-                        report.set(paired_elsewhere(reason));
-                        return;
-                    }
                     End::Closed(CLOSE_UNPAIRED, reason) => {
                         report.set(unpaired(reason));
                         return;
@@ -353,10 +339,6 @@ mod tests {
             protocol: 0,
         };
         assert_eq!(online.node_message("h", 1, true), None);
-        assert_eq!(
-            paired_elsewhere(String::new()),
-            SessionState::Refused("This Mac was paired with another PC.".into())
-        );
         assert_eq!(
             unpaired(String::new()),
             SessionState::Refused(

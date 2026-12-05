@@ -44,8 +44,6 @@ pub const OLDER_AGENT: &str = "The Mac runs an older iosway host. Update it on t
 /// Close code: this PC was unpaired on the Mac, or its token was revoked. Final:
 /// stop and show the reason (default [`UNPAIRED_REASON`]).
 pub const CLOSE_UNPAIRED: u16 = 4001;
-/// Close code: another PC took the Mac over. Final.
-pub const CLOSE_TAKEN_OVER: u16 = 4003;
 /// Close code on `/tunnel` only: replaced by a newer `/tunnel` from the same PC.
 /// The helper that held it exits.
 pub const CLOSE_REPLACED: u16 = 4009;
@@ -217,7 +215,7 @@ pub enum Hello {
     },
     /// Why this client can't work with the agent: `version::protocol_problem`.
     Mismatch(String),
-    /// The agent closed the session before saying hello (4003: paired with another PC).
+    /// The agent closed the session before saying hello (4001: this PC was unpaired).
     Closed(u16, String),
 }
 

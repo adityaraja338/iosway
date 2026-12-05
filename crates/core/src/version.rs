@@ -71,22 +71,6 @@ pub fn pc_too_old(msg: &Health) -> String {
     )
 }
 
-/// Whether the agent has the `/ui` routes the agent tools use (protocol 3).
-pub fn ui_supported(msg: &Health) -> bool {
-    agent_protocol(msg) >= 3
-}
-
-/// The message when [`ui_supported`] is false.
-pub const UI_HOST_TOO_OLD: &str = "The Mac's iosway-host is too old for agent tools. Update it on the Mac: npm i -g iosway-host@latest";
-
-/// Whether the agent has long press, `grant` and `/crashes` (protocol 4).
-pub fn agent_tools_2_supported(msg: &Health) -> bool {
-    agent_protocol(msg) >= 4
-}
-
-/// The message when [`agent_tools_2_supported`] is false.
-pub const AGENT_TOOLS_2_HOST_TOO_OLD: &str = "The Mac's iosway-host is too old for this tool. Update it on the Mac: npm i -g iosway-host@latest";
-
 /// None when this PC can work with the agent: its protocol (from `/health` or a
 /// hello) is in `[MIN_AGENT_PROTOCOL, PROTOCOL]`. Below that, including 0 or
 /// missing: [`mac_too_old`].

@@ -137,7 +137,7 @@ Unless a route says otherwise, a failure is a JSON body with the status set:
 | 401 | Bad or missing token, or another PC's token. |
 | 403 | A missing or malformed client id (`code: "other-client"`), 16 PCs already paired (`code: "too-many-pcs"`), or a pairing-code refusal (see Pairing by code). |
 | 404 | No such route: `{ "error": "No route <METHOD> <path>" }`. Routes match on method and path, so a wrong method is also 404. |
-| 409 | The Mac is busy with a sync or build (`The Mac is busy (sync). Try again when it finishes.`), or the app under test isn't known yet (`code: "no-app"`, `Run the app first, so iosway knows which app this is.`: `POST /sim` `push` and `grant`, `GET /crashes`). |
+| 409 | The app under test isn't known yet (`code: "no-app"`, `Run the app first, so iosway knows which app this is.`: `POST /sim` `push` and `grant`, `GET /crashes`). |
 | 413 | Body larger than the route's limit. |
 | 500 | Anything else, such as a failed `simctl` call. |
 
@@ -147,8 +147,21 @@ codes, `by` or `attemptsLeft`.
 If a route fails after it has started streaming (`/run`, `/logs`, `/stream`), the
 host just ends the response.
 
-**Busy lock.** Only one sync or build runs at a time. `POST /sync/manifest`,
-`POST /sync/upload` and `POST /run` take the lock and return 409 while it's held.
+**Locks** (`src/agent/locks.js`). Nothing is refused for being busy; a request
+waits its turn:
+
+- **A project lock:** `POST /sync/manifest`, `POST /sync/upload` and the whole
+  of `POST /run` take turns per project (two PCs may share a project). Syncs
+  and runs of different projects go at once.
+- **The build slot:** one native build at a time on the Mac. A run that has to
+  wait emits the step `Waiting for the build of <project> from <PC name>` and
+  goes on by itself when that build ends, failed or not.
+- **Simulators in use:** a run counts its simulator as in use, and the idle
+  shutdown leaves a simulator in use running.
+
+Every held lock keeps the Mac awake. The status file's `busy` lists the
+holders (`<project> from <PC name>`, joined with `, `), or `null`; `clean`
+and `doctor` read it.
 
 ## HTTP routes
 
@@ -162,14 +175,14 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether a host is running: `iosway-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a iosway host already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "iosway-host", "version": "0.9.0", "protocol": 4, "protocolMin": 2, "protocolMax": 4, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 4 for a request without `x-iosway-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the host's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`iosway doctor` just calls `GET /doctor`). |
+| `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether a host is running: `iosway-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a iosway host already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "iosway-host", "version": "0.9.0", "protocol": 5, "protocolMin": 5, "protocolMax": 5, "agentId": "740078558", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 5 for a request without `x-iosway-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the host's range; `agentId` is the host ID: 9 digits, the first 8 bytes (big-endian) of `sha256("iosway-host-id:" + IOPlatformUUID)` mod 10⁹, zero-padded. The UUID comes from `ioreg -rd1 -c IOPlatformExpertDevice`, so the ID is the same across reinstalls and a deleted `IOSWAY_HOME`, and it is never stored. A Mac without a readable UUID refuses to start (`Can't read this Mac's hardware ID (ioreg)`). `iosway-host status` and `iosway macs` show it grouped by three (`740 078 558`); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`iosway doctor` just calls `GET /doctor`). |
 | `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, connectedPcs, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `connectedPcs` (protocol 5) is the names of the PCs connected right now; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the host is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. Also `agentId`, `macName`; `pcs` (the number of paired PCs); `wake`: `{ mac, interface, address, netmask }` of the Mac's interface this request came in on (`req.socket.localAddress` matched against `os.networkInterfaces()`), or `null`; `tunnel`: this PC's `{ connected, ports }` as `GET /tunnel/ports`; `bonjour`: `{ state: "starting" \| "registered" \| "failed" \| "off", name }`. `awake.reasons` can also hold `"tunnel"` (while a tunnel data stream is open). |
 | `GET /doctor` | Advertised as `doctor` in `/health` `features`. Checked like `/info` (token, then admission). | `{ "checks": [ { id, title, status, detail, fix, manual } ] }`: the Mac's own checks, as `iosway-host doctor` runs them (`runChecks({ scope: "doctor" })` in `src/agent/checks.js`, through `publicResult`). `status` is `ok`, `warn`, `fail` or `skipped`. `fix` is `{ commands, sudo, slow }` (`commands` a list of argv lists, or `null`) or `null`; `manual` is a hint for the user, or empty. `iosway doctor` shows these under "The Mac (<name>)". |
 | `GET /devices[?all]` | `all` (any value) includes non-iOS runtimes. | `{ "devices": [device, ...] }`, newest runtime first. |
 | `GET /probe?url=` | An `http://` or `https://` URL the Mac should fetch (3 s timeout). Used to check that the Mac reaches Metro. | `{ "ok", "status", "body" }` (body cut to 200 chars), or `{ "ok": false, "error" }`. Always 200 once the URL is accepted. |
 | `POST /sync/manifest` | `{ "project": id, "files": { "<rel path>": "<sha1 hex>" } }` (64 MiB limit). | `{ "need": ["<rel path>", ...], "deleted": n }`. See Sync. |
 | `POST /sync/upload?project=` | Body: a gzip tar of the files in `need`. The client sends `content-type: application/gzip`; the host doesn't check it. | `{ "ok": true, "files": n }` (n = number of paths that were pending). |
-| `POST /run` | `{ "project", "device"?, "devServerUrl"?, "recipe"?, "rebuild"?: false, "clean"?: false, "cng"?: true, "showUI"?: false }`. `devServerUrl` is where the PC's dev server (Metro) is. `recipe` picks the framework recipe by id (`expo`); without it the host detects one. | 200 with an NDJSON stream; see Run events. 400 if the project id is invalid, it was never synced, `recipe` is unknown, or no recipe matches the project; 409 if busy. |
+| `POST /run` | `{ "project", "device"?, "devServerUrl"?, "recipe"?, "rebuild"?: false, "clean"?: false, "cng"?: true, "showUI"?: false }`. `devServerUrl` is where the PC's dev server (Metro) is. `recipe` picks the framework recipe by id (`expo`); without it the host detects one. | 200 with an NDJSON stream; see Run events. 400 if the project id is invalid, it was never synced, `recipe` is unknown, or no recipe matches the project. |
 | `POST /sim` | `{ "action", "device"?, "value"?, "project"?, "bundleId"? }`. See the action table. | `{ "ok": true, "device": device }`; rotations add `"rotation": { from, to, reported, via, errors }`. |
 | `GET /screenshot?device=&width=` | `width` (protocol 3): a whole number of pixels, clamped to 16 to 4000; the PNG is scaled with `sips -Z <width>`, so its longer side is at most that. A non-number is a 400. | `image/png` bytes. |
 | `GET /pasteboard?device=` | | `{ "text": "..." }` |
@@ -327,7 +340,7 @@ treat the run as lost.
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `step` | `msg` | A new phase: `Preparing simulator`, `Checking JS dependencies`, `Fingerprinting native code`, `Building native iOS app (...)`, `Installing app`, `Launching`, plus build sub-steps. Clients show these as headers. |
+| `step` | `msg` | A new phase: `Preparing simulator`, `Checking JS dependencies`, `Fingerprinting native code`, `Building native iOS app (...)`, `Installing app`, `Launching`, plus build sub-steps, and while it waits for a lock `Waiting for <project> from <PC name>` (another run or sync of the project) or `Waiting for the build of <project> from <PC name>` (see Locks). Clients show these as headers. |
 | `info` | `msg` | Detail for the current step (device name, dependency status, fingerprint, opened URL). |
 | `warn` | `msg` | Something the user should fix but the run continues (Metro unreachable from the Mac). |
 | `log` | `line`, `stream` | One line of output from a Mac-side command; `stream` is `stdout` or `stderr`. |
@@ -446,7 +459,7 @@ An unknown `t` gets an `error` reply (`Unknown message <t>`).
 
 - The window (`desktop/src/core/net.rs`, using `connect_ws` in
   `crates/core/src/ws.rs`) connects directly. It treats a refused upgrade (401/403)
-  as code 4003 (stop and show the reason) and an unreachable Mac as 4000 (wait and
+  as final (stop and show the reason) and an unreachable Mac as 4000 (wait and
   retry); a 404 becomes a `fatal` saying the host is too old.
 - It is the only `/live` client.
 
@@ -639,7 +652,7 @@ Backpressure: `pipe()` on the host, `copy_bidirectional` on the PC.
   `tunnel.json` every 500 ms, writes `tunnel-state.json` and logs to
   `tunnel.log` (truncated at 1 MB), all in the PC's config folder. It reloads
   config.json before each connect and reconnects 1 s after a loss. It exits on
-  401/403, 4001, 4003, 4009, a protocol mismatch, `iosway tunnel stop`,
+  401/403, 4001, 4009, a protocol mismatch, `iosway tunnel stop`,
   `iosway unpair`, or a change of Mac. `iosway tunnel` shows its state.
 
 ## Bonjour

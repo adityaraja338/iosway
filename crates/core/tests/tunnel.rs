@@ -342,7 +342,7 @@ async fn it_reconnects_after_a_loss_and_sends_the_ports_again() {
 }
 
 #[tokio::test]
-async fn it_stops_for_good_on_4001_4003_and_4009() {
+async fn it_stops_for_good_on_4001_and_4009() {
     let case = |code: u16, reason: &'static str, expected: String| async move {
         let agent = TunnelAgent::start(move |_| {
             ControlPlan::CloseAfter(Duration::from_millis(200), code, reason.into())
@@ -361,12 +361,6 @@ async fn it_stops_for_good_on_4001_4003_and_4009() {
             "This PC was unpaired on the Mac. Pair again: iosway pair",
             UNPAIRED_REASON.into()
         ),
-        case(
-            4003,
-            "This Mac was paired with DESKTOP-2",
-            "This Mac was paired with DESKTOP-2".into()
-        ),
-        case(4003, "", "This Mac was paired with another PC.".into()),
         case(4009, "", REPLACED_REASON.into()),
     );
 }

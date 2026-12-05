@@ -2,7 +2,7 @@
 
 ## How the app reaches your dev server
 
-The app in the simulator loads its JavaScript from your dev server (Metro, on port 8081) at `localhost:8081`. On the Mac, the host listens on that port, on its own loopback, and passes each connection through a tunnel that your computer opens. The Mac never connects to your computer, so you don't need a firewall rule for Metro.
+The app in the simulator loads its JavaScript from your dev server (Metro, on port 8081). On the Mac, the host gives that Metro its own port, from `18081` up (the next free one when another session or program holds it), listens there on its own loopback, and passes each connection through a tunnel that your computer opens. The Mac never connects to your computer, so you don't need a firewall rule for Metro.
 
 The tunnel starts with the first iOS run and stays up in a small background helper after the run ends. `iosway tunnel` shows it and its ports, and `iosway tunnel stop` ends it.
 

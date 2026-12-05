@@ -11,10 +11,7 @@ use iosway_core::mjpeg::PartParser;
 use iosway_core::run::{RunDone, RunEvent, RunRequest};
 use iosway_core::session::{Session, SessionState};
 use iosway_core::types::{CrashQuery, LogsQuery, SimRequest, UiAction, UiDescribe, UiIdle};
-use iosway_core::version::{
-    agent_tools_2_supported, mac_too_old, pc_too_old, protocol_problem, ui_supported,
-    AGENT_TOOLS_2_HOST_TOO_OLD, UI_HOST_TOO_OLD,
-};
+use iosway_core::version::{mac_too_old, pc_too_old, protocol_problem};
 use iosway_core::ws::{self, check_hello, connect_ws, ConnectError, Hello, OLDER_AGENT};
 use iosway_core::{metro, Error, VERSION};
 use serde_json::json;
@@ -51,7 +48,6 @@ async fn health_with_protocol_5_is_fine_and_4_1_0_or_none_is_mac_too_old() {
     let agent = MockAgent::http(health(Some(5))).await;
     let h = Client::new(agent.config()).health().await.unwrap();
     assert_eq!(protocol_problem(&h), None);
-    assert!(ui_supported(&h) && agent_tools_2_supported(&h));
     for protocol in [Some(4), Some(1), Some(0), None] {
         let agent = MockAgent::http(health(protocol)).await;
         let h = Client::new(agent.config()).health().await.unwrap();
@@ -426,17 +422,6 @@ async fn ui_action_longpress_sends_seconds() {
     );
 }
 
-#[test]
-fn agent_tools_2_supported_is_false_for_protocol_3() {
-    let h = |p: i64| serde_json::from_value(json!({ "ok": true, "protocol": p })).unwrap();
-    assert!(!agent_tools_2_supported(&h(3)));
-    assert!(agent_tools_2_supported(&h(4)));
-    assert_eq!(
-        AGENT_TOOLS_2_HOST_TOO_OLD,
-        "The Mac's iosway-host is too old for this tool. Update it on the Mac: npm i -g iosway-host@latest"
-    );
-}
-
 #[tokio::test]
 async fn ui_action_not_found_and_ambiguous_list_the_elements() {
     let agent = MockAgent::http(|req| {
@@ -480,16 +465,6 @@ async fn ui_action_not_found_and_ambiguous_list_the_elements() {
     // Other failures stay agent errors.
     let e = client.ui_action(&tap("Other")).await.unwrap_err();
     assert_eq!(e.status(), Some(500));
-    // A host without the route (protocol 2) says so; callers check ui_supported first.
-    let e = client
-        .ui_describe(&UiDescribe::default())
-        .await
-        .unwrap_err();
-    assert_eq!(e.to_string(), "No route POST /ui/describe");
-    assert_eq!(
-        UI_HOST_TOO_OLD,
-        "The Mac's iosway-host is too old for agent tools. Update it on the Mac: npm i -g iosway-host@latest"
-    );
 }
 
 #[tokio::test]
@@ -881,39 +856,6 @@ async fn hello_variants() {
         check_hello(&mut ws).await,
         Hello::Mismatch("The Mac runs iosway 9.9.9 (protocol -1). Update it on the Mac: curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash".into())
     );
-}
-
-#[tokio::test]
-async fn close_4003_is_refused_with_its_reason() {
-    let agent = MockAgent::session(|n| match n {
-        0 => SessionPlan::Close(4003, "This Mac was paired with DESKTOP-2".into()),
-        _ => SessionPlan::Close(4003, String::new()),
-    })
-    .await;
-    let mut ws = connect_ws(&agent.config(), "/session").await.unwrap();
-    assert_eq!(
-        check_hello(&mut ws).await,
-        Hello::Closed(4003, "This Mac was paired with DESKTOP-2".into())
-    );
-    let e = Session::hold(&agent.config()).await.err().unwrap();
-    assert!(
-        matches!(&e, Error::Refused(m) if m == "This Mac was paired with another PC."),
-        "{e:?}"
-    );
-}
-
-#[tokio::test]
-async fn close_4003_on_hold_says_who() {
-    let agent = MockAgent::session(|_| {
-        SessionPlan::Close(4003, "This Mac was paired with DESKTOP-2".into())
-    })
-    .await;
-    let e = Session::hold(&agent.config()).await.err().unwrap();
-    assert!(
-        matches!(&e, Error::Refused(m) if m == "This Mac was paired with DESKTOP-2"),
-        "{e:?}"
-    );
-    assert_eq!(e.to_string(), "This Mac was paired with DESKTOP-2");
 }
 
 #[tokio::test]

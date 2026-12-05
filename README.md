@@ -10,7 +10,7 @@ Android emulator, backend                      ├─ synced copy of your projec
                                                ├─ installs dependencies (when the lockfile changes)
 iosway ───────── sync changed files ────▶   ├─ native build, only when native code changes
           ◀──────── live build output ──────   ├─ install + launch in the simulator
-                                               └─ app opens http://localhost:8081
+                                               └─ app opens http://localhost:18081
 app loads JS from your dev server ◀─────────
                  (through the tunnel)
 ```

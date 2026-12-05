@@ -8,7 +8,7 @@ Android emulator, backend                      ├─ synced copy of your projec
                                                ├─ installs dependencies (when the lockfile changes)
 iosway ───────── sync changed files ────▶   ├─ native build, only when native code changes
           ◀──────── live build output ──────   ├─ install + launch in the simulator
-                                               └─ app opens http://localhost:8081
+                                               └─ app opens http://localhost:18081
 app loads JS from your dev server ◀─────────
                  (through the tunnel)
 iosway-agent ◀─── simulator video ────────   idb_companion
@@ -30,7 +30,7 @@ The wire protocol between them is described in [docs/protocol.md](../protocol.md
 
 ## The tunnel
 
-The app on the Mac reaches your dev server at `localhost:8081`. The host listens there, on the Mac's own loopback, and passes each connection through a tunnel that your computer opens. The Mac never connects to your computer, so your computer needs no firewall rule. Ports you add with `iosway reverse` go through the same tunnel. See [Your backend and other ports](backend-ports.md).
+The app on the Mac reaches your dev server at `localhost:18081`. The host listens there, on the Mac's own loopback (each Metro gets its own port from 18081 up, so several sessions never collide), and passes each connection through a tunnel that your computer opens. The Mac never connects to your computer, so your computer needs no firewall rule. Ports you add with `iosway reverse` go through the same tunnel. See [Your backend and other ports](backend-ports.md).
 
 ## The heartbeat
 

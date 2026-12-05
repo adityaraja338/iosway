@@ -8,7 +8,7 @@ Most errors print their fix on the line below them, so start there. This page co
 
 **"Another iosway agent is already running."** Only one host runs at a time, so a second one (say, `iosway-host serve` in a terminal while the LaunchAgent runs it) says which one is running and exits. Use the running one, or stop it first (`iosway-host uninstall`). If the port is used by another program instead, stop that program or give the host another port with `--port`.
 
-**"Port 8081 is in use on the Mac…"** Something on the Mac already listens on that port, often a Metro started on the Mac itself. Stop it, or run with `--direct`. The same goes for ports you add with `iosway reverse`.
+**"Port 3000 is in use on the Mac…"** Something on the Mac already listens on a port you added with `iosway reverse`, often a server started on the Mac itself. Stop it, or use another port. (Metro doesn't hit this: it gets the next free Mac port from 18081 up.)
 
 **The window stays on "waiting for the screen" in live mode.** Quit Device Hub or Simulator on the Mac; the window also tells you when it sees one of them. If that's not it, run `iosway-host logs` on the Mac and look for lines starting with `live:`, which include idb_companion's own messages.
 

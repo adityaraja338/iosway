@@ -12,7 +12,7 @@ It shows a 6-digit code. The code works once, for 2 minutes. Three wrong codes c
 
 ## In the window
 
-Run `iosway` on your computer. The window's home screen lists the Macs Bonjour finds under **On this network**. Click **Pair ›** next to yours and type the code. When it's right, the Mac moves to **Paired** and its simulator opens. A wrong code says how many tries are left. If another computer is using the Mac right now, the window says so and offers **Take over**.
+Run `iosway` on your computer. The window's home screen lists the Macs Bonjour finds under **On this network**. Click **Pair ›** next to yours and type the code. When it's right, the Mac moves to **Paired** and its simulator opens. A wrong code says how many tries are left.
 
 ## In the terminal
 
@@ -45,9 +45,9 @@ A computer can pair with several Macs and uses one at a time: the one you last p
 
 When two paired Macs have the same name, `iosway macs use` lists each with its address; use the address instead.
 
-## One computer at a time
+## Several computers on one Mac
 
-The Mac works with one computer at a time, the active one. Another computer paired with a code becomes the active one by itself when the active one isn't connected. If it is connected, `iosway pair` asks whether to take the Mac over (`--force` answers yes), and the other computer is disconnected with a message.
+A Mac works with every computer paired with it, at the same time: pairing another one never disconnects the first. Each can stream the simulator and run its apps. Native builds go one at a time: a run that has to wait says `Waiting for the build of <project> from <computer>` and goes on by itself when that build ends. Runs of the same project take turns. `iwh status` lists the computers connected right now.
 
 `iwh pcs` on the Mac lists the paired computers, and `iwh unpair <name>` removes one. On your computer, `iosway unpair` forgets the Mac, there and on the Mac.
 

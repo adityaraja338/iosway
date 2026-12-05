@@ -29,7 +29,7 @@ use crate::config::Config;
 use crate::error::Result;
 use crate::ws::{
     check_hello, connect_ws, pump, ConnectError, End, Hello, Message, CLOSE_GOING_AWAY,
-    CLOSE_REPLACED, CLOSE_TAKEN_OVER, CLOSE_UNPAIRED, UNPAIRED_REASON,
+    CLOSE_REPLACED, CLOSE_UNPAIRED, UNPAIRED_REASON,
 };
 
 pub use crate::types::PortStatus;
@@ -54,8 +54,6 @@ pub const COPY_BUFFER: usize = 64 * 1024;
 /// Within the agent's 5 s wait for the stream.
 pub const DATA_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The reason shown for a 4003 close without one.
-pub const TAKEN_OVER_REASON: &str = "This Mac was paired with another PC.";
 /// The reason shown for a 4009 close without one.
 pub const REPLACED_REASON: &str = "Another tunnel from this PC replaced this one.";
 /// [`TunnelState::Offline`] after the control connection was lost.
@@ -150,7 +148,7 @@ pub enum TunnelState {
     Offline(String),
     /// Final: 401/403 on the upgrade (the `x-iosway-error` text), a 404 on
     /// it (`ws::OLDER_AGENT`), a close with 4001 ([`UNPAIRED_REASON`] when it
-    /// has no reason), 4003 ([`TAKEN_OVER_REASON`]) or 4009
+    /// has no reason) or 4009
     /// ([`REPLACED_REASON`]), or a protocol mismatch in the hello
     /// (`version::protocol_problem`). The task has stopped; the reason is shown
     /// as is.
@@ -271,7 +269,6 @@ fn after(end: End) -> Next {
     match end {
         End::Stopped => Next::Stop,
         End::Closed(CLOSE_UNPAIRED, r) => Next::Refused(or_default(r, UNPAIRED_REASON)),
-        End::Closed(CLOSE_TAKEN_OVER, r) => Next::Refused(or_default(r, TAKEN_OVER_REASON)),
         End::Closed(CLOSE_REPLACED, r) => Next::Refused(or_default(r, REPLACED_REASON)),
         End::Closed(CLOSE_GOING_AWAY, _) => Next::Retry(AGENT_STOPPED.into()),
         End::Closed(..) | End::Lost => Next::Retry(LOST.into()),
