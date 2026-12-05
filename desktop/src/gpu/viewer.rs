@@ -412,6 +412,7 @@ impl Viewer {
     // One egui frame: the home screen, or the menu under `picker` (in points) and the question, if open.
     fn run_egui(&mut self, sh: &Shared, picker: egui::Rect) -> (EguiFrame, Option<String>, Option<Answer>, Option<HomeAction>) {
         let ctx = self.egui.egui_ctx().clone();
+        let was_open = self.popup();
         let input = self.egui.take_egui_input(&self.window);
         let items = if self.menu { self.menu_items() } else { Vec::new() };
         let (mut picked, mut answer, mut action, mut expo, mut close) = (None, None, None, None, None);
@@ -450,6 +451,10 @@ impl Viewer {
         self.egui.handle_platform_output(&self.window, out.platform_output);
         // egui asks for another frame while it animates (and to draw a new area
         // after sizing it); with nothing open there's nothing to animate.
+        // A popup answered in this pass is still in the frame just drawn: draw once more without it.
+        if was_open && !self.popup() {
+            self.redraw();
+        }
         if (self.popup() || sh.run_line.is_some()) && out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero()) {
             self.redraw();
         }
