@@ -7,6 +7,11 @@ pub mod net;
 pub mod ui;
 pub mod video;
 
+// A session (one Mac plus one simulator) in the app; plan 3's list_sessions shows it.
+#[allow(dead_code)] // used from plan 2 Task 6 on
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionId(pub u64);
+
 // What a launch asks for: a simulator to show and its quality. `start`: the
 // first word was `start` (`iwa start`), so the app detaches from the terminal
 // (gpu::start); it isn't handed on to a running app.

@@ -6,15 +6,15 @@ use super::video::VideoEvent;
 
 #[derive(Debug)]
 pub enum UiEvent {
-    // Tagged with the Mac's epoch (Shared::epoch): events from a Mac the window
-    // has since left are dropped.
-    Mac(u64, MacState),
-    Devices(u64, Result<Vec<Device>, String>),
+    // Tagged with the Mac's key and its connection's epoch (gpu/conn.rs):
+    // events from another Mac's connection, or an older one, are dropped.
+    Mac { mac: String, epoch: u64, state: MacState },
+    Devices { mac: String, epoch: u64, result: Result<Vec<Device>, String> },
     // The home screen's list of Macs.
     Macs(iosway_core::macs::MacList),
     // A pairing from window `win`'s home screen finished.
     Paired { win: u32, result: Result<(), iosway_core::Error> },
-    // Metros found by the poll (gpu/mod.rs, while a Mac is current).
+    // Metros found by the poll (gpu/mod.rs, while a window shows a Mac).
     Metros(Vec<iosway_core::metro::FoundMetro>),
     // Live and fallback streams are told apart by their generation, unique per process.
     Live { gen: u64, ev: LiveEvent },

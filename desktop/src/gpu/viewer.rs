@@ -25,7 +25,9 @@ use super::platform;
 use super::render::{EguiFrame, Gpu, Scene, Surface};
 use super::ui::{self, Answer};
 use super::video::{self, Slot};
+use super::conn::MacConn;
 use super::{Choice, Mac, Out, Shared};
+use crate::core::config::Config;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dot {
@@ -52,6 +54,8 @@ pub struct Viewer {
     input: ViewerState,
     scale: f32,
     theme: Theme,
+    // The Mac this window shows (its key in sh.conns); None on the home screen.
+    pub mac: Option<String>,
     pub udid: Option<String>,
     want: Option<String>,
     devices: Vec<PickerItem>,
@@ -103,7 +107,9 @@ pub struct Viewer {
 const TOOLTIP_AFTER: Duration = Duration::from_millis(600);
 
 impl Viewer {
-    pub fn new(sh: &Shared, id: u32, window: Arc<Window>, surface: Surface, want: Option<String>, quality: String, home: Option<HomeState>) -> Viewer {
+    pub fn new(sh: &Shared, id: u32, mac: Option<String>, window: Arc<Window>, surface: Surface, want: Option<String>, quality: String) -> Viewer {
+        // No Mac: the home screen.
+        let home = mac.is_none().then(|| HomeState::new(sh.config_error.clone()));
         let scale = window.scale_factor() as f32;
         let theme = Theme::new(super::is_dark(&window));
         let slot: Slot = Arc::new(Mutex::new(None));
@@ -124,6 +130,7 @@ impl Viewer {
             input,
             scale,
             theme,
+            mac,
             udid: None,
             want,
             devices: Vec::new(),
@@ -282,8 +289,21 @@ impl Viewer {
         self.redraw();
     }
 
+    fn conn<'a>(&self, sh: &'a Shared) -> Option<&'a MacConn> {
+        self.mac.as_deref().and_then(|k| sh.conns.get(k))
+    }
+
+    fn online(&self, sh: &Shared) -> bool {
+        self.conn(sh).is_some_and(|c| c.state == Mac::Online)
+    }
+
+    // The Mac's HTTP client and config, for calls to it.
+    fn http(&self, sh: &Shared) -> Option<(reqwest::Client, Config)> {
+        self.conn(sh).map(|c| (c.client.clone(), c.cfg.clone()))
+    }
+
     pub fn device_name(&self, sh: &Shared) -> String {
-        self.udid.as_ref().and_then(|u| sh.devices.iter().find(|d| &d.udid == u)).map(|d| d.name.clone()).unwrap_or_else(|| "simulator".into())
+        self.udid.as_ref().and_then(|u| self.conn(sh)?.devices.iter().find(|d| &d.udid == u)).map(|d| d.name.clone()).unwrap_or_else(|| "simulator".into())
     }
 
     fn update_title(&self, sh: &Shared) {
@@ -309,7 +329,7 @@ impl Viewer {
     }
 
     fn sync_input(&mut self, sh: &Shared) {
-        self.input.online = sh.mac == Mac::Online;
+        self.input.online = self.online(sh);
     }
 
     // ---- painting --------------------------------------------------------------
@@ -489,7 +509,7 @@ impl Viewer {
     }
 
     pub fn open_ask(&mut self, sh: &Shared, udid: String) {
-        let new = sh.devices.iter().find(|d| d.udid == udid).map(|d| d.name.clone()).unwrap_or_default();
+        let new = self.conn(sh).and_then(|c| c.devices.iter().find(|d| d.udid == udid)).map(|d| d.name.clone()).unwrap_or_default();
         self.ask_names = (self.device_name(sh), new);
         self.ask = Some(udid);
         self.set_menu(false);
@@ -552,8 +572,9 @@ impl Viewer {
     }
 
     pub fn fill_picker(&mut self, sh: &Shared, taken: &[String]) {
-        self.devices = sh
-            .devices
+        self.devices = self
+            .conn(sh)
+            .map_or(&[][..], |c| &c.devices)
             .iter()
             .map(|d| PickerItem { udid: d.udid.clone(), name: d.name.clone(), runtime: d.runtime.clone(), booted: d.state == "Booted", taken: taken.contains(&d.udid) })
             .collect();
@@ -565,13 +586,15 @@ impl Viewer {
         if self.home.is_some() {
             return;
         }
+        let Some(conn) = self.conn(sh) else { return };
         let free = |d: &&net::Device| !taken.contains(&d.udid);
-        let keep = self.udid.clone().filter(|u| sh.devices.iter().any(|d| &d.udid == u));
+        let keep = self.udid.clone().filter(|u| conn.devices.iter().any(|d| &d.udid == u));
         let pick = keep
-            .or_else(|| self.want.as_deref().and_then(|q| sh.match_device(q)).filter(|d| !taken.contains(&d.udid)).map(|d| d.udid))
-            .or_else(|| sh.devices.iter().filter(free).find(|d| d.state == "Booted").map(|d| d.udid.clone()))
-            .or_else(|| sh.devices.iter().filter(free).find(|d| d.name.starts_with("iPhone")).map(|d| d.udid.clone()))
-            .or_else(|| sh.devices.iter().find(free).map(|d| d.udid.clone()));
+            .or_else(|| self.want.as_deref().and_then(|q| conn.match_device(q)).filter(|d| !taken.contains(&d.udid)).map(|d| d.udid))
+            .or_else(|| conn.devices.iter().filter(free).find(|d| d.state == "Booted").map(|d| d.udid.clone()))
+            .or_else(|| conn.devices.iter().filter(free).find(|d| d.name.starts_with("iPhone")).map(|d| d.udid.clone()))
+            .or_else(|| conn.devices.iter().find(free).map(|d| d.udid.clone()));
+        let none_left = conn.devices.is_empty();
         self.want = None;
         match pick {
             Some(udid) => {
@@ -587,7 +610,7 @@ impl Viewer {
                 self.update_title(sh);
             }
             None => {
-                let msg = if sh.devices.is_empty() { "No iOS simulators on the Mac." } else { "Every simulator is already open in another window." };
+                let msg = if none_left { "No iOS simulators on the Mac." } else { "Every simulator is already open in another window." };
                 self.set_placeholder(msg);
                 self.set_status("No simulator for this window", Dot::Err);
             }
@@ -647,9 +670,11 @@ impl Viewer {
         self.update_title(sh);
     }
 
-    // The "Macs" button: this window shows the home screen; the connection stays.
+    // The "Macs" button: this window shows the home screen; the Mac's
+    // connection stays while another window uses it.
     pub fn go_home(&mut self, sh: &Shared) {
         self.forget_device(sh);
+        self.mac = None;
         self.menu = false;
         self.ask = None;
         (self.hover, self.pressed) = (None, None);
@@ -673,8 +698,9 @@ impl Viewer {
     pub fn replace_with(&mut self, sh: &Shared, udid: String) {
         if let Some(old) = self.udid.clone().filter(|o| *o != udid) {
             let name = self.device_name(sh);
-            let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
+            let (http, ui, win) = (self.http(sh), sh.ui.clone(), self.id);
             sh.rt.spawn(async move {
+                let Some((client, cfg)) = http else { return };
                 if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": "shutdown", "device": old })).await {
                     ui.toast(Some(win), format!("Couldn't shut down {name}: {e}"), true);
                 }
@@ -709,24 +735,24 @@ impl Viewer {
     }
 
     fn start_live(&mut self, sh: &Shared) {
-        let Some(udid) = self.udid.clone() else { return };
+        let (Some(udid), Some((_, cfg))) = (self.udid.clone(), self.http(sh)) else { return };
         self.fallback = None;
         self.input.mode = Mode::Live;
         self.mode_label = "Live".into();
         self.live_opened = false;
         self.live_fatal = None;
-        self.live = Some(net::spawn_live(sh.rt.handle(), sh.cfg(), udid, self.quality.clone(), self.gen, sh.ui.clone(), self.video_tx.clone()));
+        self.live = Some(net::spawn_live(sh.rt.handle(), cfg, udid, self.quality.clone(), self.gen, sh.ui.clone(), self.video_tx.clone()));
         if !self.input.has_picture {
             self.set_status(format!("Connecting to {}…", self.device_name(sh)), Dot::Idle);
         }
     }
 
     fn start_fallback(&mut self, sh: &Shared, reason: &str) {
-        let Some(udid) = self.udid.clone() else { return };
+        let (Some(udid), Some((client, cfg))) = (self.udid.clone(), self.http(sh)) else { return };
         self.live = None;
         self.input.mode = Mode::Fallback;
         self.mode_label = "Fallback".into();
-        self.fallback = Some(net::spawn_fallback(sh.rt.handle(), sh.cfg(), sh.client.clone(), udid, self.gen, sh.ui.clone(), self.video_tx.clone()));
+        self.fallback = Some(net::spawn_fallback(sh.rt.handle(), cfg, client, udid, self.gen, sh.ui.clone(), self.video_tx.clone()));
         self.set_status(format!("{} · fallback view ({reason})", self.device_name(sh)), Dot::Idle);
     }
 
@@ -776,7 +802,7 @@ impl Viewer {
                 if code == 4003 {
                     return Some(reason);
                 }
-                if code == 4000 || sh.mac != Mac::Online {
+                if code == 4000 || !self.online(sh) {
                     self.set_status("Mac disconnected · reconnecting…", Dot::Err);
                     self.live_retry = Some(Instant::now() + Duration::from_millis(2000));
                 } else if self.live_fatal.is_some() || !self.live_opened {
@@ -793,7 +819,7 @@ impl Viewer {
     }
 
     pub fn on_fallback_error(&mut self, sh: &Shared, msg: &str) {
-        if self.input.mode == Mode::Fallback && sh.mac == Mac::Online {
+        if self.input.mode == Mode::Fallback && self.online(sh) {
             self.set_status(format!("Disconnected: {msg}. Retrying…"), Dot::Err);
         }
     }
@@ -816,7 +842,7 @@ impl Viewer {
             }
             VideoEvent::FirstFrame { gen } if gen == self.gen => {
                 self.input.has_picture = true;
-                self.input.online = sh.mac == Mac::Online;
+                self.input.online = self.online(sh);
                 self.show_phone = true;
                 self.placeholder = None;
                 let name = self.device_name(sh);
@@ -847,7 +873,7 @@ impl Viewer {
     }
 
     pub fn tick(&mut self, sh: &Shared, now: Instant) {
-        self.input.online = sh.mac == Mac::Online;
+        self.input.online = self.online(sh);
         let calls = self.input.tick(now);
         self.run_calls(sh, calls);
         if self.toast.as_ref().is_some_and(|t| t.until <= now) {
@@ -859,7 +885,7 @@ impl Viewer {
         }
         if self.live_retry.is_some_and(|t| t <= now) {
             self.live_retry = None;
-            if self.input.mode == Mode::Live && sh.mac == Mac::Online && self.live.is_none() {
+            if self.input.mode == Mode::Live && self.online(sh) && self.live.is_none() {
                 self.start_live(sh);
             }
         }
@@ -867,7 +893,7 @@ impl Viewer {
             self.stats_due = now + Duration::from_secs(1);
             let fps = self.stats.presented.swap(0, Ordering::Relaxed);
             let ms = self.stats.decode_us.load(Ordering::Relaxed) as f32 / 1000.0;
-            let label = if !self.input.has_picture || sh.mac != Mac::Online {
+            let label = if !self.input.has_picture || !self.online(sh) {
                 String::new()
             } else if self.input.mode == Mode::Live {
                 format!("{fps} fps · {ms:.1} ms")
@@ -900,15 +926,15 @@ impl Viewer {
     }
 
     fn feed(&mut self, sh: &Shared, ev: InputEvent) {
-        self.input.online = sh.mac == Mac::Online;
+        self.input.online = self.online(sh);
         let calls = self.input.handle(ev);
         self.run_calls(sh, calls);
     }
 
     fn fallback_input(&self, sh: &Shared, mut ev: Value) {
-        if let Some(u) = &self.udid {
+        if let (Some(u), Some(c)) = (&self.udid, self.conn(sh)) {
             ev["device"] = json!(u);
-            let _ = sh.input_tx.send(ev);
+            let _ = c.input_tx.send(ev);
         }
     }
 
@@ -930,7 +956,7 @@ impl Viewer {
             Hit::Picker => self.set_menu(true),
             Hit::Home => {
                 let mut out = Vec::new();
-                self.input.online = sh.mac == Mac::Online;
+                self.input.online = self.online(sh);
                 self.input.press_button("HOME", &mut out);
                 self.run_calls(sh, out);
             }
@@ -1101,10 +1127,10 @@ impl Viewer {
     // ---- actions on the Mac ------------------------------------------------------
 
     fn toggle_appearance(&mut self, sh: &Shared) {
-        let Some(udid) = self.udid.clone() else { return };
+        let (Some(udid), Some((client, cfg))) = (self.udid.clone(), self.http(sh)) else { return };
         self.sim_dark = !self.sim_dark;
         let action = if self.sim_dark { "dark" } else { "light" };
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
+        let (ui, win) = (sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             match net::post_json(&client, &cfg, "/sim", json!({ "action": action, "device": udid })).await {
                 Ok(()) => ui.toast(Some(win), if action == "dark" { "Dark mode" } else { "Light mode" }, false),
@@ -1116,7 +1142,8 @@ impl Viewer {
     fn screenshot(&mut self, sh: &Shared) {
         let Some(udid) = self.udid.clone() else { return };
         let file = platform::downloads_dir().join(format!("Simulator {}.png", platform::timestamp()));
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
+        let Some((client, cfg)) = self.http(sh) else { return };
+        let (ui, win) = (sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             let r = net::get_screenshot(&client, &cfg, &udid).await.and_then(|png| std::fs::write(&file, png).map_err(|e| e.to_string()));
             match r {
@@ -1138,7 +1165,8 @@ impl Viewer {
             return self.fallback_input(sh, json!({ "kind": "text", "text": text }));
         };
         self.pasteboard_seen = Some(text.clone());
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
+        let Some((client, cfg)) = self.http(sh) else { return };
+        let (ui, win) = (sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             let msg = match net::set_pasteboard(&client, &cfg, &udid, &text).await {
                 Ok(()) => json!({ "t": "key", "code": 25, "shift": false, "meta": true, "alt": false }),
@@ -1149,8 +1177,9 @@ impl Viewer {
     }
 
     fn pull_pasteboard(&self, sh: &Shared, copied: bool) {
-        let Some(udid) = self.udid.clone().filter(|_| sh.mac == Mac::Online) else { return };
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
+        let Some(udid) = self.udid.clone().filter(|_| self.online(sh)) else { return };
+        let Some((client, cfg)) = self.http(sh) else { return };
+        let (ui, win) = (sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             match net::get_pasteboard(&client, &cfg, &udid).await {
                 Ok(text) => ui.send(UiEvent::Pasteboard { win, text, copied }),
@@ -1178,7 +1207,8 @@ impl Viewer {
 
     fn rotate(&mut self, sh: &Shared, dir: &'static str) {
         let Some(udid) = self.udid.clone() else { return };
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
+        let Some((client, cfg)) = self.http(sh) else { return };
+        let (ui, win) = (sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": format!("rotate-{dir}"), "device": udid })).await {
                 ui.toast(Some(win), e, true);
@@ -1190,10 +1220,10 @@ impl Viewer {
         if self.recording.is_some() {
             return self.finish_recording(sh);
         }
-        let Some(udid) = self.udid.clone() else { return };
+        let (Some(udid), Some((client, cfg))) = (self.udid.clone(), self.http(sh)) else { return };
         self.recording = Some(Instant::now());
         self.redraw();
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
+        let (ui, win) = (sh.ui.clone(), self.id);
         sh.rt.spawn(async move {
             if let Err(e) = net::record(&client, &cfg, &udid, true).await {
                 ui.send(UiEvent::RecordingEnded { win });
@@ -1209,7 +1239,8 @@ impl Viewer {
         self.redraw();
         self.toast("Saving the recording…", false);
         let file = platform::downloads_dir().join(format!("Simulator Recording {}.mp4", platform::timestamp()));
-        let (client, cfg, ui, win) = (sh.client.clone(), sh.cfg(), sh.ui.clone(), self.id);
+        let Some((client, cfg)) = self.http(sh) else { return };
+        let (ui, win) = (sh.ui.clone(), self.id);
         let task = sh.rt.spawn(async move {
             let r = net::record(&client, &cfg, &udid, false).await.and_then(|mp4| std::fs::write(&file, mp4.unwrap_or_default()).map_err(|e| e.to_string()));
             match r {
