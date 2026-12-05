@@ -59,11 +59,6 @@ impl ConfigStore {
         self.dir.join("cache")
     }
 
-    /// `<dir>/windows.json`, which the window writes and `iosway view` reads.
-    pub fn windows_file(&self) -> PathBuf {
-        self.dir.join("windows.json")
-    }
-
     /// The current Mac, or None when the file is missing or unreadable, lists
     /// no Macs, or names none current. `client_id` comes from the file's top
     /// level and `client_name` is filled in with [`client_name`]. Reads the
@@ -848,10 +843,6 @@ mod tests {
         let store = ConfigStore::at("/x/iosway");
         assert_eq!(store.file(), Path::new("/x/iosway").join("config.json"));
         assert_eq!(store.cache_dir(), Path::new("/x/iosway").join("cache"));
-        assert_eq!(
-            store.windows_file(),
-            Path::new("/x/iosway").join("windows.json")
-        );
     }
 
     #[test]

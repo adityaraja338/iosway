@@ -14,13 +14,8 @@ pub enum UiEvent {
     Macs(iosway_core::macs::MacList),
     // A pairing from window `win`'s home screen finished.
     Paired { win: u32, result: Result<(), iosway_core::Error> },
-    // A line for the server's terminal; dropped without one.
-    Log(String),
     // Metros found by the poll (gpu/mod.rs, while a Mac is current).
     Metros(Vec<iosway_core::metro::FoundMetro>),
-    // A line from the server (`--link`), and its stdin closing (the server is gone).
-    Link(iosway_core::link::ToWindow),
-    LinkClosed,
     // Live and fallback streams are told apart by their generation, unique per process.
     Live { gen: u64, ev: LiveEvent },
     FallbackError { gen: u64, msg: String },

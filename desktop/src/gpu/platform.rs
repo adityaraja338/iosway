@@ -110,6 +110,43 @@ pub fn error_box(msg: &str) {
     eprintln!("{msg}");
 }
 
+// Starts `exe` with `args` on its own, with no stdio, and doesn't wait; its pid.
+// (Windows doesn't use it yet: its exe is detached already. The tunnel helper will.)
+// Unix: its own session (setsid), so closing the terminal doesn't take it along.
+// Windows: no console and its own process group.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn spawn_detached(exe: &std::path::Path, args: &[&str], cwd: Option<&std::path::Path>) -> std::io::Result<u32> {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(exe);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        extern "C" {
+            fn setsid() -> i32;
+        }
+        // SAFETY: setsid is async-signal-safe, as pre_exec requires.
+        unsafe {
+            cmd.pre_exec(|| {
+                if setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
+        cmd.creation_flags((DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).0);
+    }
+    cmd.spawn().map(|c| c.id())
+}
+
 #[cfg(windows)]
 pub use win32::*;
 

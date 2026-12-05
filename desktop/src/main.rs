@@ -1,7 +1,7 @@
-// iosway-agent: native windows for the Mac's iOS Simulators, one device per
-// window. One process runs at a time and holds the connection to the Mac;
-// starting it again hands the request (device, quality, what to do) to the
-// running process.
+// iosway-agent: the iosway app, native windows for the Mac's iOS Simulators.
+// One process runs at a time and holds the connection to the Mac; starting it
+// again hands the request (device, quality) to the running process.
+// `iosway-agent start` (`iwa start`) returns at once and leaves the app running.
 //
 // core/ is the OS-free part (layout, the connection, input gestures); gpu/ is
 // the winit + wgpu window, used on every OS.
@@ -20,5 +20,9 @@ fn main() {
         return;
     }
     let req = core::Request::from_args(std::env::args().skip(1));
-    gpu::main(req);
+    if req.start {
+        gpu::start(req);
+    } else {
+        gpu::main(req);
+    }
 }

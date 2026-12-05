@@ -10,7 +10,6 @@ pub mod macs;
 pub mod pair;
 pub mod reverse;
 pub mod run;
-pub mod session;
 pub mod sim;
 pub mod stream_test;
 pub mod sync;

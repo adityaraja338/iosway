@@ -1,16 +1,9 @@
 // The pairing, from iosway-core: the same file the Node CLI and iosway.exe
 // use (%APPDATA%\iosway\config.json, or $IOSWAY_CLIENT_HOME).
 
-use std::path::PathBuf;
-
 use iosway_core::ConfigStore;
 
 pub use iosway_core::Config;
-
-// Which windows are open and on which device, for `iosway view` to read.
-pub fn windows_file() -> PathBuf {
-    ConfigStore::from_env().windows_file()
-}
 
 // The current Mac (None: no file, no Mac, an old single-Mac file), with a
 // client id created and saved if it has none. Err: the file can't be read.

@@ -13,12 +13,12 @@ pub fn help() -> String {
 On the Mac, install the host with:
   curl -fsSL https://github.com/adityaraja338/iosway/releases/latest/download/install-host.sh | bash
 
-Run iosway with no command, in any folder: it opens the window (find and pair
-a Mac, the simulator, Expo noticed) and keeps a small server in this terminal:
- i iOS · a Android · r reload · v window · d checks · l logs · ? keys · q quit
-Metro keeps running in its own terminal.
+Run iosway with no command (or iosway start), in any folder: it opens the iosway
+app, where you find and pair a Mac and use its simulators. Metro keeps running in
+its own terminal.
 
 On this computer (commands that run a project, inside it):
+  iosway start                     Open the iosway app (or bring it forward)
   iosway pair                      Find the Mac on this network and pair with the code that
                                     \"iosway-host pair\" shows on the Mac
   iosway pair <mac-ip>             The same, for the Mac at this address
@@ -50,13 +50,7 @@ On this computer (commands that run a project, inside it):
   iosway mcp                       Serve the simulator to an AI agent (MCP over stdio)
       --read-only                   Only the tools that look (no taps, no changes)
   iosway stream-test [--device]    Check the live screen stream without the window
-  iosway view [--device <name>]    Open a simulator window on this PC (one device per window).
-                                    No device: brings the most recent window forward.
-                                    A device that's open: brings its window forward.
-                                    Otherwise asks: switch the most recent window, or a new one
-      --new-window                  Open the device in a new window without asking
-      --replace                     Switch the most recent window to it without asking
-                                    (shuts down that window's simulator on the Mac)
+  iosway view [--device <name>]    Open the app on this simulator of the paired Mac in use
       --quality <q>                 sharp | balanced (default) | light
 "
     )
@@ -75,8 +69,11 @@ mod tests {
     }
 
     #[test]
-    fn the_session_keys() {
-        assert!(help().contains(crate::cmd::session::HINT));
+    fn help_says_start_and_has_no_keys() {
+        let h = help();
+        assert!(h.contains("iosway start"));
+        assert!(!h.contains("i iOS · a Android"));
+        assert!(!h.contains("--new-window") && !h.contains("--replace"));
     }
 
     #[test]

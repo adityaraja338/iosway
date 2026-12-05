@@ -13,8 +13,8 @@
 //!   (Test Mac)", from `GET /doctor`) when the Mac answers.
 //! - **Sync:** what the Rust tar sends (long, Unicode, empty and big files)
 //!   lands on the Mac byte for byte.
-//! - **Loss and refusal**, `sim screenshot`, `logs`, `stream-test`, and `view`
-//!   starting its window off Windows.
+//! - **Loss and refusal**, `sim screenshot`, `logs`, `stream-test`, and `start`
+//!   and `view` opening the app off Windows.
 //! - **M3** (`m3_*`, docs/plans/m3-connect.md section 7): pairing with a code
 //!   through discovery, wrong codes, the tunnel, `reverse`, unpairing on the
 //!   Mac and two PCs.
@@ -29,8 +29,7 @@
 //!
 //! `IOSWAY_E2E_DUMP=<folder>` writes every transcript there, to read them.
 //!
-//! Not covered here: `iosway view`'s 1/2 prompt (it needs a terminal;
-//! `cmd/view.rs` has unit tests) and `run android` (it starts Expo on this PC).
+//! Not covered here: `run android` (it starts Expo on this PC).
 //!
 //! Needs `node` and the repo's `node_modules` (`npm ci`). Without them the tests
 //! skip with a message, unless `IOSWAY_E2E=1`, when they fail.
@@ -1404,28 +1403,27 @@ fn transcript_basics() {
     );
 }
 
-/// Off Windows, `iosway view` starts the window (any exe that runs, here
-/// `true`) instead of saying the window is Windows-only.
+/// Off Windows, `iosway start` (no pairing needed) and `iosway view` open the
+/// app (any exe that runs, here `true`).
 #[cfg(unix)]
 #[test]
-fn view_starts_the_window_off_windows() {
+fn start_and_view_open_the_app_off_windows() {
     let Some(repo) = ready() else { return };
     let w = World::new(&repo);
     let pc = w.pc("pc");
-    w.pair(&pc, &[]);
-    // macOS has only /usr/bin/true; a missing override would start the real window next to the CLI.
+    // macOS has only /usr/bin/true; a missing override would start the real app next to the CLI.
     let truth = ["/bin/true", "/usr/bin/true"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a true command");
-    let out = w.run_env(&pc, &w.outside(), &["view"], &[("IOSWAY_AGENT_EXE", truth)]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(!out.all().contains("Windows-only"), "{}", out.all());
-    assert!(
-        strip_ansi(&out.stdout).contains("Opened the simulator window."),
-        "{}",
-        out.all()
-    );
+    let opened = |args: &[&str]| {
+        let out = w.run_env(&pc, &w.outside(), args, &[("IOSWAY_AGENT_EXE", truth)]);
+        assert_eq!(out.code, 0, "{}", out.all());
+        assert!(strip_ansi(&out.stdout).contains("✓ Opened iosway."), "{}", out.all());
+    };
+    opened(&["start"]);
+    w.pair(&pc, &[]);
+    opened(&["view", "-d", "x"]);
 }
 
 /// Pairing by address with a code, the errors around it, and a second PC

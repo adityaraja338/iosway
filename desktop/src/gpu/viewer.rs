@@ -98,8 +98,6 @@ pub struct Viewer {
     pub home: Option<HomeState>,
     // A Metro this window asks about ("Expo is running for …").
     expo: Option<iosway_core::metro::FoundMetro>,
-    // The close question (the server's last window) is up.
-    closing: bool,
 }
 
 const TOOLTIP_AFTER: Duration = Duration::from_millis(600);
@@ -166,7 +164,6 @@ impl Viewer {
             last_active: SystemTime::now(),
             home,
             expo: None,
-            closing: false,
         };
         #[cfg(windows)]
         platform::title_bar(&v.window, v.theme.bar, v.theme.text);
@@ -415,7 +412,7 @@ impl Viewer {
         let was_open = self.popup();
         let input = self.egui.take_egui_input(&self.window);
         let items = if self.menu { self.menu_items() } else { Vec::new() };
-        let (mut picked, mut answer, mut action, mut expo, mut close) = (None, None, None, None, None);
+        let (mut picked, mut answer, mut action, mut expo) = (None, None, None, None);
         let empty = iosway_core::macs::MacList { paired: Vec::new(), nearby: Vec::new(), before: Vec::new() };
         let device = self.device_name(sh);
         let out = ctx.run_pass(input, |ctx| {
@@ -429,24 +426,14 @@ impl Viewer {
             if self.ask.is_some() {
                 answer = ui::ask(ctx, &self.ask_names.0, &self.ask_names.1);
             }
-            if let (Some(line), None) = (&sh.run_line, &self.home) {
-                ui::run_line(ctx, chrome::TITLEBAR + chrome::TOOLBAR, line);
-            }
             if let (Some(m), None) = (&self.expo, &self.home) {
-                expo = ui::expo_prompt(ctx, &m.root, &device, sh.linked);
-            }
-            if self.closing {
-                close = ui::close_question(ctx);
+                expo = ui::expo_prompt(ctx, &m.root, &device);
             }
         });
         if let Some(run) = expo {
             if let Some(metro) = self.expo.take() {
                 sh.out(Out::Expo { win: self.id, metro, run });
             }
-        }
-        if let Some(a) = close {
-            self.closing = false;
-            sh.out(Out::Close(a));
         }
         self.egui.handle_platform_output(&self.window, out.platform_output);
         // egui asks for another frame while it animates (and to draw a new area
@@ -455,7 +442,7 @@ impl Viewer {
         if was_open && !self.popup() {
             self.redraw();
         }
-        if (self.popup() || sh.run_line.is_some()) && out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero()) {
+        if self.popup() && out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero()) {
             self.redraw();
         }
         let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -516,12 +503,6 @@ impl Viewer {
     pub fn expo_prompt(&mut self, m: iosway_core::metro::FoundMetro) {
         self.expo = Some(m);
         self.redraw();
-    }
-
-    pub fn ask_close(&mut self) {
-        self.set_menu(false);
-        self.closing = true;
-        self.bring_to_front();
     }
 
     fn answer(&mut self, sh: &Shared, a: Answer) {
@@ -1020,7 +1001,7 @@ impl Viewer {
 
     // The menu, a question or the home screen is up: pointer and keys are egui's.
     fn popup(&self) -> bool {
-        self.menu || self.ask.is_some() || self.home.is_some() || self.expo.is_some() || self.closing
+        self.menu || self.ask.is_some() || self.home.is_some() || self.expo.is_some()
     }
 
     fn pointer_moved(&mut self, sh: &Shared, x: f32, y: f32) {

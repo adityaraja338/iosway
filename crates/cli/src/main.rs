@@ -2,8 +2,7 @@
 //!
 //! Exit codes:
 //! - 0: success, `--help` / no command outside a terminal (both print the
-//!   help), the server (`iosway` alone), `-v` / `--version`, and
-//!   `doctor` whatever it finds
+//!   help), `-v` / `--version`, and `doctor` whatever it finds
 //! - 1: any error (printed as red "✗ {msg}" on stderr, plus the tail), an
 //!   unknown command, a failed run, a lost session, no frames in stream-test
 //! - `run android`: the child's exit code
@@ -46,17 +45,17 @@ fn block_on<F: Future<Output = Result<i32>>>(f: F) -> Result<i32> {
         .block_on(f)
 }
 
-/// `iosway` alone starts the server (and opens the window) when a person is
-/// at a terminal, in any folder; otherwise it prints the help, as before.
-fn wants_session() -> bool {
+/// `iosway` alone opens the app (as `iosway start`) when a person is at a
+/// terminal, in any folder; otherwise it prints the help.
+fn wants_app() -> bool {
     use std::io::IsTerminal;
     std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
 /// `main(argv)` of cli.js: the first word picks the command.
 fn dispatch(argv: Vec<String>) -> Result<i32> {
-    if argv.is_empty() && wants_session() {
-        return block_on(cmd::session::run());
+    if argv.is_empty() && wants_app() {
+        return block_on(cmd::view::start(Vec::new()));
     }
     let mut it = argv.into_iter();
     let cmd = it.next().unwrap_or_default();
@@ -74,6 +73,7 @@ fn dispatch(argv: Vec<String>) -> Result<i32> {
         "run" => block_on(cmd::run::run(rest)),
         "sim" => block_on(cmd::sim::run(rest)),
         "logs" => block_on(cmd::logs::run(rest)),
+        "start" => block_on(cmd::view::start(rest)),
         "view" => block_on(cmd::view::run(rest)),
         "mcp" => block_on(mcp::run(rest)),
         "stream-test" => block_on(cmd::stream_test::run(rest)),
