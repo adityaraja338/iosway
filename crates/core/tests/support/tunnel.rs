@@ -1,7 +1,7 @@
 //! A mock agent with `/tunnel` and `/tunnel/data` (a stand-in for
 //! src/agent/tunnel.js, see docs/protocol.md "Tunnel"), on one port:
 //!
-//! - `/tunnel`: says hello (protocol 2), records every PC message, and for
+//! - `/tunnel`: says hello (protocol 5), records every PC message, and for
 //!   each wanted port listens on `127.0.0.1:<ephemeral>` (the "Mac port"),
 //!   answering with a `ports` message. Each connection accepted there is kept
 //!   paused under a new id and announced with `open`.
@@ -35,7 +35,7 @@ use super::{bare, close, find, peek_head};
 /// What the mock does with the n-th `/tunnel` upgrade.
 #[derive(Clone, Debug)]
 pub enum ControlPlan {
-    /// Hello (protocol 2), then serve until the PC goes.
+    /// Hello (protocol 5), then serve until the PC goes.
     Serve,
     /// Send this as the hello, then serve.
     Hello(Value),
@@ -264,7 +264,7 @@ async fn control(stream: TcpStream, n: usize, plan: ControlPlan, shared: Arc<Sha
     };
     let hello = match &plan {
         ControlPlan::Hello(h) => h.clone(),
-        _ => json!({ "t": "hello", "version": "0.7.0", "protocol": 2 }),
+        _ => json!({ "t": "hello", "version": "0.7.0", "protocol": 5 }),
     };
     if ws.send(Message::Text(hello.to_string())).await.is_err() {
         return;

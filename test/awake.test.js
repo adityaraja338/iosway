@@ -119,8 +119,8 @@ describe('sessions', () => {
   });
 
   test('the status file has connected and awake', async () => {
-    await waitFor(() => status().connected && status().awake?.held, 'status file to update');
-    assert.equal(typeof status().connected, 'string');
+    await waitFor(() => status().connected?.length && status().awake?.held, 'status file to update');
+    assert.ok(status().connected.every((name) => typeof name === 'string'));
     assert.deepEqual(status().awake.reasons, ['pc']);
   });
 
@@ -138,7 +138,7 @@ describe('sessions', () => {
     await closeSession(ws);
     assert.equal(liveCaffeinates().length, 1, 'still running right after the close');
     await waitAsleep();
-    await waitFor(() => status().connected === null && status().awake?.held === false, 'status file to update');
+    await waitFor(() => status().connected?.length === 0 && status().awake?.held === false, 'status file to update');
   });
 });
 

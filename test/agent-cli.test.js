@@ -95,9 +95,9 @@ async function waitFor(fn, ms = 20000) {
 }
 
 // A sandbox with `serve` running on a free port (set in agent.json, as a user would).
-// clients.json with one PC, active, without a token of its own.
+// clients.json with one PC, without a token of its own.
 function writePcs(box, pc) {
-  fs.writeFileSync(path.join(box.env.IOSWAY_HOME, 'clients.json'), JSON.stringify({ version: 1, active: pc.id, pcs: [pc] }));
+  fs.writeFileSync(path.join(box.env.IOSWAY_HOME, 'clients.json'), JSON.stringify({ version: 1, pcs: [pc] }));
 }
 
 async function serving(extraEnv = {}, agentBin = bin) {
@@ -177,10 +177,9 @@ test('pcs and unpair without a running agent edit clients.json', async () => {
   assert.equal(out.pcs.length, 1);
   assert.equal(out.pcs[0].name, 'OLD-PC');
   assert.equal(out.pcs[0].via, 'code');
-  assert.equal(out.pcs[0].active, true);
   assert.equal(out.pcs[0].ownToken, false);
   r = box.run('pcs');
-  assert.match(r.stdout, /Paired PCs \(1\):\n {2}\* OLD-PC {2}no token/);
+  assert.match(r.stdout, /Paired PCs \(1\):\n {2}OLD-PC {2}no token/);
 
   assert.equal(box.run('unpair').status, 64, 'no name and no --all');
   r = box.run('unpair', 'nobody');
@@ -191,7 +190,6 @@ test('pcs and unpair without a running agent edit clients.json', async () => {
   assert.match(r.stdout, /Unpaired OLD-PC\./);
   const db = JSON.parse(fs.readFileSync(path.join(box.env.IOSWAY_HOME, 'clients.json'), 'utf8'));
   assert.deepEqual(db.pcs, []);
-  assert.equal(db.active, null);
   assert.equal(fs.existsSync(box.statusFile), false, 'only the agent writes the status file');
   assert.match(box.run('pcs').stdout, /No PC is paired yet/);
 });
@@ -254,15 +252,16 @@ test('with serve running: pair, status, and a second serve', async (t) => {
   assert.equal(out.agentId, pairJson.agentId);
   assert.equal(out.manager, 'foreground');
   assert.equal(out.version.running, VERSION);
-  assert.equal(out.pairedPC.name, 'TEST-PC');
+  assert.ok(!('pairedPC' in out));
+  assert.deepEqual(out.connected, []);
   assert.equal(out.pcs, 1);
   const text = agent.run('status');
   assert.equal(text.status, 0);
   assert.match(text.stdout, new RegExp(`ID: {12}${pairJson.agentId.replace(/(.{3})(?=.)/g, '$1 ')}\n`));
-  assert.match(text.stdout, /Active PC: {5}TEST-PC\n/);
+  assert.doesNotMatch(text.stdout, /Active PC/);
   assert.match(text.stdout, /Paired PCs: {4}1 \(iosway-host pcs\)/);
+  assert.match(text.stdout, /Connected now: none\n/);
   assert.match(text.stdout, /Bonjour: {7}\S/);
-  assert.match(text.stdout, /Tunnel: {8}not connected/);
 
   const second = agent.run('serve');
   assert.equal(second.status, 0, second.stderr);
@@ -456,8 +455,7 @@ test('pair shows a code, waits, and says which PC paired; pcs and unpair go thro
   assert.equal(res.status, 200, res.body);
   const paired = JSON.parse(res.body);
   assert.equal(paired.ok, true);
-  assert.equal(paired.active, true);
-  assert.equal(paired.previous, 'TEST-PC');
+  assert.ok(!('previous' in paired), 'no PC is replaced');
   const [exitCode] = await exited;
   children.delete(child);
   assert.equal(exitCode, 0, out);
@@ -468,10 +466,11 @@ test('pair shows a code, waits, and says which PC paired; pcs and unpair go thro
   assert.equal(r.status, 0, r.stderr);
   const list = JSON.parse(r.stdout);
   assert.equal(list.live, true);
-  assert.deepEqual(list.pcs.map((pc) => [pc.name, pc.active, pc.ownToken, pc.via]).sort(), [['CODE-PC', true, true, 'code'], ['TEST-PC', false, false, 'code']]);
+  assert.deepEqual(list.pcs.map((pc) => [pc.name, pc.ownToken, pc.via]).sort(), [['CODE-PC', true, 'code'], ['TEST-PC', false, 'code']]);
   assert.ok(list.pcs.every((pc) => !('tokenHash' in pc)), 'no hashes in the list');
   r = agent.run('pcs');
-  assert.match(r.stdout, /\* CODE-PC {2}own token {5}idle/);
+  assert.match(r.stdout, /\n {2}CODE-PC {2}own token {5}idle/);
+  assert.doesNotMatch(r.stdout, /active PC/);
 
   // An ambiguous id prefix is refused; a unique one works.
   r = agent.run('unpair', 'pc-');

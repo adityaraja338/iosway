@@ -10,16 +10,16 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The newest protocol this client speaks, sent as [`PROTOCOL_HEADER`] with every
 /// request and upgrade. Must match `PROTOCOL` in `src/common.js`, the agent's
 /// newest (test/version.test.js checks it). See docs/protocol.md.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// The oldest agent protocol this client works with: an agent reporting a
 /// `protocol` in `[MIN_AGENT_PROTOCOL, PROTOCOL]` is fine ([`protocol_problem`]).
-pub const MIN_AGENT_PROTOCOL: u32 = 2;
+pub const MIN_AGENT_PROTOCOL: u32 = 5;
 
 /// The oldest client protocol the agent serves (`MIN_CLIENT_PROTOCOL` in
 /// `src/common.js`; test/version.test.js checks the two are equal). The client
 /// doesn't use it; it is here so both halves of the range rule sit together.
-pub const MIN_CLIENT_PROTOCOL: u32 = 2;
+pub const MIN_CLIENT_PROTOCOL: u32 = 5;
 
 /// The request header that carries [`PROTOCOL`] (`Config::headers` adds it). The
 /// agent answers with `protocol: min(header, its PROTOCOL)`, or its PROTOCOL when
@@ -135,8 +135,8 @@ mod tests {
         );
     }
 
-    /// 2 to 4 are fine; 1, 0, missing or anything below is "update the Mac";
-    /// above 4 is "update this PC".
+    /// 5 is fine; 4, 0, missing or anything below is "update the Mac";
+    /// above 5 is "update this PC".
     #[test]
     fn protocol_problem_table() {
         let mac = |v: &str, p: i64| {
@@ -152,7 +152,7 @@ mod tests {
             ),
             (
                 json!({ "ok": true, "version": "0.7.0", "protocol": 2 }),
-                None,
+                Some(mac("0.7.0", 2)),
             ),
             (
                 json!({ "ok": true, "version": "0.4.0", "protocol": 0 }),
@@ -171,16 +171,16 @@ mod tests {
                 Some(mac("0.1.0", -1)),
             ),
             (
-                json!({ "ok": true, "version": "0.11.0", "protocol": 3 }),
+                json!({ "ok": true, "version": "0.14.0", "protocol": 4 }),
+                Some(mac("0.14.0", 4)),
+            ),
+            (
+                json!({ "ok": true, "version": "0.15.0", "protocol": 5 }),
                 None,
             ),
             (
-                json!({ "ok": true, "version": "0.12.0", "protocol": 4 }),
-                None,
-            ),
-            (
-                json!({ "ok": true, "version": "9.0.0", "protocol": 5 }),
-                Some(pc(5)),
+                json!({ "ok": true, "version": "9.0.0", "protocol": 6 }),
+                Some(pc(6)),
             ),
             (
                 json!({ "ok": true, "version": "9.0.0", "protocol": 99 }),
@@ -192,7 +192,7 @@ mod tests {
         }
         assert_eq!(
             (MIN_AGENT_PROTOCOL, PROTOCOL, MIN_CLIENT_PROTOCOL),
-            (2, 4, 2)
+            (5, 5, 5)
         );
         assert_eq!(PROTOCOL_HEADER, "x-iosway-protocol");
     }

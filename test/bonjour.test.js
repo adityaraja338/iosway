@@ -81,7 +81,7 @@ describe('the agent advertises itself', () => {
     assert.deepEqual(keys.filter((k) => k !== 'id'), ['name', 'proto', 'port', 'ver']);
     const tx = Object.fromEntries(txt.map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]));
     assert.equal(tx.name, name);
-    assert.equal(tx.proto, '4');
+    assert.equal(tx.proto, '5');
     assert.equal(tx.port, String(agent.port));
     assert.equal(tx.ver, VERSION);
     await waitFor(() => bonjour.status().state === 'registered', 'the registration');
@@ -95,7 +95,7 @@ describe('the agent advertises itself', () => {
     bonjour.start({ port: 7878, agentId: 'AbCdEfGhIjKlMnOpQrStUv', macName: 'Studio Mac' });
     const call = await waitFor(() => liveDnssd().find((c) => !before.includes(c.pid)), 'the new dns-sd');
     assert.deepEqual(call.args, ['-R', 'Studio Mac', '_iosway._tcp', 'local', '7878',
-      'id=AbCdEfGhIjKlMnOpQrStUv', 'name=Studio Mac', 'proto=4', 'port=7878', `ver=${VERSION}`]);
+      'id=AbCdEfGhIjKlMnOpQrStUv', 'name=Studio Mac', 'proto=5', 'port=7878', `ver=${VERSION}`]);
     await waitFor(() => before.every((pid) => !alive(pid)), 'the old dns-sd to be killed');
     await waitFor(() => bonjour.status().state === 'registered', 'the registration');
     assert.equal(bonjour.status().name, 'Studio Mac');

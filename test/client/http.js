@@ -4,7 +4,7 @@ import os from 'node:os';
 import { VERSION } from '../../src/common.js';
 
 // The protocol this test client speaks (PROTOCOL in common.js is the agent's).
-const CLIENT_PROTOCOL = 2;
+const CLIENT_PROTOCOL = 5;
 
 // Null when this PC can work with the agent, else what to update.
 export function protocolProblem(msg) {

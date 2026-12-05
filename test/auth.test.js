@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { api, pcHeaders, rawRequest, startTestAgent } from './helpers/agent.js';
@@ -45,7 +46,7 @@ test('a new token never starts with "-", so a command line never reads it as an 
   }
 });
 
-// ---- M3: own tokens, the active PC, unpairing, rotation ----
+// ---- M3: own tokens, several PCs, unpairing, rotation ----
 
 async function session(cfg, { protocol = '2' } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${agent.port}/session`, { headers: pcHeaders(cfg, protocol) });
@@ -63,12 +64,13 @@ const close = async (s) => {
   await s.closed;
 };
 
-test('negotiation: no header gets protocol 4 (so the PC updates), 2 gets 2, 9 gets 4 (in /health and the session hello)', async () => {
-  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health')).body).protocol, 4);
-  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '2' })).body).protocol, 2);
-  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '9' })).body).protocol, 4);
+test('negotiation: no header or 4 gets protocol 5 (so the PC updates), 5 gets 5, 9 gets 5 (in /health and the session hello)', async () => {
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health')).body).protocol, 5);
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '4' })).body).protocol, 5);
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '5' })).body).protocol, 5);
+  assert.equal(JSON.parse((await rawRequest(agent.port, 'GET', '/health', { 'x-iosway-protocol': '9' })).body).protocol, 5);
   const pc = await agent.pairWithCode({ name: 'NEGOTIATE' });
-  for (const [header, want] of [[null, 4], ['2', 2], ['9', 4]]) {
+  for (const [header, want] of [[null, 5], ['4', 5], ['5', 5], ['9', 5]]) {
     const s = await session(pc.cfg, { protocol: header });
     assert.equal(s.hello.protocol, want, String(header));
     await close(s);
@@ -98,49 +100,72 @@ test('an own token works, and another PC\'s token is refused', async () => {
   assert.ok('wake' in info && 'bonjour' in info);
 });
 
-test('the Mac switches to an idle paired PC by itself, and says in-use while the active PC is connected', async () => {
-  const a = (await agent.pairWithCode({ name: 'SWITCH-A' })).cfg;
-  const b = (await agent.pairWithCode({ name: 'SWITCH-B' })).cfg;
-  const { pairedClient } = await import('../src/agent/clients.js');
-  assert.equal(pairedClient().id, b.clientId);
-  // B is idle: A's request makes A the active PC.
+// A /live window for a PC: resolves with its first message (or the refusal) and how it closed.
+function liveView(cfg) {
+  const ws = new WebSocket(`ws://127.0.0.1:${agent.port}/live`, { headers: pcHeaders(cfg, '5') });
+  const closed = new Promise((resolve) => ws.on('close', (code) => resolve(code)));
+  const first = new Promise((resolve) => {
+    ws.once('message', (m) => resolve(JSON.parse(m.toString())));
+    ws.on('unexpected-response', (req, res) => resolve({ refused: res.statusCode }));
+  });
+  return { ws, closed, first };
+}
+
+// GET /stream for a PC: resolves once the first JPEG frame arrived.
+function firstFrame(cfg) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port: agent.port, path: '/stream?fps=5', headers: pcHeaders(cfg, '5') }, (res) => {
+      if (res.statusCode !== 200) return reject(new Error(`/stream answered ${res.statusCode}`));
+      let seen = Buffer.alloc(0);
+      res.on('data', (chunk) => {
+        seen = Buffer.concat([seen, chunk]);
+        if (seen.includes('Content-Type: image/jpeg')) { req.destroy(); resolve(true); }
+      });
+    });
+    req.on('error', (err) => { if (err.code !== 'ECONNRESET') reject(err); });
+  });
+}
+
+test('two paired PCs hold /session and /live at once; neither is closed', async () => {
+  const a = (await agent.pairWithCode({ name: 'MANY-A' })).cfg;
+  const b = (await agent.pairWithCode({ name: 'MANY-B' })).cfg;
+  const sa = await session(a);
+  const sb = await session(b);
+  assert.ok(sa.hello && sb.hello, 'both sessions are let in');
+  // Both open a window: neither is refused (the fake idb then fails the video with 1011).
+  const [la, lb] = [liveView(a), liveView(b)];
+  assert.equal((await la.first).t, 'status');
+  assert.equal((await lb.first).t, 'status');
+  assert.notEqual(await la.closed, 4003);
+  assert.notEqual(await lb.closed, 4003);
+  // Both get frames, and both still make requests.
+  assert.deepEqual(await Promise.all([firstFrame(a), firstFrame(b)]), [true, true]);
   assert.equal((await agent.as(a, 'GET', '/devices')).status, 200);
-  assert.equal(pairedClient().id, a.clientId);
-  // A holds a session: B is refused, for requests and upgrades.
-  const s = await session(a);
-  const res = await agent.as(b, 'GET', '/devices');
-  assert.equal(res.status, 403);
-  assert.equal(res.body.code, 'in-use');
-  assert.equal(res.body.error, 'This Mac is in use by SWITCH-A right now. Run "iosway pair --force" on this PC to take it over.');
-  const up = await session(b);
-  assert.equal(up.refused.status, 403);
-  assert.match(up.refused.error, /in use by SWITCH-A/);
-  // POST /pair: 409 without force; with force A gets 4003.
-  const claim = await agent.as(b, 'POST', '/pair', { json: {} });
-  assert.equal(claim.status, 409);
-  assert.equal(claim.body.code, 'in-use');
-  assert.equal(claim.body.by, 'SWITCH-A');
-  const forced = await agent.as(b, 'POST', '/pair', { json: { force: true } });
-  assert.equal(forced.status, 200);
-  assert.equal(forced.body.previous, 'SWITCH-A');
-  assert.equal((await s.closed).code, 4003);
-  assert.equal(pairedClient().id, b.clientId);
+  assert.equal((await agent.as(b, 'GET', '/devices')).status, 200);
+  assert.equal(sa.ws.readyState, WebSocket.OPEN);
+  assert.equal(sb.ws.readyState, WebSocket.OPEN);
+  // The status file and /info list both.
+  const { readStatus } = await import('../src/agent/runtime.js');
+  await waitFor(() => ['MANY-A', 'MANY-B'].every((n) => readStatus()?.connected?.includes(n)));
+  const info = (await agent.as(a, 'GET', '/info')).body;
+  assert.deepEqual(info.connectedPcs.filter((n) => n.startsWith('MANY-')).sort(), ['MANY-A', 'MANY-B']);
+  assert.ok(!('pairedWith' in info));
+  await close(sa);
+  await close(sb);
+  await waitFor(() => !readStatus()?.connected?.some((n) => n.startsWith('MANY-')));
 });
-test('in-use names "another iosway install" when the holder has the requester\'s own name', async () => {
-  const a = (await agent.pairWithCode({ name: 'TWIN-PC' })).cfg;
-  const b = (await agent.pairWithCode({ name: 'TWIN-PC' })).cfg;
-  assert.equal((await agent.as(a, 'GET', '/devices')).status, 200);
-  const s = await session(a);
-  const res = await agent.as(b, 'GET', '/devices');
-  assert.equal(res.status, 403);
-  assert.deepEqual([res.body.code, res.body.by], ['in-use', 'TWIN-PC']);
-  assert.equal(res.body.error, 'This Mac is in use by another iosway install on TWIN-PC right now. Run "iosway pair --force" on this PC to take it over.');
-  const claim = await agent.as(b, 'POST', '/pair', { json: {} });
-  assert.equal(claim.status, 409);
-  assert.deepEqual([claim.body.code, claim.body.by], ['in-use', 'TWIN-PC']);
-  assert.equal(claim.body.error, 'This Mac is in use by another iosway install on TWIN-PC right now. Pair again with --force to take it over.');
-  await close(s);
+
+test('POST /pair is gone: there is no active PC to claim', async () => {
+  const a = (await agent.pairWithCode({ name: 'NO-CLAIM' })).cfg;
+  assert.equal((await agent.as(a, 'POST', '/pair', { json: { force: true } })).status, 404);
 });
+
+async function waitFor(fn, ms = 5000) {
+  for (const end = Date.now() + ms; !fn();) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
 
 test('unpairing closes the PC\'s session with 4001, and its token gives 401 afterwards', async () => {
   const a = (await agent.pairWithCode({ name: 'UNPAIR-A' })).cfg;

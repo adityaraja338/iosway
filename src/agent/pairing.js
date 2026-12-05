@@ -5,8 +5,6 @@
 // - 2 minutes (IOSWAY_PAIRING_MS overrides it for tests), 3 tries, single use.
 // - A wrong code: 403 { code: "wrong-code", attemptsLeft }; the third closes the
 //   window: 403 { code: "pairing-locked" }. No window: 403 { code: "pairing-closed" }.
-// - A right code while another PC is connected and !force: 409 { code: "in-use", by },
-//   and the code is not used up and no try is counted.
 // - Two PCs racing with the same code: the first wins, the second gets
 //   pairing-closed (tryCode is synchronous, so one runs to the end first).
 import crypto from 'node:crypto';
@@ -86,10 +84,10 @@ export function cancel() {
 }
 
 // POST /pair/code: checks `code` (spaces and dashes stripped) for `client`
-// ({ id, name }). On success uses the code up, closes the window, makes the PC
-// the active one with a new own token and returns { token, issuedAt, previous }.
+// ({ id, name }). On success uses the code up, closes the window, gives the PC
+// a new own token and returns { token, issuedAt }. Other PCs stay connected.
 // Otherwise throws an HttpError with `status` and `code` (see the top of this file).
-export function tryCode(client, code, force = false) {
+export function tryCode(client, code) {
   if (!isOpen()) throw new HttpError(403, CLOSED, { code: 'pairing-closed' });
   const given = String(code ?? '').replace(/[\s-]/g, '');
   const right = /^\d{6}$/.test(given) && crypto.timingSafeEqual(hashCode(given), win.codeHash);
@@ -107,10 +105,6 @@ export function tryCode(client, code, force = false) {
   // The right code. Refusals from here on leave the window as it is.
   if (!clients.canPair(client.id)) {
     throw new HttpError(403, `This Mac already has ${clients.MAX_PCS} paired PCs. Unpair one on the Mac first: iosway-host pcs, then iosway-host unpair <name>.`, { code: 'too-many-pcs' });
-  }
-  const by = clients.inUseBy(client.id);
-  if (by && !force) {
-    throw new HttpError(409, `This Mac is in use by ${clients.holderName(by, client.name)} right now. Pair again with --force to take it over.`, { code: 'in-use', by });
   }
   close('paired', { id: client.id, name: client.name });
   log(`${client.name} paired with the code`);

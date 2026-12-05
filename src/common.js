@@ -7,8 +7,8 @@ export const VERSION = '0.14.0';
 // negotiateProtocol). PROTOCOL must match the Rust core's (crates/core/src/version.rs,
 // which also has MIN_AGENT_PROTOCOL, the client's half of the rule).
 // test/version.test.js checks both. See "Versioning" in docs/protocol.md.
-export const PROTOCOL = 4; // 3: the /ui routes (M5); 4: longpress, grant, /crashes, the caller header
-export const MIN_CLIENT_PROTOCOL = 2;
+export const PROTOCOL = 5; // 3: the /ui routes (M5); 4: longpress, grant, /crashes, the caller header; 5: several PCs at once
+export const MIN_CLIENT_PROTOCOL = 5;
 // Clients send their protocol with every request and upgrade.
 export const PROTOCOL_HEADER = 'x-iosway-protocol';
 

@@ -6,7 +6,7 @@
 // - POST /admin/pairing { seconds? } → { code, expiresAt, attemptsLeft }
 // - GET /admin/pairing → pairing.status()
 // - DELETE /admin/pairing → closes the window
-// - GET /admin/pcs → { pcs: [{ ..., active, connected, tunnel }] }
+// - GET /admin/pcs → { pcs: [{ ..., connected, tunnel }] }
 // - DELETE /admin/pcs/:id → unpairs one PC (4001, sockets destroyed, tunnel closed)
 import crypto from 'node:crypto';
 import * as clients from './clients.js';
@@ -47,7 +47,7 @@ async function readBody(req, limit = 64 * 1024) {
   }
 }
 
-// The PCs for `pcs` and `status`: each with `active`, `connected` and its tunnel.
+// The PCs for `pcs` and `status`: each with `connected` and its tunnel.
 export function pcsList() {
   return clients.list().map((pc) => {
     let t = { connected: false, ports: [] };

@@ -2,14 +2,10 @@
 //! - `pair`: finds the Macs on this network (Bonjour), then asks for the code
 //!   that `iosway-host pair` shows on the Mac
 //! - `pair <mac-ip>`: the same without discovery
-//! - `pair --force` with no address while paired: takes the Mac over with this
-//!   PC's own token, no code needed
 //!
-//! Options: `--port <p>`, `--code <digits>` (required without a terminal),
-//! `--force`.
+//! Options: `--port <p>`, `--code <digits>` (required without a terminal).
 
 use std::io::IsTerminal;
-use std::time::Duration;
 
 use iosway_core::config::ConfigStore;
 use iosway_core::discovery::{self, FoundMac};
@@ -17,14 +13,14 @@ use iosway_core::doctor::js_number;
 use iosway_core::pairing::{self, CodePairRequest, PairOutcome, PairProblem};
 use iosway_core::types::Info;
 use iosway_core::version::protocol_problem;
-use iosway_core::{Client, Config, Error, Result, DEFAULT_PORT};
+use iosway_core::{Client, Error, Result, DEFAULT_PORT};
 
-use crate::args::{self, flag, value, Opt};
+use crate::args::{self, value, Opt};
 use crate::out;
 
-const SPEC: &[Opt] = &[value("port"), value("code"), flag("force")];
+const SPEC: &[Opt] = &[value("port"), value("code")];
 
-const USAGE: &str = "Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]";
+const USAGE: &str = "Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878]";
 
 const NO_TERMINAL: &str = "There's no terminal to type the code in. Give it with --code: iosway pair [<mac-ip>] --code <digits>";
 
@@ -37,7 +33,6 @@ struct Plan {
     host: Option<String>,
     port: u16,
     code: Option<String>,
-    force: bool,
 }
 
 fn plan(args: &[String]) -> Result<Plan> {
@@ -47,7 +42,6 @@ fn plan(args: &[String]) -> Result<Plan> {
         return Err(Error::Usage(USAGE.into()));
     }
     let port = super::port_arg(p.value("port"), "port", DEFAULT_PORT)?;
-    let force = p.flag("force");
     let code = match p.value("code") {
         None => None,
         Some(c) => Some(clean_code(c).ok_or_else(|| {
@@ -56,12 +50,7 @@ fn plan(args: &[String]) -> Result<Plan> {
             ))
         })?),
     };
-    Ok(Plan {
-        host,
-        port,
-        code,
-        force,
-    })
+    Ok(Plan { host, port, code })
 }
 
 /// A code as typed ("482913", "482 913", "482-913") as its 6 digits; None
@@ -76,17 +65,7 @@ fn clean_code(s: &str) -> Option<String> {
 
 pub async fn run(args: Vec<String>) -> Result<i32> {
     let store = ConfigStore::from_env();
-    let Plan {
-        host,
-        port,
-        code,
-        force,
-    } = plan(&args)?;
-    if host.is_none() && force && code.is_none() {
-        if let Some(cfg) = paired(&store) {
-            return take_over(&store, cfg).await;
-        }
-    }
+    let Plan { host, port, code } = plan(&args)?;
     if code.is_none() && !std::io::stdin().is_terminal() {
         return Err(Error::Usage(NO_TERMINAL.into()));
     }
@@ -100,14 +79,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
             None => return Ok(1),
         },
     };
-    with_code(&store, host, port, code, force).await
-}
-
-/// The saved pairing, if there is one.
-fn paired(store: &ConfigStore) -> Option<Config> {
-    store
-        .load()
-        .filter(|c| !c.host.is_empty() && !c.token.is_empty())
+    with_code(&store, host, port, code).await
 }
 
 /// `pair <ip>`: the Mac answers with a protocol this PC speaks.
@@ -213,14 +185,13 @@ fn ask_code() -> Option<String> {
     }
 }
 
-/// Pairs with a code: asks for it (unless given), retries a wrong code on a
-/// terminal, and asks before taking over a Mac that's in use.
+/// Pairs with a code: asks for it (unless given), and retries a wrong code on
+/// a terminal.
 async fn with_code(
     store: &ConfigStore,
     host: String,
     port: u16,
     given: Option<String>,
-    mut force: bool,
 ) -> Result<i32> {
     let interactive = given.is_none();
     let mut next = given;
@@ -238,8 +209,7 @@ async fn with_code(
         let req = CodePairRequest {
             host: host.clone(),
             port,
-            code: code.clone(),
-            force,
+            code,
         };
         let err = match pairing::pair_with_code(store, req).await {
             Ok(outcome) => {
@@ -253,7 +223,7 @@ async fn with_code(
             }
             Err(e) => e,
         };
-        match pairing::pair_error_text(&err, force) {
+        match pairing::pair_error_text(&err) {
             Some(PairProblem::WrongCode { text, .. }) => {
                 if !interactive {
                     return Err(Error::Other(text));
@@ -263,72 +233,20 @@ async fn with_code(
             Some(PairProblem::Locked(text) | PairProblem::Closed(text)) => {
                 return Err(Error::Other(text))
             }
-            Some(PairProblem::InUse { by }) => {
-                let question = format!("The Mac is in use by {by} right now. Take it over? [y/N] ");
-                if !std::io::stdin().is_terminal() {
-                    return Err(Error::Other(format!(
-                        "The Mac is in use by {by} right now. Run again with --force to take it over."
-                    )));
-                }
-                match tokio::task::block_in_place(|| out::prompt(&question)) {
-                    Some(a) if a.eq_ignore_ascii_case("y") || a.eq_ignore_ascii_case("yes") => {
-                        // The code isn't used up by an in-use answer.
-                        force = true;
-                        next = Some(code);
-                    }
-                    _ => return Ok(1),
-                }
-            }
             None => return Err(err),
         }
     }
 }
 
-/// `pair --force` while paired: `POST /pair {force: true}` with this PC's
-/// token, then the usual checks of every command.
-async fn take_over(store: &ConfigStore, cfg: Config) -> Result<i32> {
-    let client = Client::new(cfg.clone());
-    let health = client.health().await?;
-    if let Some(problem) = protocol_problem(&health) {
-        return Err(Error::Protocol(problem));
-    }
-    let paired = client.pair(true).await?;
-    let cfg = super::ready(store).await?;
-    let info = Client::new(cfg.clone())
-        .with_json_timeout(Duration::from_secs(10))
-        .info()
-        .await
-        .unwrap_or_default();
-    let outcome = PairOutcome {
-        host: cfg.host.clone(),
-        agent_version: health.version.clone().unwrap_or_else(|| "undefined".into()),
-        previous: paired.previous.filter(|p| !p.is_empty()),
-        info,
-        file: store.file(),
-        mac_name: cfg.mac_name.clone(),
-        agent_id: cfg.agent_id.clone(),
-    };
-    // Nothing new was saved, so no "Saved to" line.
-    for line in outcome_lines(&outcome).into_iter().take(3) {
-        if !line.is_empty() {
-            println!("{line}");
-        }
-    }
-    Ok(0)
-}
-
 fn print(o: &PairOutcome) {
     for line in outcome_lines(o) {
-        if !line.is_empty() {
-            println!("{line}");
-        }
+        println!("{line}");
     }
 }
 
-/// The success lines: "Paired with …", the "previous" line (empty without
-/// one), the Mac line and "Saved to …". "Paired with {macName} at {host}"
-/// when the Mac's name is known.
-fn outcome_lines(o: &PairOutcome) -> [String; 4] {
+/// The success lines: "Paired with …", the Mac line and "Saved to …".
+/// "Paired with {macName} at {host}" when the Mac's name is known.
+fn outcome_lines(o: &PairOutcome) -> [String; 3] {
     let head = match &o.mac_name {
         Some(name) if !name.is_empty() => format!(
             "Paired with {name} at {} (host {}).",
@@ -336,14 +254,8 @@ fn outcome_lines(o: &PairOutcome) -> [String; 4] {
         ),
         _ => format!("Paired with {} (host {}).", o.host, o.agent_version),
     };
-    let previous = o.previous.as_ref().map_or(String::new(), |prev| {
-        out::yellow(format!(
-            "  The Mac was paired with {prev}, which is now disconnected."
-        ))
-    });
     [
         out::green(head),
-        previous,
         mac_line(&o.info),
         out::dim(format!("  Saved to {}", o.file.display())),
     ]
@@ -410,26 +322,17 @@ mod tests {
                 host: None,
                 port: 7878,
                 code: None,
-                force: false
             }
         );
         assert_eq!(
-            plan_of(&[
-                "192.168.1.20",
-                "--code",
-                "482 913",
-                "--force",
-                "--port",
-                "1"
-            ])
-            .unwrap(),
+            plan_of(&["192.168.1.20", "--code", "482 913", "--port", "1"]).unwrap(),
             Plan {
                 host: Some("192.168.1.20".into()),
                 port: 1,
                 code: Some("482913".into()),
-                force: true
             }
         );
+        assert!(matches!(plan_of(&["--force"]), Err(Error::Usage(_))));
         assert_eq!(
             plan_of(&["--code", "12345"]).unwrap_err().to_string(),
             "\"12345\" isn't a pairing code. Use the 6 digits iosway-host pair shows on the Mac."
@@ -478,7 +381,6 @@ mod tests {
         let mut o = PairOutcome {
             host: "h".into(),
             agent_version: "0.9.0".into(),
-            previous: None,
             info,
             file: "x".into(),
             mac_name: None,
@@ -488,7 +390,6 @@ mod tests {
             outcome_lines(&o),
             [
                 "Paired with h (host 0.9.0).",
-                "",
                 "  macOS 26.0, Xcode not found, 16 GB RAM",
                 "  Saved to x"
             ]
@@ -497,12 +398,10 @@ mod tests {
         o.info.memory_gb = 7.5;
         o.mac_name = Some("Studio".into());
         o.agent_id = Some("id".into());
-        o.previous = Some("PC-2".into());
         assert_eq!(
             outcome_lines(&o),
             [
                 "Paired with Studio at h (host 0.9.0).",
-                "  The Mac was paired with PC-2, which is now disconnected.",
                 "  macOS 26.0, Xcode 26.0, 7.5 GB RAM",
                 "  Saved to x"
             ]

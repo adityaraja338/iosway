@@ -36,14 +36,10 @@ pub struct CodePairRequest {
     /// As typed: "482913", "482 913" and "482-913" all work (the agent strips
     /// spaces and dashes).
     pub code: String,
-    /// Take the Mac over even if another PC is connected (after the user
-    /// answered y to "in use", or `--force`).
-    pub force: bool,
 }
 
 /// A successful pairing. The CLI prints:
 /// - green "Paired with {mac_name} at {host} (host {agent_version})."
-/// - if `previous`: yellow "  The Mac was paired with {previous}, which is now disconnected."
 /// - "  macOS {info.macos}, {info.xcode or 'Xcode not found'}, {info.memoryGB} GB RAM"
 /// - dim "  Saved to {file}"
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -51,7 +47,6 @@ pub struct PairOutcome {
     pub host: String,
     /// `/health`'s version ("undefined" if missing, as Node prints it).
     pub agent_version: String,
-    pub previous: Option<String>,
     pub info: Info,
     pub file: PathBuf,
     /// The Mac's name.
@@ -79,14 +74,10 @@ pub enum PairProblem {
     Locked(String),
     /// [`CLOSED`]
     Closed(String),
-    /// Another PC has the Mac; `by` is its name, or "another iosway install
-    /// on {name}" when it has this PC's name (WSL and Windows on one PC).
-    InUse { by: String },
 }
 
-/// The [`PairProblem`] of a pairing error, or None for any other error (and
-/// for `in-use` when the request already had `force`).
-pub fn pair_error_text(err: &Error, force: bool) -> Option<PairProblem> {
+/// The [`PairProblem`] of a pairing error, or None for any other error.
+pub fn pair_error_text(err: &Error) -> Option<PairProblem> {
     match err.code()? {
         "wrong-code" => {
             let left = err.details()["attemptsLeft"].as_u64().unwrap_or(0);
@@ -98,15 +89,6 @@ pub fn pair_error_text(err: &Error, force: bool) -> Option<PairProblem> {
         }
         "pairing-locked" => Some(PairProblem::Locked(LOCKED.into())),
         "pairing-closed" => Some(PairProblem::Closed(CLOSED.into())),
-        "in-use" if !force => {
-            let by = err.details()["by"].as_str().unwrap_or("another PC");
-            let by = if by == crate::config::client_name() {
-                format!("another iosway install on {by}")
-            } else {
-                by.to_string()
-            };
-            Some(PairProblem::InUse { by })
-        }
         _ => None,
     }
 }
@@ -137,10 +119,10 @@ fn apply_rotation(cfg: &mut Config, r: &RotateResponse, health: &Health) {
 
 /// Pairs with a code:
 /// 1. `Client::probe_health` (3 s), then `protocol_problem` → `Error::Protocol`
-/// 2. `POST /pair/code {code, force}` with the saved `clientId` (or a new one).
+/// 2. `POST /pair/code {code}` with the saved `clientId` (or a new one).
 ///    Errors come back as `Error::Agent` with their `code` for the CLI to word:
 ///    `wrong-code` (`details()["attemptsLeft"]`), `pairing-locked`,
-///    `pairing-closed`, `in-use` (`details()["by"]`)
+///    `pairing-closed`
 /// 3. `GET /info` with the new token (a failure here doesn't undo the
 ///    pairing: the info is left empty)
 /// 4. save a config of {host, port, token, clientId, agentId, macName,
@@ -155,7 +137,7 @@ pub async fn pair_with_code(store: &ConfigStore, req: CodePairRequest) -> Result
     let mut cfg = Config::new(req.host.clone(), req.port, "", saved_client_id(store));
     let paired = Client::new(cfg.clone())
         .with_json_timeout(SIDE_CALL_TIMEOUT)
-        .pair_code(&req.code, req.force)
+        .pair_code(&req.code)
         .await?;
     cfg.token = paired.token.clone();
     cfg.token_kind = Some(TokenKind::Pc);
@@ -177,7 +159,6 @@ pub async fn pair_with_code(store: &ConfigStore, req: CodePairRequest) -> Result
     Ok(PairOutcome {
         host: req.host,
         agent_version: version,
-        previous: paired.previous.filter(|p| !p.is_empty()),
         info,
         file,
         mac_name: cfg.mac_name.clone(),
@@ -532,7 +513,7 @@ mod tests {
         };
         let wrong = err("wrong-code", serde_json::json!({ "attemptsLeft": 2 }));
         assert_eq!(
-            pair_error_text(&wrong, false),
+            pair_error_text(&wrong),
             Some(PairProblem::WrongCode {
                 attempts_left: 2,
                 text: "That code is wrong. 2 tries left.".into()
@@ -540,33 +521,22 @@ mod tests {
         );
         let one = err("wrong-code", serde_json::json!({ "attemptsLeft": 1 }));
         assert!(
-            matches!(pair_error_text(&one, false), Some(PairProblem::WrongCode { text, .. }) if text == "That code is wrong. 1 try left.")
+            matches!(pair_error_text(&one), Some(PairProblem::WrongCode { text, .. }) if text == "That code is wrong. 1 try left.")
         );
         assert_eq!(
-            pair_error_text(&err("pairing-locked", serde_json::Value::Null), false),
+            pair_error_text(&err("pairing-locked", serde_json::Value::Null)),
             Some(PairProblem::Locked(LOCKED.into()))
         );
         assert_eq!(
-            pair_error_text(&err("pairing-closed", serde_json::Value::Null), true),
+            pair_error_text(&err("pairing-closed", serde_json::Value::Null)),
             Some(PairProblem::Closed(CLOSED.into()))
         );
-        let me = crate::config::client_name();
-        let in_use = err("in-use", serde_json::json!({ "by": me }));
+        // No in-use since protocol 5: any other code is the caller's to word.
         assert_eq!(
-            pair_error_text(&in_use, false),
-            Some(PairProblem::InUse {
-                by: format!("another iosway install on {me}")
-            })
+            pair_error_text(&err("in-use", serde_json::json!({ "by": "DESKTOP-2" }))),
+            None
         );
-        let other = err("in-use", serde_json::json!({ "by": "DESKTOP-2" }));
-        assert_eq!(
-            pair_error_text(&other, false),
-            Some(PairProblem::InUse {
-                by: "DESKTOP-2".into()
-            })
-        );
-        assert_eq!(pair_error_text(&other, true), None);
-        assert_eq!(pair_error_text(&Error::NotPaired, false), None);
+        assert_eq!(pair_error_text(&Error::NotPaired), None);
     }
 
     #[test]

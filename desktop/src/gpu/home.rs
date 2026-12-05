@@ -13,7 +13,7 @@ use crate::core::layout::{Rgb, Theme};
 pub enum HomeAction {
     // A paired Mac's key.
     Open(String),
-    Pair { host: String, port: u16, code: String, force: bool },
+    Pair { host: String, port: u16, code: String },
     Wake(String),
     Forget(String),
     Refresh,
@@ -25,7 +25,7 @@ struct Pairing {
     host: String,
     port: u16,
     code: String,
-    // The code last sent, for "Take over".
+    // The code last sent.
     sent: String,
     busy: bool,
     problem: Option<PairProblem>,
@@ -56,7 +56,7 @@ impl HomeState {
     pub fn pair_failed(&mut self, problem: Option<PairProblem>, text: String) {
         let Some(p) = &mut self.pairing else { return };
         p.busy = false;
-        p.focus = !matches!(problem, Some(PairProblem::InUse { .. }));
+        p.focus = true;
         p.error = problem.is_none().then_some(text);
         p.problem = problem;
     }
@@ -116,7 +116,7 @@ fn pairing(ui: &mut Ui, state: &mut HomeState) -> Option<HomeAction> {
                     p.busy = true;
                     p.problem = None;
                     p.error = None;
-                    action = Some(HomeAction::Pair { host: p.host.clone(), port: p.port, code: p.sent.clone(), force: false });
+                    action = Some(HomeAction::Pair { host: p.host.clone(), port: p.port, code: p.sent.clone() });
                 }
             }
             if p.busy {
@@ -128,19 +128,6 @@ fn pairing(ui: &mut Ui, state: &mut HomeState) -> Option<HomeAction> {
         let danger = ui.visuals().error_fg_color;
         match &p.problem {
             Some(PairProblem::WrongCode { text, .. } | PairProblem::Locked(text) | PairProblem::Closed(text)) => _ = ui.label(RichText::new(text).color(danger)),
-            Some(PairProblem::InUse { by }) => {
-                ui.label(format!("The Mac is in use by {by} right now."));
-                ui.horizontal(|ui| {
-                    if ui.button("Take over").clicked() {
-                        p.busy = true;
-                        p.problem = None;
-                        action = Some(HomeAction::Pair { host: p.host.clone(), port: p.port, code: p.sent.clone(), force: true });
-                    }
-                    if ui.button("Cancel").clicked() {
-                        close = true;
-                    }
-                });
-            }
             None => {}
         }
         if let Some(e) = &p.error {
@@ -224,7 +211,7 @@ pub fn name(cfg: &iosway_core::Config) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{pos2, vec2, Event, Modifiers, PointerButton, RawInput, Rect};
+    use egui::{pos2, vec2, Event, RawInput, Rect};
     use iosway_core::discovery::FoundMac;
     use iosway_core::macs::MacRow;
     use iosway_core::types::WakeInfo;
@@ -325,33 +312,6 @@ mod tests {
         }
         let mut action = None;
         frame(&ctx, vec![Event::Text("12a3456".into())], |ctx| action = home(ctx, &mut state, &list));
-        assert_eq!(action, Some(HomeAction::Pair { host: "10.0.0.3".into(), port: 7878, code: "123456".into(), force: false }));
-    }
-
-    #[test]
-    fn in_use_offers_take_over() {
-        let ctx = Context::default();
-        let mut state = HomeState::default();
-        pairing(&mut state);
-        let p = state.pairing.as_mut().unwrap();
-        p.sent = "123456".into();
-        p.problem = Some(PairProblem::InUse { by: "Studio PC".into() });
-        let list = list(true);
-        let mut shapes = Vec::new();
-        for _ in 0..2 {
-            shapes = frame(&ctx, vec![], |ctx| _ = home(ctx, &mut state, &list));
-        }
-        assert!(texts(&shapes).iter().any(|s| s.contains("The Mac is in use by Studio PC right now.")), "{:?}", texts(&shapes));
-        let at = at(&shapes, "Take over");
-        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        let mut action = None;
-        for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)]] {
-            frame(&ctx, events, |ctx| {
-                if let Some(a) = home(ctx, &mut state, &list) {
-                    action = Some(a);
-                }
-            });
-        }
-        assert_eq!(action, Some(HomeAction::Pair { host: "10.0.0.3".into(), port: 7878, code: "123456".into(), force: true }));
+        assert_eq!(action, Some(HomeAction::Pair { host: "10.0.0.3".into(), port: 7878, code: "123456".into() }));
     }
 }

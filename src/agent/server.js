@@ -89,7 +89,7 @@ async function info(req, client, agentId) {
     idbCompanion: (await live.findCompanion()) || null,
     hostApp: await live.hostAppRunning(),
     live: live.liveStatus(),
-    pairedWith: clients.pairedClient()?.name || null,
+    connectedPcs: clients.connectedNames(),
     node: process.version,
     arch: process.arch,
     memoryGB: Math.round(os.totalmem() / 1e9),
@@ -433,19 +433,12 @@ export async function startAgent({ port } = {}) {
         const client = clients.clientOf(req);
         if (!client) throw new HttpError(400, 'This PC runs an older iosway. Update iosway on this PC and run "iosway pair" again.');
         const body = await readJson(req, 64 * 1024);
-        const paired = pairing.tryCode(client, body.code, body.force === true);
-        return sendJson(res, 200, {
-          ok: true, token: paired.token, agentId, macName: macNameNow(),
-          previous: paired.previous, active: true,
-        });
+        const paired = pairing.tryCode(client, body.code);
+        return sendJson(res, 200, { ok: true, token: paired.token, agentId, macName: macNameNow() });
       }
       // 4-6. The bearer token and the client id.
       const { client, via } = clients.authenticate(req);
       // 7. The pairing routes.
-      if (route === 'POST /pair') {
-        const body = await readJson(req, 64 * 1024);
-        return sendJson(res, 200, { ok: true, ...clients.claim(client, { force: body.force === true }) });
-      }
       if (route === 'DELETE /pair') {
         clients.unpair(client.id, 'unpaired itself');
         return sendJson(res, 200, { ok: true });
@@ -454,9 +447,7 @@ export async function startAgent({ port } = {}) {
         const { token, issuedAt } = clients.rotate(client);
         return sendJson(res, 200, { token, agentId, macName: macNameNow(), issuedAt });
       }
-      // 8. Admission: the active PC, or a switch to this one.
-      clients.admit(client);
-      // 9. The route; the socket is remembered so it can be cut.
+      // 8. The route; the socket is remembered so it can be cut.
       clients.track(req.socket, client.id, via);
 
       switch (route) {
@@ -579,12 +570,11 @@ export async function startAgent({ port } = {}) {
       socket.destroy();
     };
     if (!['/live', '/session', '/tunnel', '/tunnel/data'].includes(url.pathname)) return refuse('404 Not Found', `No route ${url.pathname}`);
-    // The same checks as for requests (steps 4-8), refused as bare responses.
+    // The same checks as for requests (steps 4-6), refused as bare responses.
     let client;
     let via;
     try {
       ({ client, via } = clients.authenticate(req));
-      clients.admit(client);
     } catch (err) {
       const status = err.status || 500;
       return refuse(`${status} ${http.STATUS_CODES[status] || 'Error'}`, err.message);

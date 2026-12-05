@@ -1465,24 +1465,14 @@ fn transcript_pair() {
             &out,
         );
         assert_eq!(read_json(&pc.join("config.json"))["clientId"], id);
-        // Another PC takes over: it's told who had the Mac.
+        // Another PC pairs too; both work with the Mac.
         let other = w.pc("other");
-        let out = w.pair(&other, &["--force"]);
+        let out = w.pair(&other, &[]);
         record(
             &mut t,
-            &[
-                "pair",
-                "127.0.0.1",
-                "--port",
-                &port,
-                "--code",
-                "<CODE>",
-                "--force",
-            ],
+            &["pair", "127.0.0.1", "--port", &port, "--code", "<CODE>"],
             &out,
         );
-        // The other PC is idle, so the first one's command switches the Mac
-        // back to it, and the other way round.
         let out = w.step(&mut t, &pc, &here, &["devices"]);
         assert_eq!(out.code, 0, "{}", out.all());
         let out = w.step(&mut t, &other, &here, &["devices"]);
@@ -1500,10 +1490,9 @@ fn transcript_pair() {
         "pair",
         &t,
         &[
-            "$ iosway pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]\n",
+            "$ iosway pair 127.0.0.1 a-token --port <PORT>\n[exit 1]\nerr| ✗ Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878]\n",
             "$ iosway pair 127.0.0.1 --port <CLOSED> --code 123456\n[exit 1]\nerr| ✗ Can't reach the Mac host at 127.0.0.1:<CLOSED> (ECONNREFUSED). Is it running?\n",
             &format!("$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}$ iosway pair 127.0.0.1 --port <PORT> --code <CODE>\n{paired}"),
-            "$ iosway pair 127.0.0.1 --port <PORT> --code <CODE> --force\n[exit 0]\nout| Paired with Test Mac at 127.0.0.1 (host 0.14.0).\nout|   The Mac was paired with ",
             "out|   Saved to <TMP>/pcs/other/config.json\n",
             "$ iosway devices\n[exit 0]\nout| iPad Air 13-inch (M3)  iOS 26.0    Shutdown  AAAAAAAA-0000-4000-8000-000000000002\n",
         ],
@@ -1866,7 +1855,7 @@ fn transcript_doctor() {
             &[
                 "]\nout| This PC\nout| ✓ Paired with 127.0.0.1:<PORT>\n\
                  out| ✓ Host 0.14.0 on macOS 26.0 (<ARCH>)\n\
-                 out| ✓ Protocol 4 on the Mac and on this PC\n",
+                 out| ✓ Protocol 5 on the Mac and on this PC\n",
                 // ✓ or ! (little memory) depending on the machine.
                 " # GB RAM",
                 "out| ! Bonjour: Test Mac isn't advertising on this network; pairing by address still works\n\
@@ -2163,89 +2152,6 @@ fn transcript_lost_during_a_build() {
     assert!(t.ends_with(lost), "{t}");
 }
 
-/// Another PC takes the Mac over while this one streams logs (4003), then
-/// holds it: this PC is told the Mac is in use (an idle Mac would just switch
-/// back).
-#[test]
-fn transcript_paired_elsewhere() {
-    let Some(t) = transcript("paired elsewhere", &[], |w| {
-        let mut t = String::new();
-        let pc = w.pc("pc");
-        w.pair(&pc, &[]);
-        let project = w.project("expo-cng", "refused-app");
-        let logs = w.spawn(&pc, &project, &["logs", "-d", "iPhone 17 Pro"]);
-        assert!(
-            logs.wait_for("fake log line 3", Duration::from_secs(30)),
-            "{}{}",
-            logs.stdout(),
-            logs.stderr()
-        );
-        // Another PC takes the Mac over.
-        let other = w.pc("other");
-        let out = w.pair(&other, &["--force"]);
-        assert!(
-            out.stdout.contains("The Mac was paired with "),
-            "{}",
-            out.stdout
-        );
-        let out = logs.wait(Duration::from_secs(10));
-        assert!(
-            out.stdout.contains("✗ This Mac was paired with "),
-            "{}",
-            out.all()
-        );
-        record(&mut t, &["logs", "-d", "iPhone 17 Pro"], &out);
-        // While the other PC is connected, this one is refused before it
-        // connects, too.
-        let busy = w.spawn(&other, &project, &["logs", "-d", "iPhone 17 Pro"]);
-        assert!(
-            busy.wait_for("fake log line 3", Duration::from_secs(30)),
-            "{}{}",
-            busy.stdout(),
-            busy.stderr()
-        );
-        let here = w.outside();
-        for (cwd, args) in [
-            (&here, &["devices"][..]),
-            (&project, &["logs", "-d", "iPhone 17 Pro"]),
-            (&project, &["sync"]),
-        ] {
-            let out = w.step(&mut t, &pc, cwd, args);
-            assert!(
-                out.stderr.contains("This Mac is in use by "),
-                "{args:?}:\n{}",
-                out.all()
-            );
-        }
-        let m = dead_metro().to_string();
-        w.step(&mut t, &pc, &project, &["run", "ios", "--metro-port", &m]);
-        busy.stop();
-        t
-    }) else {
-        return;
-    };
-    let busy = "[exit 1]\nerr| ✗ This Mac is in use by ";
-    let m = dead_metro();
-    assert_has(
-        "paired elsewhere",
-        &t,
-        &[
-            "$ iosway logs -d iPhone 17 Pro\n[exit 1]\n",
-            "fake log line 3\nout| \nout| ✗ This Mac was paired with ",
-            &format!("$ iosway devices\n{busy}"),
-            &format!("$ iosway logs -d iPhone 17 Pro\n{busy}"),
-            &format!("$ iosway sync\n{busy}"),
-            " right now. Run \"iosway pair --force\" on this PC to take it over.\n",
-            &format!("$ iosway run ios --metro-port {m}\n[exit 1]\n"),
-        ],
-    );
-    assert!(
-        t.trim_end()
-            .ends_with(" right now. Run \"iosway pair --force\" on this PC to take it over."),
-        "{t}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // M3 (docs/plans/m3-connect.md section 7, tests 1-7; test 3, the migration
 // from the shared token, and test 8, a protocol-1 agent, went in 0.8)
@@ -2364,7 +2270,7 @@ fn m3_code_pairing_through_discovery() {
         "{rec}"
     );
     assert!(!w.agent.clients().to_string().contains(token));
-    assert_eq!(w.agent.clients()["active"], client_id);
+    assert!(w.agent.clients().get("active").is_none());
 
     // The code works once.
     let other = w.pc("other");
@@ -2392,7 +2298,7 @@ fn m3_code_pairing_through_discovery() {
     let out = w.agent.cli(&["pcs", "--json"]);
     let pcs: Value = serde_json::from_str(out.stdout.trim()).unwrap();
     assert_eq!(pcs["pcs"][0]["ownToken"], true, "{pcs}");
-    assert_eq!(pcs["pcs"][0]["active"], true, "{pcs}");
+    assert!(pcs["pcs"][0].get("active").is_none(), "{pcs}");
 
     // Without discovery (IOSWAY_MDNS_TARGET=off), nothing is found.
     let out = w.run(&other, &here, &["pair", "--code", "123456"]);
@@ -2664,9 +2570,8 @@ fn m3_unpaired_on_the_mac() {
     );
 }
 
-/// Test 7: two PCs. The Mac switches to a paired PC when the active one is
-/// idle; while the active one holds `logs`, the other is told the Mac is in
-/// use; `pair --force` takes it over (and ends the first PC's `logs`).
+/// Test 7: two PCs at once (protocol 5). While A holds `logs`, B pairs with a
+/// code and runs its own commands and `logs`; A's `logs` keeps going.
 #[test]
 fn m3_two_pcs() {
     let Some(repo) = ready() else { return };
@@ -2674,21 +2579,6 @@ fn m3_two_pcs() {
     let here = w.outside();
     let (a, b) = (w.pc("a"), w.pc("b"));
     w.pair(&a, &[]);
-    let out = w.pair(&b, &[]);
-    assert!(
-        out.stdout.contains("  The Mac was paired with "),
-        "{}",
-        out.stdout
-    );
-    let id = |pc: &Path| read_json(&pc.join("config.json"))["clientId"].clone();
-    assert_eq!(w.agent.clients()["active"], id(&b));
-
-    // B is idle: A's command makes A the active PC.
-    let out = w.run(&a, &here, &["devices"]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert_eq!(w.agent.clients()["active"], id(&a));
-
-    // A holds a session: B is told the Mac is in use.
     let project = w.project("expo-cng", "two-pcs-app");
     let logs = w.spawn(&a, &project, &["logs", "-d", "iPhone 17 Pro"]);
     assert!(
@@ -2697,62 +2587,40 @@ fn m3_two_pcs() {
         logs.stdout(),
         logs.stderr()
     );
-    for args in [&["devices"][..], &["logs", "-d", "iPhone 17 Pro"]] {
-        let out = w.run(&b, &project, args);
-        assert_eq!(out.code, 1, "{args:?}: {}", out.all());
-        assert!(
-            out.stderr.starts_with("✗ This Mac is in use by ")
-                && out.stderr.ends_with(
-                    " right now. Run \"iosway pair --force\" on this PC to take it over.\n"
-                ),
-            "{args:?}: {}",
-            out.stderr
-        );
-    }
-    assert_eq!(w.agent.clients()["active"], id(&a));
-    // Pairing with a code says so too (without a terminal to ask on).
-    let code = w.agent.pairing_code();
-    let port = w.agent.port.to_string();
-    let out = w.run(
-        &b,
-        &here,
-        &["pair", "127.0.0.1", "--port", &port, "--code", &code],
-    );
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(
-        out.stderr
-            .ends_with(" right now. Run again with --force to take it over.\n"),
-        "{}",
-        out.stderr
-    );
 
-    // pair --force takes it over with B's own token, no code needed.
-    let out = w.run(&b, &here, &["pair", "--force"]);
+    // B pairs while A is connected: no one is replaced.
+    let out = w.pair(&b, &[]);
     assert_eq!(out.code, 0, "{}", out.all());
-    let lines: Vec<&str> = out.stdout.lines().collect();
-    assert_eq!(
-        lines[0], "Paired with Test Mac at 127.0.0.1 (host 0.14.0).",
-        "{}",
-        out.stdout
-    );
-    assert!(
-        lines[1].starts_with("  The Mac was paired with ")
-            && lines[1].ends_with(", which is now disconnected."),
-        "{}",
-        out.stdout
-    );
-    assert!(lines[2].starts_with("  macOS "), "{}", out.stdout);
-    assert_eq!(lines.len(), 3, "{}", out.stdout);
-    let out = logs.wait(Duration::from_secs(15));
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(
-        out.stdout.contains("✗ This Mac was paired with "),
-        "{}",
-        out.all()
-    );
-    assert_eq!(w.agent.clients()["active"], id(&b));
+    assert!(!out.stdout.contains("was paired with"), "{}", out.stdout);
+    let db = w.agent.clients();
+    assert!(db.get("active").is_none(), "{db}");
+    assert_eq!(db["pcs"].as_array().unwrap().len(), 2, "{db}");
+
+    // B works next to A, `logs` included.
     let out = w.run(&b, &here, &["devices"]);
     assert_eq!(out.code, 0, "{}", out.all());
+    let other = w.spawn(&b, &project, &["logs", "-d", "iPhone 17 Pro"]);
+    assert!(
+        other.wait_for("fake log line 3", Duration::from_secs(30)),
+        "{}{}",
+        other.stdout(),
+        other.stderr()
+    );
+    let out = w.run(&a, &here, &["devices"]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    let (ao, bo) = (logs.stop(), other.stop());
+    for out in [&ao, &bo] {
+        assert!(!out.all().contains('✗'), "{}", out.all());
+    }
+
+    // --force is gone.
+    let out = w.run(&b, &here, &["pair", "--force"]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("Unknown option '--force'"),
+        "{}",
+        out.stderr
+    );
 }
 
 // ---------------------------------------------------------------------------

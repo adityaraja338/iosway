@@ -60,16 +60,17 @@ Every request and WebSocket upgrade, except `GET /health`, `POST /pair/code`
 - Tokens are compared in constant time. Every PC record is checked on each
   request, so the time taken doesn't say which one matched.
 
-### Paired PCs and the active PC
+### Paired PCs
 
-The Mac remembers up to **16** paired PCs and works with **one at a time**, the
-*active* PC. Pairing a 17th is refused with 403
+The Mac remembers up to **16** paired PCs and works with any number of them
+at once (protocol 5; before it, one *active* PC at a time). Pairing a 17th is
+refused with 403
 `{ "code": "too-many-pcs", "error": "This Mac already has 16 paired PCs. Unpair one on the Mac first: iosway-host pcs, then iosway-host unpair <name>." }`.
 
 `clients.json`:
 
 ```json
-{ "version": 1, "active": "<clientId>",
+{ "version": 1,
   "pcs": [ { "id": "…", "name": "DESKTOP-1", "via": "code", "tokenHash": "<b64url sha256>",
              "prevTokenHash": null, "prevValidUntil": null, "tokenIssuedAt": "…",
              "pairedAt": "…", "lastSeenAt": "…" } ] }
@@ -79,25 +80,9 @@ The Mac remembers up to **16** paired PCs and works with **one at a time**, the
 `lastSeenAt` and name changes are written at most once a minute.
 
 A PC is **connected** while it has a `/session` open or its `/tunnel` control
-connection up (not during the tunnel's grace).
-
-Which PC a request is for is decided at step 8 of the order of checks below:
-
-- **No active PC** (none paired yet, or the active one was unpaired): the PC
-  becomes the active one.
-- **The active PC** goes through.
-- **Another paired PC:** it becomes the active PC if the active PC isn't
-  connected. The old PC's `/session` and `/tunnel` get 4003 (it isn't
-  connected, so that is only stray sockets such as live views), and the switch
-  is logged. If the active PC is connected, the request gets
-  **403** `{ "code": "in-use", "by": "<name>", "error": "This Mac is in use by <name> right now. Run \"iosway pair --force\" on this PC to take it over." }`.
-
-`POST /pair` (with a token) makes the calling PC the active one: 409
-`{ "code": "in-use", "by", "error": "This Mac is in use by <name> right now. Pair again with --force to take it over." }`
-if a *different* PC is connected, unless the body has `force: true`. With
-`force`, or whenever the active PC changes, the previous PC's `/session` and
-`/tunnel` are closed with **4003** and reason `This Mac was paired with <name>`,
-and its other connections are destroyed about 300 ms later.
+connection up (not during the tunnel's grace). The status file's `connected`
+and `GET /info`'s `connectedPcs` list the connected PCs' names. Pairing
+another PC, or another PC's requests, never disconnect a PC.
 
 ### Order of checks
 
@@ -118,16 +103,13 @@ and its other connections are destroyed about 300 ms later.
    `{ "code": "other-client", "error": "This PC runs an older iosway. Update iosway on this PC and run \"iosway pair\" again." }`.
 6. An `x-iosway-client` other than the token's PC:
    **401** `{ "error": "This token belongs to another PC. Pair again: iosway pair" }`.
-7. The pairing routes run here, before admission: `POST /pair`, `DELETE /pair`,
-   `POST /token/rotate`. So a PC that isn't the active one can still take the
-   Mac over, unpair itself or rotate its token.
-8. **Admission** (the rules under Paired PCs): 403 `in-use` if refused.
-9. The route runs. The request's TCP socket is remembered (per PC) so it can be
-   cut when the PC goes away, is replaced or is unpaired. A keep-alive socket
-   belongs to the PC whose request came on it last.
+7. The pairing routes: `DELETE /pair`, `POST /token/rotate`.
+8. The route runs. The request's TCP socket is remembered (per PC) so it can be
+   cut when the PC goes away or is unpaired. A keep-alive socket belongs to
+   the PC whose request came on it last.
 
-Upgrades (`/session`, `/live`, `/tunnel`, `/tunnel/data`) go through steps 4–6
-and 8; refusals stay bare HTTP responses (see Upgrade refusals).
+Upgrades (`/session`, `/live`, `/tunnel`, `/tunnel/data`) go through steps
+4–6; refusals stay bare HTTP responses (see Upgrade refusals).
 
 ### Close codes
 
@@ -136,7 +118,6 @@ On `/session` and `/tunnel` (and `/live` where noted there):
 | Code | Meaning | Client |
 | --- | --- | --- |
 | 4001 | This PC was unpaired (on the Mac, or by itself with `DELETE /pair`). Reason: `This PC was unpaired on the Mac. Pair again: iosway pair`. | Final: stop and show the reason (the same text when there is none). |
-| 4003 | Another PC became the active one. Reason: `This Mac was paired with <name>`. | Final. |
 | 4009 | (`/tunnel` only) Replaced by a newer `/tunnel` from the same PC. Reason: `Replaced by a newer tunnel from this PC`. | The connection's owner (the tunnel helper) exits. |
 | 1001 | The host is stopping (reason `The host is stopping` on `/session`, `host stopping` on `/tunnel`). | Reconnect. |
 
@@ -154,9 +135,9 @@ Unless a route says otherwise, a failure is a JSON body with the status set:
 | --- | --- |
 | 400 | Bad input: invalid project id, unsafe path, missing field, invalid JSON body, unknown action; `POST /pair/code` without a valid client id. |
 | 401 | Bad or missing token, or another PC's token. |
-| 403 | A missing or malformed client id (`code: "other-client"`), another PC is connected (`code: "in-use"`), 16 PCs already paired (`code: "too-many-pcs"`), or a pairing-code refusal (see Pairing by code). |
+| 403 | A missing or malformed client id (`code: "other-client"`), 16 PCs already paired (`code: "too-many-pcs"`), or a pairing-code refusal (see Pairing by code). |
 | 404 | No such route: `{ "error": "No route <METHOD> <path>" }`. Routes match on method and path, so a wrong method is also 404. |
-| 409 | The Mac is busy with a sync or build (`The Mac is busy (sync). Try again when it finishes.`), or `POST /pair` / `POST /pair/code` while another PC is connected (`code: "in-use"`), or the app under test isn't known yet (`code: "no-app"`, `Run the app first, so iosway knows which app this is.`: `POST /sim` `push` and `grant`, `GET /crashes`). |
+| 409 | The Mac is busy with a sync or build (`The Mac is busy (sync). Try again when it finishes.`), or the app under test isn't known yet (`code: "no-app"`, `Run the app first, so iosway knows which app this is.`: `POST /sim` `push` and `grant`, `GET /crashes`). |
 | 413 | Body larger than the route's limit. |
 | 500 | Anything else, such as a failed `simctl` call. |
 
@@ -182,8 +163,7 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 | Method and path | Request | Response |
 | --- | --- | --- |
 | `GET /health` | No auth. Besides the PC, the Mac uses it on `127.0.0.1` to tell whether a host is running: `iosway-host status` and `pair`, the `service` and `agent-version` checks of `setup` and `doctor`, and a second `serve`, which exits when a iosway host already answers on its port (`name` is how it tells one from another program). | `{ "ok": true, "name": "iosway-host", "version": "0.9.0", "protocol": 4, "protocolMin": 2, "protocolMax": 4, "agentId": "…", "macName": "Studio", "pairing": false, "platform": "darwin", "features": ["doctor"] }`. `protocol` is the negotiated one (see Versioning): 4 for a request without `x-iosway-protocol`, so an old client is told to update. `protocolMin` and `protocolMax` are the host's range; `agentId` is agent.json `agentId` (16 random bytes, base64url, created at first start); `macName` is `scutil --get ComputerName`, else the hostname without `.local`; `pairing` is true while a code window is open. `features` lists capabilities added without a protocol bump (today `doctor`: `GET /doctor`); a client can check it rather than `protocol` for these, treating a missing list as empty (`iosway doctor` just calls `GET /doctor`). |
-| `POST /pair` | `{ "force"?: true }` (64 KiB limit). Makes this PC the active one; see Paired PCs. | `{ "ok": true, "previous": "<old PC name>" \| null }`; 409 `in-use` while another PC is connected and `force` isn't `true`. |
-| `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, pairedWith, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the host is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. Also `agentId`, `macName`; `pcs` (the number of paired PCs); `wake`: `{ mac, interface, address, netmask }` of the Mac's interface this request came in on (`req.socket.localAddress` matched against `os.networkInterfaces()`), or `null`; `tunnel`: this PC's `{ connected, ports }` as `GET /tunnel/ports`; `bonjour`: `{ state: "starting" \| "registered" \| "failed" \| "off", name }`. `awake.reasons` can also hold `"tunnel"` (while a tunnel data stream is open). |
+| `GET /info` | | `{ version, macos, xcode, developerDir, deviceHub, cocoapods, idbCompanion, hostApp, live, connectedPcs, node, arch, memoryGB, freeMemoryGB, freeDiskGB, awake }`. Strings are `null` when the tool is missing; `deviceHub` is a bool; `hostApp` is `"Device Hub"` or `"Simulator"` when that app is running on the Mac, else `null`; `connectedPcs` (protocol 5) is the names of the PCs connected right now; `live` is the list from `liveStatus()`: `[{ device, udid, viewers, frames, streaming, quality }]`; `freeDiskGB` may be `null`; `awake` is `{ held, reasons, since }`: whether the host is keeping the Mac from idle-sleeping (`caffeinate -i`), why (`"pc"` while a `/session` is open, `"sync"`, `"build"`), and since when (ISO time, or `null`). After the last reason ends, the Mac is kept awake about 2 more minutes while `held` is already `false`. Also `agentId`, `macName`; `pcs` (the number of paired PCs); `wake`: `{ mac, interface, address, netmask }` of the Mac's interface this request came in on (`req.socket.localAddress` matched against `os.networkInterfaces()`), or `null`; `tunnel`: this PC's `{ connected, ports }` as `GET /tunnel/ports`; `bonjour`: `{ state: "starting" \| "registered" \| "failed" \| "off", name }`. `awake.reasons` can also hold `"tunnel"` (while a tunnel data stream is open). |
 | `GET /doctor` | Advertised as `doctor` in `/health` `features`. Checked like `/info` (token, then admission). | `{ "checks": [ { id, title, status, detail, fix, manual } ] }`: the Mac's own checks, as `iosway-host doctor` runs them (`runChecks({ scope: "doctor" })` in `src/agent/checks.js`, through `publicResult`). `status` is `ok`, `warn`, `fail` or `skipped`. `fix` is `{ commands, sudo, slow }` (`commands` a list of argv lists, or `null`) or `null`; `manual` is a hint for the user, or empty. `iosway doctor` shows these under "The Mac (<name>)". |
 | `GET /devices[?all]` | `all` (any value) includes non-iOS runtimes. | `{ "devices": [device, ...] }`, newest runtime first. |
 | `GET /probe?url=` | An `http://` or `https://` URL the Mac should fetch (3 s timeout). Used to check that the Mac reaches Metro. | `{ "ok", "status", "body" }` (body cut to 200 chars), or `{ "ok": false, "error" }`. Always 200 once the URL is accepted. |
@@ -203,7 +183,7 @@ A device object is `{ "udid", "name", "state", "runtime", "rank" }`, for example
 | `POST /ui/describe` | Protocol 3. `{ "device"?, "all"?: bool, "match"?: string }` (64 KiB limit). See `/ui` routes. | `{ "device": "<name>", "elements": [Element], "errorScreen": null \| { "title", "message" }, "notReady"?: "<what to do>" }` |
 | `POST /ui/action` | Protocol 3 (`longpress` and `seconds`: 4). `{ "device"?, "action": "tap" \| "longpress" \| "type" \| "scroll" \| "swipe", "label"?, "id"?, "text"?, "index"?, "x"?, "y"?, "seconds"?, "direction"?, "amount"? }` (64 KiB limit). | `{ "ok": true, "element"?: Element }`; 404 `{ error, code: "not-found", visible: [Element] }`; 409 `{ error, code: "ambiguous", matches: [Element] }`; 400 for a bad request. |
 | `POST /ui/idle` | Protocol 3. `{ "device"?, "timeoutMs"? (default 5000, max 30000), "label"?, "text"?, "gone"?: bool }` (64 KiB limit). | `{ "ok": bool, "waitedMs", "elements": [Element] }` |
-| `POST /pair/code` | No bearer token; needs a valid `x-iosway-client` (else 400). `{ "code": "123456", "force"?: true }` (64 KiB limit; spaces and dashes in `code` are stripped). See Pairing by code. | `{ "ok": true, "token", "agentId", "macName", "previous": "<old PC name>" \| null, "active": true }` |
+| `POST /pair/code` | No bearer token; needs a valid `x-iosway-client` (else 400). `{ "code": "123456" }` (64 KiB limit; spaces and dashes in `code` are stripped). See Pairing by code. | `{ "ok": true, "token", "agentId", "macName" }` |
 | `DELETE /pair` | | `{ "ok": true }`. Removes this PC's record and token, and closes its connections with 4001. |
 | `POST /token/rotate` | No body. Needs the PC's own token. | `{ "token", "agentId", "macName", "issuedAt" }`: a new token; the old one stays valid for 7 days. |
 | `GET /tunnel/ports` | | `{ "connected": bool, "ports": [ { "port", "pcPort", "macPort", "listening": bool, "error"?, "connections" } ] }` for this PC. `connected` is whether its `/tunnel` is up (false during the grace); `connections` counts the port's waiting and open streams; `error` is there when `listening` is false. With no tunnel: `{ "connected": false, "ports": [] }`. |
@@ -390,8 +370,7 @@ lost connection within about 20 seconds.
   connected either, the host destroys all of that PC's connections: run and
   log streams, live views, fallback streams.
 - The host keeps the Mac awake (reason `pc`) while a session is open.
-- Close code **4003** means the Mac was paired with another PC; the reason says
-  which. **4001** means this PC was unpaired.
+- Close code **4001** means this PC was unpaired.
   Clients stop and show the reason rather than reconnecting (see Close codes).
 - Clients reconnect after other losses: straight away, and then every second
   while the Mac is unreachable.
@@ -407,7 +386,7 @@ bare HTTP response (no body) with the reason in a URI-encoded
 | 404 | Path other than `/live`, `/session`, `/tunnel` or `/tunnel/data`. Clients take this as a host too old to have the endpoint. Also a `/tunnel/data` id that is unknown or belongs to another PC: `No such tunnel connection.` |
 | 400 | `/tunnel/data` without `Upgrade: iosway-tcp`. |
 | 401 | Bad or missing token, or another PC's token. |
-| 403 | A missing or malformed client id (`other-client`), or another PC is connected (`in-use`). |
+| 403 | A missing or malformed client id (`other-client`). |
 | 410 | `/tunnel/data` for a connection that has expired or was already used (for 60 s afterwards): `This tunnel connection has expired.` |
 
 ## Live-view WebSocket (`/live`)
@@ -484,7 +463,7 @@ SHA-256 is kept, and it is compared in constant time. Opening a window replaces
 any open one. While one is open, `/health` has `pairing: true`. The host
 restarting closes it.
 
-**`POST /pair/code { code, force? }`** (no bearer token; a valid
+**`POST /pair/code { code }`** (no bearer token; a valid
 `x-iosway-client` is required, else 400). The cases, in the order they are
 checked:
 
@@ -494,13 +473,11 @@ checked:
 | Wrong code (anything but the 6 digits), tries left | 403 `{ "code": "wrong-code", "attemptsLeft": n, "error": "That code is wrong. <n> tries left." }` (`1 try left.` for one) | one try used |
 | Wrong code, the third | 403 `{ "code": "pairing-locked", "error": "Too many wrong codes, so the Mac closed pairing. Run iosway-host pair on the Mac for a new code." }` | closed (`locked`) |
 | Right code, but 16 other PCs are paired | 403 `too-many-pcs` (see Paired PCs) | unchanged |
-| Right code, another PC connected, `force` isn't `true` | 409 `{ "code": "in-use", "by": "<name>", "error": "This Mac is in use by <name> right now. Pair again with --force to take it over." }` | unchanged: no try counted, the code still works, so the PC can resend with `force` |
-| Right code | 200 `{ ok, token, agentId, macName, previous, active: true }` | used up and closed (`paired`) |
+| Right code | 200 `{ ok, token, agentId, macName }` | used up and closed (`paired`) |
 
 On success the PC's record is created or updated with a new own token
-(`via: "code"`, only its hash stored, any previous token of that PC dropped)
-and it becomes the active PC. The PC that was active before gets 4003. Two PCs
-sending the same code at once: the first wins and the second gets
+(`via: "code"`, only its hash stored, any previous token of that PC dropped).
+PCs already connected stay connected. Two PCs sending the same code at once: the first wins and the second gets
 `pairing-closed`.
 
 Anyone on the LAN can burn the 3 tries; that only closes the window, and the
@@ -510,12 +487,7 @@ user opens a new one. The odds of guessing are 3 in 10⁶ per window.
 `x-iosway-protocol`); a host of another protocol is refused as in
 Versioning. After `POST /pair/code` it saves config.json with `host`, `port`, `token`,
 `tokenKind: "pc"`, `tokenIssuedAt`, `agentId`, `macName` and `wake` (from
-`GET /info`), keeping `clientId`. On `in-use` it asks whether to take the Mac
-over and resends with `force: true`.
-
-**Taking over without a code:** a PC that already has its own token takes the
-Mac over with `POST /pair { force: true }` (`iosway pair --force` with no
-address).
+`GET /info`), keeping `clientId`.
 
 **Unpairing from the PC:** `DELETE /pair`, then the PC forgets `host`, `token`
 and the Mac's keys, keeping `clientId`. If the Mac can't be reached, or
@@ -606,7 +578,7 @@ waiting or open per PC; beyond that a new connection is destroyed.
 grace**. Connections that arrive during it wait, paused, for the tunnel to come
 back (up to 5 s each), and are announced with `open` on the new control
 connection. After the grace, the listeners close and all of the PC's waiting
-connections and data streams are reset. On 4001 or 4003, and on 1001 when the
+connections and data streams are reset. On 4001, and on 1001 when the
 host stops, everything of that PC closes at once. A 4009 hands the PC's
 listeners, waiting connections and streams over to the newer `/tunnel`.
 
@@ -749,7 +721,7 @@ Errors are `{ error }`; an unknown admin route is 404.
 | `POST /admin/pairing` | `{ "seconds"?: 120 }` (at most 600; 64 KiB limit) | `{ code, expiresAt, attemptsLeft: 3 }`. `code` is the 6 digits, `expiresAt` an ISO time. Replaces any open window. |
 | `GET /admin/pairing` | | `{ open, expiresAt, attemptsLeft, closedBecause: "paired" \| "expired" \| "locked" \| "cancelled" \| null, pairedPC: { id, name } \| null }`. `attemptsLeft` is 0 once closed. |
 | `DELETE /admin/pairing` | | `{ ok: true, cancelled: bool }`. Closes the window (`cancelled`); `cancelled` is false when none was open. |
-| `GET /admin/pcs` | | `{ pcs: [ { id, name, via, pairedAt, lastSeenAt, tokenIssuedAt, ownToken, active, connected, tunnel: { connected, ports } } ] }`. No hashes. |
+| `GET /admin/pcs` | | `{ pcs: [ { id, name, via, pairedAt, lastSeenAt, tokenIssuedAt, ownToken, connected, tunnel: { connected, ports } } ] }`. No hashes. |
 | `DELETE /admin/pcs/:id` | | `{ ok: true, pc }`, or 404 when no PC has that id. Unpairs one PC: 4001 to its connections, its sockets destroyed, its tunnel listeners closed. |
 
 Without a running host, `iosway-host pcs` and `unpair` read and edit
@@ -761,10 +733,12 @@ needs the running host.
 - **The range rule:** a host serves clients of protocol
   `[MIN_CLIENT_PROTOCOL, PROTOCOL]` (`src/common.js`), and a client works with
   hosts of protocol `[MIN_AGENT_PROTOCOL, PROTOCOL]`
-  (`crates/core/src/version.rs`). `PROTOCOL` is 4 and both minimums are 2:
+  (`crates/core/src/version.rs`). `PROTOCOL` and both minimums are 5:
   protocol 3 added the `/ui` routes and `/screenshot?width=`, protocol 4
-  `longpress`, `grant`, `GET /crashes` and the agent action log, so a client
-  checks for 3 or 4 before using them and otherwise works with a protocol-2 host. `test/version.test.js` checks that the two copies of
+  `longpress`, `grant`, `GET /crashes` and the agent action log, and protocol
+  5 serves several PCs at once (no active PC, no `in-use`, no `POST /pair`,
+  `connectedPcs` in `/info`). A 0.14 PC (protocol 4) is told to update, then
+  pairs again. `test/version.test.js` checks that the two copies of
   `PROTOCOL` and `MIN_CLIENT_PROTOCOL` are equal; `desktop/src/core/net.rs`
   re-exports the core's.
 - **Negotiation:** the client sends `x-iosway-protocol: <its PROTOCOL>` with

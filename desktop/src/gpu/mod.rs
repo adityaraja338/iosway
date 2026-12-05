@@ -758,11 +758,11 @@ impl App {
                 Ok(cfg) => self.switch_mac(Some(cfg), Some(win)),
                 Err(e) => self.toast(win, format!("Couldn't open that Mac: {e}")),
             },
-            HomeAction::Pair { host, port, code, force } => {
+            HomeAction::Pair { host, port, code } => {
                 let ui = self.sh.ui.clone();
                 self.sh.rt.spawn(async move {
-                    let result = iosway_core::pairing::pair_with_code(&store, CodePairRequest { host, port, code, force }).await.map(|_| ());
-                    ui.send(UiEvent::Paired { win, force, result });
+                    let result = iosway_core::pairing::pair_with_code(&store, CodePairRequest { host, port, code }).await.map(|_| ());
+                    ui.send(UiEvent::Paired { win, result });
                 });
             }
             HomeAction::Wake(k) => {
@@ -953,7 +953,7 @@ impl App {
                     v.window.request_redraw();
                 }
             }
-            UiEvent::Paired { win, force, result } => match result {
+            UiEvent::Paired { win, result } => match result {
                 // Pairing saved the Mac and made it current.
                 Ok(()) => match config::load() {
                     Ok(Some(cfg)) => self.switch_mac(Some(cfg), Some(win)),
@@ -962,7 +962,7 @@ impl App {
                 },
                 Err(e) => {
                     if let Some(h) = self.by_id(win).and_then(|v| v.home.as_mut()) {
-                        h.pair_failed(pair_error_text(&e, force), e.to_string());
+                        h.pair_failed(pair_error_text(&e), e.to_string());
                     }
                     if let Some(v) = self.by_id(win) {
                         v.window.request_redraw();

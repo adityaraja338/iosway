@@ -99,8 +99,9 @@ pub struct Info {
     /// "Device Hub" or "Simulator" when one is open on the Mac.
     #[serde(default)]
     pub host_app: Option<String>,
+    /// Protocol 5: the names of the PCs connected to the Mac right now.
     #[serde(default)]
-    pub paired_with: Option<String>,
+    pub connected_pcs: Vec<String>,
     #[serde(default)]
     pub node: Option<String>,
     #[serde(default)]
@@ -136,20 +137,11 @@ pub struct Info {
     pub extra: Map<String, Value>,
 }
 
-/// `POST /pair` → `{ ok, previous }`: the PC that was paired before, now disconnected.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PairResponse {
-    #[serde(default)]
-    pub ok: bool,
-    #[serde(default)]
-    pub previous: Option<String>,
-}
-
-/// `POST /pair/code {code, force?}` (no token; client headers only) →
-/// `{ ok, token, agentId, macName, previous, active: true }`. `token` is this
-/// PC's own token, issued now; the Mac keeps only its hash. Errors are
+/// `POST /pair/code {code}` (no token; client headers only) →
+/// `{ ok, token, agentId, macName }`. `token` is this PC's own token, issued
+/// now; the Mac keeps only its hash. Other PCs stay connected. Errors are
 /// `Error::Agent` with `code`: 403 `wrong-code` (with `attemptsLeft`),
-/// 403 `pairing-locked`, 403 `pairing-closed`, 409 `in-use` (with `by`).
+/// 403 `pairing-locked`, 403 `pairing-closed`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodePairResponse {
@@ -161,12 +153,6 @@ pub struct CodePairResponse {
     pub agent_id: String,
     #[serde(default)]
     pub mac_name: String,
-    /// The PC that was active before, now disconnected (None when it was this one or none).
-    #[serde(default)]
-    pub previous: Option<String>,
-    /// Always true: this PC is now the Mac's active PC.
-    #[serde(default)]
-    pub active: bool,
 }
 
 /// `POST /token/rotate` (token) → `{ token, agentId, macName, issuedAt }`.

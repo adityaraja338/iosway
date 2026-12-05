@@ -487,7 +487,7 @@ function teardown(pc) {
 }
 
 // Closes one PC's tunnel at once: the control WebSocket with `code` and
-// `reason` (4001 unpaired, 4003 taken over), its listeners, its pending and
+// `reason` (4001 unpaired), its listeners, its pending and
 // open data streams.
 export function closeFor(clientId, code, reason) {
   const pc = pcs.get(clientId);

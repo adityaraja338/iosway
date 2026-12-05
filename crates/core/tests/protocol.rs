@@ -34,28 +34,25 @@ fn health(protocol: Option<i64>) -> impl Fn(&support::Request) -> Reply {
 }
 
 #[tokio::test]
-async fn health_with_protocol_5_is_pc_too_old() {
-    let agent = MockAgent::http(health(Some(5))).await;
+async fn health_with_protocol_6_is_pc_too_old() {
+    let agent = MockAgent::http(health(Some(6))).await;
     let h = Client::new(agent.config()).health().await.unwrap();
     assert_eq!(h.name.as_deref(), Some("iosway-host"));
     let problem = protocol_problem(&h).expect("a problem");
     assert_eq!(problem, pc_too_old(&h));
     assert_eq!(
         problem,
-        format!("This PC runs iosway {VERSION} but the Mac expects protocol 5. Update iosway on this PC.")
+        format!("This PC runs iosway {VERSION} but the Mac expects protocol 6. Update iosway on this PC.")
     );
 }
 
 #[tokio::test]
-async fn health_with_protocol_2_to_4_is_fine_and_1_0_or_none_is_mac_too_old() {
-    for protocol in [2, 3, 4] {
-        let agent = MockAgent::http(health(Some(protocol))).await;
-        let h = Client::new(agent.config()).health().await.unwrap();
-        assert_eq!(protocol_problem(&h), None);
-        assert_eq!(ui_supported(&h), protocol >= 3);
-        assert_eq!(agent_tools_2_supported(&h), protocol >= 4);
-    }
-    for protocol in [Some(1), Some(0), None] {
+async fn health_with_protocol_5_is_fine_and_4_1_0_or_none_is_mac_too_old() {
+    let agent = MockAgent::http(health(Some(5))).await;
+    let h = Client::new(agent.config()).health().await.unwrap();
+    assert_eq!(protocol_problem(&h), None);
+    assert!(ui_supported(&h) && agent_tools_2_supported(&h));
+    for protocol in [Some(4), Some(1), Some(0), None] {
         let agent = MockAgent::http(health(protocol)).await;
         let h = Client::new(agent.config()).health().await.unwrap();
         assert_eq!(protocol_problem(&h), Some(mac_too_old(&h)), "{protocol:?}");
@@ -79,7 +76,7 @@ async fn requests_carry_the_iosway_headers() {
     assert_eq!(req.header("authorization"), Some("Bearer test-token"));
     assert_eq!(req.header("x-iosway-client"), Some(support::CLIENT_ID));
     assert_eq!(req.header("x-iosway-client-name"), Some("TEST-PC"));
-    assert_eq!(req.header("x-iosway-protocol"), Some("4"));
+    assert_eq!(req.header("x-iosway-protocol"), Some("5"));
 }
 
 #[tokio::test]
@@ -127,9 +124,6 @@ async fn agent_errors_keep_error_tail_and_code() {
         client.screen(None).await.unwrap_err().to_string(),
         "HTTP 500"
     );
-    let e = client.pair(false).await.unwrap_err();
-    assert_eq!(e.status(), Some(404));
-    assert_eq!(e.to_string(), "No route POST /pair");
     let e = client.record("u", true).await.unwrap_err();
     assert_eq!(e.status(), Some(404));
 }
@@ -213,7 +207,7 @@ async fn ui_routes_send_what_the_host_expects() {
         .await
         .unwrap();
     let req = agent.last_request();
-    assert_eq!(req.header("x-iosway-protocol"), Some("4"));
+    assert_eq!(req.header("x-iosway-protocol"), Some("5"));
     assert_eq!(
         req.json(),
         json!({ "device": "iPhone 17 Pro", "match": "log" })
@@ -509,7 +503,6 @@ async fn typed_calls_send_what_node_sends() {
             ] })),
             ("GET", "/probe") => Reply::json(200, json!({ "ok": true, "status": 200, "body": "packager-status:running" })),
             ("POST", "/sim") => Reply::json(200, json!({ "ok": true, "device": { "udid": "U1", "name": "iPhone 16", "state": "Booted", "runtime": "iOS 18.2" } })),
-            ("POST", "/pair") => Reply::json(200, json!({ "ok": true, "previous": null })),
             ("POST", "/sync/manifest") => Reply::json(200, json!({ "need": ["a.js"], "deleted": 2 })),
             ("POST", "/sync/upload") if req.body == b"tarball" => Reply::json(200, json!({ "ok": true, "files": 1 })),
             ("POST", "/sync/upload") => Reply::json(400, json!({ "error": "bad tar" })),
@@ -554,9 +547,6 @@ async fn typed_calls_send_what_node_sends() {
         req.json(),
         json!({ "action": "url", "value": "myapp://x", "bundleId": "com.x" })
     );
-
-    assert_eq!(client.pair(true).await.unwrap().previous, None);
-    assert_eq!(agent.last_request().json(), json!({ "force": true }));
 
     let mut files = BTreeMap::new();
     files.insert("a.js".to_string(), "da39a3ee".to_string());
@@ -828,11 +818,11 @@ async fn run_stream_bad_line_and_refusal() {
 }
 
 #[tokio::test]
-async fn hello_with_protocol_5_is_a_mismatch() {
-    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(5)), Then::Serve)).await;
+async fn hello_with_protocol_6_is_a_mismatch() {
+    let agent = MockAgent::session(|_| SessionPlan::Hello(hello(Some(6)), Then::Serve)).await;
     let mut ws = connect_ws(&agent.config(), "/session").await.unwrap();
     let expected = format!(
-        "This PC runs iosway {VERSION} but the Mac expects protocol 5. Update iosway on this PC."
+        "This PC runs iosway {VERSION} but the Mac expects protocol 6. Update iosway on this PC."
     );
     assert_eq!(
         check_hello(&mut ws).await,
@@ -858,7 +848,7 @@ async fn hello_with_protocol_5_is_a_mismatch() {
 #[tokio::test]
 async fn hello_variants() {
     let agent = MockAgent::session(|n| match n {
-        0 => SessionPlan::Hello(hello(Some(2)), Then::Serve),
+        0 => SessionPlan::Hello(hello(Some(5)), Then::Serve),
         1 => SessionPlan::Hello(hello(None), Then::Serve),
         2 => SessionPlan::Hello(json!({ "t": "other" }), Then::Serve),
         _ => SessionPlan::Hello(hello(Some(-1)), Then::Serve),
@@ -870,7 +860,7 @@ async fn hello_variants() {
         check_hello(&mut ws).await,
         Hello::Compatible {
             version: Some("9.9.9".into()),
-            protocol: 2
+            protocol: 5
         }
     );
     let mut ws = connect_ws(&cfg, "/session").await.unwrap();
@@ -1102,7 +1092,7 @@ async fn doctor_points_ehostunreach_at_local_network_and_timeouts_at_the_firewal
         ),
     ] {
         let agent = MockAgent::http(move |req| match req.path.split('?').next().unwrap() {
-            "/health" => Reply::json(200, json!({ "ok": true, "name": "iosway-host", "version": VERSION, "protocol": 2, "platform": "darwin" })),
+            "/health" => Reply::json(200, json!({ "ok": true, "name": "iosway-host", "version": VERSION, "protocol": 5, "platform": "darwin" })),
             "/info" => Reply::json(200, json!({ "version": VERSION, "macos": "26.0", "arch": "arm64", "node": "v24", "memoryGB": 16, "freeMemoryGB": 4, "freeDiskGB": 100 })),
             "/probe" => Reply::json(200, json!({ "ok": false, "error": error })),
             _ => support::not_found(req),
@@ -1163,8 +1153,7 @@ fn wake_info() -> WakeInfo {
 
 /// A mock Mac of this protocol (None: no protocol at all). From protocol 2 on
 /// it has the M3 routes: `POST /pair/code` answers by code ("111111" wrong,
-/// "222222" locked, "333333" closed, "444444" in use unless `force`, anything
-/// else pairs), `POST /token/rotate` hands out "own-1", "own-2"…, and `/info`
+/// "222222" locked, "333333" closed, anything else pairs), `POST /token/rotate` hands out "own-1", "own-2"…, and `/info`
 /// has `wake`. `rotations` counts the rotations.
 fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::Request) -> Reply {
     move |req| {
@@ -1177,8 +1166,8 @@ fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::
                     v["protocol"] = json!(p);
                 }
                 if m3 {
-                    v["protocolMin"] = json!(2);
-                    v["protocolMax"] = json!(2);
+                    v["protocolMin"] = json!(5);
+                    v["protocolMax"] = json!(5);
                     v["agentId"] = json!("mac-1");
                     v["macName"] = json!("Studio");
                     v["pairing"] = json!(true);
@@ -1200,17 +1189,12 @@ fn mac(protocol: Option<i64>, rotations: Arc<AtomicUsize>) -> impl Fn(&support::
                         403,
                         json!({ "code": "pairing-closed", "error": "Pairing isn't open on the Mac. Run iosway-host pair on the Mac." }),
                     ),
-                    "444444" if body["force"] != true => Reply::json(
-                        409,
-                        json!({ "code": "in-use", "by": "DESKTOP-2", "error": "This Mac is in use by DESKTOP-2 right now." }),
-                    ),
                     _ => Reply::json(
                         200,
-                        json!({ "ok": true, "token": "own-code-token", "agentId": "mac-1", "macName": "Studio", "previous": "OLD-PC", "active": true }),
+                        json!({ "ok": true, "token": "own-code-token", "agentId": "mac-1", "macName": "Studio" }),
                     ),
                 }
             }
-            ("POST", "/pair") => Reply::json(200, json!({ "ok": true, "previous": null })),
             ("POST", "/token/rotate") if m3 => {
                 let n = rotations.fetch_add(1, Ordering::SeqCst) + 1;
                 Reply::json(
@@ -1250,12 +1234,11 @@ fn temp_store() -> (tempfile::TempDir, ConfigStore) {
     (dir, store)
 }
 
-fn code_request(port: u16, code: &str, force: bool) -> CodePairRequest {
+fn code_request(port: u16, code: &str) -> CodePairRequest {
     CodePairRequest {
         host: "127.0.0.1".into(),
         port,
         code: code.into(),
-        force,
     }
 }
 
@@ -1291,20 +1274,19 @@ static DISCOVERY_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 
 #[tokio::test]
 async fn pair_with_code_saves_this_pcs_own_token() {
-    let (agent, _) = mac_agent(Some(2)).await;
+    let (agent, _) = mac_agent(Some(5)).await;
     let (_dir, store) = temp_store();
     // The client id of an earlier pairing is kept.
     let mut old = support::config(1);
     old.client_id = "kept-client-id-1".into();
     store.save(&old).unwrap();
 
-    let out = pair_with_code(&store, code_request(agent.port, "482 913", false))
+    let out = pair_with_code(&store, code_request(agent.port, "482 913"))
         .await
         .unwrap();
     assert_eq!(out.mac_name.as_deref(), Some("Studio"));
     assert_eq!(out.agent_id.as_deref(), Some("mac-1"));
     assert_eq!(out.agent_version, "0.7.0");
-    assert_eq!(out.previous.as_deref(), Some("OLD-PC"));
     assert_eq!(out.info.macos.as_deref(), Some("26.0"));
     assert_eq!(out.file, store.file());
 
@@ -1321,9 +1303,9 @@ async fn pair_with_code_saves_this_pcs_own_token() {
 
     // /health with the protocol header; the code as typed, with the client id.
     let health = &requests_to(&agent, "GET", "/health")[0];
-    assert_eq!(health.header("x-iosway-protocol"), Some("4"));
+    assert_eq!(health.header("x-iosway-protocol"), Some("5"));
     let code = &requests_to(&agent, "POST", "/pair/code")[0];
-    assert_eq!(code.json(), json!({ "code": "482 913", "force": false }));
+    assert_eq!(code.json(), json!({ "code": "482 913" }));
     assert_eq!(code.header("x-iosway-client"), Some("kept-client-id-1"));
     // /info with the new token.
     let info = &requests_to(&agent, "GET", "/info")[0];
@@ -1337,18 +1319,18 @@ async fn pair_with_code_saves_this_pcs_own_token() {
 
 #[tokio::test]
 async fn pair_with_code_errors_keep_their_codes() {
-    let (agent, _) = mac_agent(Some(2)).await;
+    let (agent, _) = mac_agent(Some(5)).await;
     let (_dir, store) = temp_store();
-    let e = pair_with_code(&store, code_request(agent.port, "111111", false))
+    let e = pair_with_code(&store, code_request(agent.port, "111111"))
         .await
         .unwrap_err();
     assert_eq!((e.status(), e.code()), (Some(403), Some("wrong-code")));
     assert_eq!(e.details()["attemptsLeft"], 2);
-    let e = pair_with_code(&store, code_request(agent.port, "222222", false))
+    let e = pair_with_code(&store, code_request(agent.port, "222222"))
         .await
         .unwrap_err();
     assert_eq!(e.code(), Some("pairing-locked"));
-    let e = pair_with_code(&store, code_request(agent.port, "333333", false))
+    let e = pair_with_code(&store, code_request(agent.port, "333333"))
         .await
         .unwrap_err();
     assert_eq!(e.code(), Some("pairing-closed"));
@@ -1356,14 +1338,8 @@ async fn pair_with_code_errors_keep_their_codes() {
         e.to_string(),
         "Pairing isn't open on the Mac. Run iosway-host pair on the Mac."
     );
-    let e = pair_with_code(&store, code_request(agent.port, "444444", false))
-        .await
-        .unwrap_err();
-    assert_eq!((e.status(), e.code()), (Some(409), Some("in-use")));
-    assert_eq!(e.details()["by"], "DESKTOP-2");
     assert!(!store.file().exists(), "a failed pairing saved a config");
-    // In use: resent with force, it pairs.
-    pair_with_code(&store, code_request(agent.port, "444444", true))
+    pair_with_code(&store, code_request(agent.port, "444444"))
         .await
         .unwrap();
     assert_eq!(saved_mac(&store)["token"], "own-code-token");
@@ -1372,8 +1348,12 @@ async fn pair_with_code_errors_keep_their_codes() {
 #[tokio::test]
 async fn pair_with_code_against_other_agents() {
     let (_dir, store) = temp_store();
-    // Protocol 1, 0 (or none): update the Mac. Protocol 4: update this PC.
+    // Protocol 4, 1, 0 (or none): update the Mac. Protocol 6: update this PC.
     for (protocol, start) in [
+        (
+            Some(4),
+            "The Mac runs iosway 0.7.0 (protocol 4). Update it on the Mac",
+        ),
         (
             Some(1),
             "The Mac runs iosway 0.6.2 (protocol 1). Update it on the Mac",
@@ -1386,10 +1366,10 @@ async fn pair_with_code_against_other_agents() {
             None,
             "The Mac runs iosway 0.6.2 (protocol 0). Update it on the Mac",
         ),
-        (Some(5), "This PC runs iosway"),
+        (Some(6), "This PC runs iosway"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
-        let e = pair_with_code(&store, code_request(agent.port, "123456", false))
+        let e = pair_with_code(&store, code_request(agent.port, "123456"))
             .await
             .unwrap_err();
         assert!(
@@ -1400,7 +1380,7 @@ async fn pair_with_code_against_other_agents() {
     }
     // Nothing answers. (On Windows a refused loopback connect takes about 2 s,
     // longer than the 1.5 s health check, so it can be a timeout there.)
-    let e = pair_with_code(&store, code_request(closed_port(), "123456", false))
+    let e = pair_with_code(&store, code_request(closed_port(), "123456"))
         .await
         .unwrap_err();
     assert!(
@@ -1420,7 +1400,7 @@ fn bare_pairing(agent: &MockAgent) -> (tempfile::TempDir, ConfigStore) {
 
 #[tokio::test]
 async fn ensure_ready_rotates_a_token_without_an_issue_time_once() {
-    let (agent, rotations) = mac_agent(Some(2)).await;
+    let (agent, rotations) = mac_agent(Some(5)).await;
     let (_dir, store) = bare_pairing(&agent);
     let mut notes = Vec::new();
     let cfg = ensure_ready(&store, |n| notes.push(n)).await.unwrap();
@@ -1448,7 +1428,7 @@ async fn two_commands_at_once_rotate_only_once() {
     // moment: the rotation lock makes the second use the first one's token
     // instead of rotating again (which could leave one of them on a token the
     // Mac no longer accepts).
-    let (agent, rotations) = mac_agent(Some(2)).await;
+    let (agent, rotations) = mac_agent(Some(5)).await;
     let (_dir, store) = bare_pairing(&agent);
     let (a, b) = tokio::join!(ensure_ready(&store, |_| {}), ensure_ready(&store, |_| {}));
     let (a, b) = (a.unwrap(), b.unwrap());
@@ -1464,7 +1444,7 @@ async fn two_commands_at_once_rotate_only_once() {
 
 #[tokio::test]
 async fn ensure_ready_rotates_an_own_token_after_30_days_silently() {
-    let (agent, rotations) = mac_agent(Some(2)).await;
+    let (agent, rotations) = mac_agent(Some(5)).await;
     let (_dir, store) = temp_store();
     let mut cfg = agent.config();
     cfg.token_kind = Some(TokenKind::Pc);
@@ -1499,7 +1479,7 @@ async fn ensure_ready_refuses_other_protocols() {
     for (protocol, start) in [
         (Some(1), "The Mac runs iosway 0.6.2 (protocol 1)."),
         (Some(0), "The Mac runs iosway 0.6.2 (protocol 0)."),
-        (Some(5), "This PC runs iosway"),
+        (Some(6), "This PC runs iosway"),
     ] {
         let (agent, _) = mac_agent(protocol).await;
         let (_dir, store) = bare_pairing(&agent);
@@ -1528,7 +1508,7 @@ async fn ensure_ready_without_a_pairing_or_a_mac() {
 #[tokio::test]
 async fn ensure_ready_finds_a_mac_that_moved() {
     let _env = DISCOVERY_ENV.lock().await;
-    let (agent, _) = mac_agent(Some(2)).await;
+    let (agent, _) = mac_agent(Some(5)).await;
     let target = support::mdns::responder(support::mdns::Announce {
         agent_id: "mac-1".into(),
         name: "Studio".into(),
@@ -1563,7 +1543,7 @@ async fn ensure_ready_finds_a_mac_that_moved() {
 #[tokio::test]
 async fn ensure_ready_finds_a_mac_whose_old_address_refuses() {
     let _env = DISCOVERY_ENV.lock().await;
-    let (agent, _) = mac_agent(Some(2)).await;
+    let (agent, _) = mac_agent(Some(5)).await;
     let target = support::mdns::responder(support::mdns::Announce {
         agent_id: "mac-1".into(),
         name: "Studio".into(),
@@ -1644,7 +1624,7 @@ async fn ensure_ready_wakes_a_sleeping_mac() {
     );
     let asleep = Arc::new(AtomicUsize::new(0));
     let rotations = Arc::new(AtomicUsize::new(0));
-    let inner = mac(Some(2), rotations);
+    let inner = mac(Some(5), rotations);
     let a = asleep.clone();
     let agent = MockAgent::http(move |req| {
         if req.path == "/health" && a.fetch_add(1, Ordering::SeqCst) == 0 {
@@ -1675,7 +1655,7 @@ async fn ensure_ready_wakes_a_sleeping_mac() {
 
 #[tokio::test]
 async fn unpair_tells_the_mac_and_forgets_it() {
-    let (agent, _) = mac_agent(Some(2)).await;
+    let (agent, _) = mac_agent(Some(5)).await;
     let (_dir, store) = temp_store();
     let mut cfg = agent.config();
     cfg.client_id = "kept-client-id-1".into();
@@ -1729,7 +1709,7 @@ async fn second_mac() -> MockAgent {
     MockAgent::http(|req| match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/health") => Reply::json(
             200,
-            json!({ "ok": true, "name": "iosway-host", "version": "0.7.0", "platform": "darwin", "protocol": 2, "protocolMin": 2, "protocolMax": 2, "agentId": "mac-2", "macName": "Mini" }),
+            json!({ "ok": true, "name": "iosway-host", "version": "0.7.0", "platform": "darwin", "protocol": 5, "protocolMin": 5, "protocolMax": 5, "agentId": "mac-2", "macName": "Mini" }),
         ),
         ("POST", "/pair/code") => Reply::json(
             200,
@@ -1744,14 +1724,14 @@ async fn second_mac() -> MockAgent {
 
 #[tokio::test]
 async fn pairing_a_second_mac_keeps_the_first() {
-    let (studio, _) = mac_agent(Some(2)).await;
+    let (studio, _) = mac_agent(Some(5)).await;
     let mini = second_mac().await;
     let (_dir, store) = temp_store();
-    pair_with_code(&store, code_request(studio.port, "123456", false))
+    pair_with_code(&store, code_request(studio.port, "123456"))
         .await
         .unwrap();
     let id = store.client_id().unwrap();
-    pair_with_code(&store, code_request(mini.port, "123456", false))
+    pair_with_code(&store, code_request(mini.port, "123456"))
         .await
         .unwrap();
     let macs = store.macs();
@@ -1777,13 +1757,13 @@ async fn pairing_a_second_mac_keeps_the_first() {
 
 #[tokio::test]
 async fn unpair_by_name_removes_only_that_mac() {
-    let (studio, _) = mac_agent(Some(2)).await;
+    let (studio, _) = mac_agent(Some(5)).await;
     let mini = second_mac().await;
     let (_dir, store) = temp_store();
-    pair_with_code(&store, code_request(studio.port, "123456", false))
+    pair_with_code(&store, code_request(studio.port, "123456"))
         .await
         .unwrap();
-    pair_with_code(&store, code_request(mini.port, "123456", false))
+    pair_with_code(&store, code_request(mini.port, "123456"))
         .await
         .unwrap();
     let out = unpair(&store, Some("studio")).await.unwrap();
@@ -1808,7 +1788,7 @@ async fn close_4001_is_refused_with_the_unpaired_message() {
         0 => SessionPlan::Close(4001, String::new()),
         1 => SessionPlan::Close(4001, "Unpaired by iosway-host unpair.".into()),
         _ => SessionPlan::Hello(
-            hello(Some(2)),
+            hello(Some(5)),
             Then::CloseAfter(Duration::from_millis(300), 4001, String::new()),
         ),
     })
@@ -1887,7 +1867,7 @@ async fn direct_host_uses_the_address_the_mac_reaches() {
 
 #[tokio::test]
 async fn tunnel_ports_and_health_of_an_agent() {
-    let (agent, _) = mac_agent(Some(2)).await;
+    let (agent, _) = mac_agent(Some(5)).await;
     let ports = Client::new(agent.config()).tunnel_ports().await.unwrap();
     assert!(ports.connected);
     assert_eq!(ports.ports[0].mac_port, 8081);

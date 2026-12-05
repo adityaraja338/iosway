@@ -1,13 +1,11 @@
-// The PCs this Mac knows (docs/protocol.md, "Authentication and the paired PC").
+// The PCs this Mac knows (docs/protocol.md, "Authentication and the paired PCs").
 //
 // ~/.iosway/clients.json (0600):
-//   { version: 1, active: "<clientId>" | null,
+//   { version: 1,
 //     pcs: [ { id, name, via: "code", tokenHash, prevTokenHash, prevValidUntil,
 //              tokenIssuedAt, pairedAt, lastSeenAt } ] }
 // - Up to 16 PCs. Only SHA-256 hashes (base64url) of their tokens are stored.
-// - The Mac works with one PC at a time, the active one. Another paired PC
-//   becomes the active one by itself when the active PC isn't connected;
-//   otherwise it gets 403 in-use (or takes over with POST /pair { force }).
+// - Any paired PC works with the Mac, several at once.
 //
 // "Connected": a PC is connected while it has a /session open (tracked here)
 // or a /tunnel control connection up. For the tunnel this module asks
@@ -78,15 +76,14 @@ function cleanRecord(pc) {
   };
 }
 
-// clients.json as it is on disk: { db }, `db` being { version, active, pcs }.
+// clients.json as it is on disk: { db }, `db` being { version, pcs }.
 export function readDb() {
   const raw = readJson(FILE);
   if (raw && Array.isArray(raw.pcs)) {
     const pcs = raw.pcs.filter((pc) => pc && typeof pc.id === 'string').map(cleanRecord).slice(0, MAX_PCS);
-    const active = pcs.some((pc) => pc.id === raw.active) ? raw.active : null;
-    return { db: { version: 1, active, pcs } };
+    return { db: { version: 1, pcs } };
   }
-  return { db: { version: 1, active: null, pcs: [] } };
+  return { db: { version: 1, pcs: [] } };
 }
 
 function writeFileAtomic(file, text) {
@@ -145,7 +142,6 @@ function saveSoon() {
 process.once('exit', () => { if (dirty) save(); });
 
 const find = (id) => db.pcs.find((pc) => pc.id === id) || null;
-const activeRecord = () => find(db.active);
 
 // Set by the server at start: only the agent writes the status file (a
 // iosway-host command that edits clients.json must not).
@@ -164,18 +160,20 @@ function connsOf(id) {
   return c;
 }
 
-// Whether a PC (the active one when `id` is left out) is connected: a /session
-// open here, or its /tunnel control connection up (tunnel.portsFor).
-export function isConnected(id = db.active) {
-  if (!id) return false;
+// Whether a PC is connected: a /session open here, or its /tunnel control
+// connection up (tunnel.portsFor).
+export function isConnected(id) {
   if (conns.get(id)?.sessions.size) return true;
   try { return Boolean(tunnel.portsFor(id)?.connected); } catch { return false; }
 }
 
-// The status file's `connected`: the active PC's name while it is connected.
+// The names of the connected PCs, in pairing order.
+export const connectedNames = () => db.pcs.filter((pc) => isConnected(pc.id)).map((pc) => pc.name);
+
+// The status file's `connected`: the connected PCs' names.
 export function reportConnected() {
   if (!serving) return;
-  writeStatus({ connected: isConnected() ? activeRecord()?.name || null : null });
+  writeStatus({ connected: connectedNames() });
 }
 
 // Closes a PC's /session and /tunnel with `code`, and destroys its other
@@ -198,13 +196,11 @@ function disconnect(id, code, reason) {
   return sessions.length + sockets.length;
 }
 
-// Remember a connection, so it can be cut when its PC goes away, is replaced
-// or is unpaired. `clientId` is the PC (the active one when left out); `via`
-// is how it authenticated (always "pc" since 0.8). A
-// keep-alive socket belongs to the PC whose request came on it last.
+// Remember a connection, so it can be cut when its PC goes away or is
+// unpaired. `clientId` is the PC; `via` is how it authenticated (always "pc"
+// since 0.8). A keep-alive socket belongs to the PC whose request came on it last.
 const owner = new WeakMap(); // socket -> clientId
-export function track(socket, clientId = db.active, via = 'pc') {
-  if (!clientId) return;
+export function track(socket, clientId, via = 'pc') {
   const prev = owner.get(socket);
   if (prev !== undefined && prev !== clientId) conns.get(prev)?.sockets.delete(socket);
   const c = connsOf(clientId);
@@ -347,73 +343,6 @@ function ensureRecord(client) {
   return rec;
 }
 
-// Makes `rec` the active PC. The PC it replaces gets 4003 on its /session and
-// /tunnel and its other sockets are destroyed (when it was idle, that is only
-// stray sockets: live views, streams).
-function activate(rec, how) {
-  const previous = activeRecord();
-  db.active = rec.id;
-  if (previous && previous.id !== rec.id) {
-    log(`${how} ${rec.name}; disconnecting ${previous.name}`);
-    disconnect(previous.id, 4003, `This Mac was paired with ${rec.name}`);
-  } else if (!previous) {
-    log(`${how} ${rec.name}`);
-  }
-  reportConnected();
-  return previous && previous.id !== rec.id ? previous : null;
-}
-
-// The active PC: { id, name, pairedAt, ... } or null.
-export const pairedClient = () => activeRecord();
-
-// The name of the PC that keeps `id` from becoming the active one right now:
-// the active PC, when it is another PC and connected. Else null.
-export function inUseBy(id) {
-  const active = activeRecord();
-  return active && active.id !== id && isConnected(active.id) ? active.name : null;
-}
-
-// "another iosway install on Aadi-PC" when the holder has the requester's own
-// name (two installs on one PC, e.g. WSL and Windows, share the hostname).
-export function holderName(by, requester) {
-  return by === requester ? `another iosway install on ${by}` : by;
-}
-
-function inUse(name, requester) {
-  return new HttpError(403, `This Mac is in use by ${holderName(name, requester)} right now. Run "iosway pair --force" on this PC to take it over.`, { code: 'in-use', by: name });
-}
-
-// Step 8: lets `client` ({ id, name, via }) in, or throws an HttpError.
-// - No active PC: the client becomes it (a record is made if needed).
-// - The active PC goes through.
-// - Another paired PC becomes the active one if the active PC isn't connected;
-//   else 403 in-use.
-export function admit(client) {
-  const active = activeRecord();
-  if (!active) {
-    activate(ensureRecord(client), 'paired with');
-    save();
-    return;
-  }
-  if (active.id === client.id) return;
-  if (isConnected(active.id)) throw inUse(active.name, client.name);
-  activate(ensureRecord(client), 'switched to');
-  save();
-}
-
-// POST /pair: makes `client` the active PC. 409 in-use while another PC is
-// connected, unless `force`. Returns { previous: name | null }.
-export function claim(client, { force = false } = {}) {
-  const by = inUseBy(client.id);
-  if (by && !force) {
-    throw new HttpError(409, `This Mac is in use by ${holderName(by, client.name)} right now. Pair again with --force to take it over.`, { code: 'in-use', by });
-  }
-  const rec = ensureRecord(client);
-  const previous = activate(rec, 'paired with');
-  save();
-  return { previous: previous?.name || null };
-}
-
 // A new own token for `client` (made the record's only token). Returns { token, issuedAt }.
 export function issueToken(client) {
   const rec = ensureRecord(client);
@@ -426,16 +355,13 @@ export function issueToken(client) {
   return { token, issuedAt: rec.tokenIssuedAt };
 }
 
-// Code pairing, once the code was right: a new token, and `client` becomes the
-// active PC (the one it replaces gets 4003). { token, issuedAt, previous }.
+// Code pairing, once the code was right: a new token. { token, issuedAt }.
 export function pairWithCode(client) {
   if (!canPair(client.id)) throw tooMany();
   const rec = ensureRecord(client);
   rec.pairedAt = iso();
-  const issued = issueToken(client);
-  const previous = activate(rec, 'paired with');
-  save();
-  return { ...issued, previous: previous?.name || null };
+  log(`paired with ${rec.name}`);
+  return issueToken(client);
 }
 
 // POST /token/rotate: a new token, and the old one stays valid for 7 days.
@@ -458,7 +384,6 @@ export function unpair(id, why = 'unpaired') {
   const rec = find(id);
   if (rec) {
     db.pcs = db.pcs.filter((pc) => pc.id !== id);
-    if (db.active === id) db.active = null;
     save();
     log(`${rec.name} ${why}`);
   }
@@ -467,9 +392,9 @@ export function unpair(id, why = 'unpaired') {
 }
 
 // The paired PCs, without their hashes: [{ id, name, via, pairedAt, lastSeenAt,
-// tokenIssuedAt, ownToken, active, connected }].
+// tokenIssuedAt, ownToken, connected }].
 export function list() {
-  return db.pcs.map((pc) => publicRecord(pc, { active: pc.id === db.active, connected: isConnected(pc.id) }));
+  return db.pcs.map((pc) => publicRecord(pc, { connected: isConnected(pc.id) }));
 }
 
 export function publicRecord(pc, extra = {}) {

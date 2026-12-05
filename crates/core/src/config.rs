@@ -913,7 +913,7 @@ mod tests {
                 ("authorization", "Bearer tok".to_string()),
                 ("x-iosway-client", "cid".to_string()),
                 ("x-iosway-client-name", "DESKTOP-1".to_string()),
-                ("x-iosway-protocol", "4".to_string()),
+                ("x-iosway-protocol", "5".to_string()),
             ]
         );
         let name = client_name();

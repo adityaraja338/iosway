@@ -23,8 +23,9 @@ test('the Cargo workspace version equals package.json', () => {
   assert.equal(version[1], pkg.version);
 });
 
-test('PROTOCOL is 4: long press, grant, crashes, the caller header', () => {
-  assert.equal(PROTOCOL, 4);
+test('PROTOCOL is 5: several PCs at once, no in-use; MIN_CLIENT_PROTOCOL is 5 too', () => {
+  assert.equal(PROTOCOL, 5);
+  assert.equal(MIN_CLIENT_PROTOCOL, 5);
 });
 
 test('PROTOCOL in crates/core/src/version.rs equals PROTOCOL in src/common.js', () => {

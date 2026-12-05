@@ -44,8 +44,8 @@ test('/health reports the agent id, the Mac name and whether pairing is open', a
   assert.equal(h.agentId, agent.agentId);
   assert.ok(typeof h.macName === 'string' && h.macName.length > 0);
   assert.equal(h.pairing, false);
-  assert.equal(h.protocolMin, 2);
-  assert.equal(h.protocolMax, 4);
+  assert.equal(h.protocolMin, 5);
+  assert.equal(h.protocolMax, 5);
 });
 
 test('an unknown token is told that the PC isn\'t paired', async () => {
@@ -115,8 +115,7 @@ test('the right code pairs once: a token for this PC, stored only as a hash', as
   const res = await agent.pairWithCode({ code: ` ${code.slice(0, 3)}-${code.slice(3)} `, name: 'FIRST-PC' });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.ok, true);
-  assert.equal(res.body.active, true);
-  assert.equal(res.body.previous, null);
+  assert.ok(!('active' in res.body) && !('previous' in res.body), 'no active PC any more');
   assert.equal(res.body.agentId, agent.agentId);
   assert.ok(res.body.macName);
   assert.match(res.body.token, /^[A-Za-z0-9_][A-Za-z0-9_-]{31}$/);
@@ -136,29 +135,24 @@ test('the right code pairs once: a token for this PC, stored only as a hash', as
   const rec = db.pcs.find((pc) => pc.id === first.clientId);
   assert.equal(rec.tokenHash, clients.hashToken(res.body.token));
   assert.equal(rec.via, 'code');
-  assert.equal(db.active, first.clientId);
+  assert.ok(!('active' in db));
 });
 
-test('the right code while another PC is connected: 409 in-use, the code still works, and force takes over', async () => {
+test('a second PC pairs with a code while the first is connected, and the first stays connected', async () => {
   const s = await session(first);
   const { code } = (await agent.admin('POST', '/admin/pairing', {})).body;
   const second = { clientId: 'pc-second-0001', name: 'SECOND-PC' };
-  let res = await agent.pairWithCode({ ...second, code });
-  assert.equal(res.status, 409);
-  assert.equal(res.body.code, 'in-use');
-  assert.equal(res.body.by, 'FIRST-PC');
-  let st = await windowState();
-  assert.equal(st.open, true, 'the code is not used up');
-  assert.equal(st.attemptsLeft, 3, 'no try is counted');
-  res = await agent.pairWithCode({ ...second, code, force: true });
+  const res = await agent.pairWithCode({ ...second, code });
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.equal(res.body.previous, 'FIRST-PC');
-  const closed = await s.closed;
-  assert.equal(closed.code, 4003);
-  assert.equal(closed.reason, 'This Mac was paired with SECOND-PC');
-  st = await windowState();
-  assert.equal(st.closedBecause, 'paired');
-  assert.equal(clients.pairedClient().id, second.clientId);
+  assert.equal((await windowState()).closedBecause, 'paired');
+  // Both PCs work, and the first one's session is still open.
+  assert.equal((await agent.as(res.cfg, 'GET', '/devices')).status, 200);
+  assert.equal((await agent.as(first, 'GET', '/devices')).status, 200);
+  await new Promise((r) => setTimeout(r, 400)); // past the 300 ms a cut PC's sockets got
+  assert.equal(s.ws.readyState, WebSocket.OPEN);
+  assert.deepEqual(clients.connectedNames(), ['FIRST-PC']);
+  s.ws.close();
+  assert.equal((await s.closed).code, 1005);
 });
 
 test('two PCs racing with one code: the first wins, the second gets pairing-closed', async () => {
@@ -185,7 +179,7 @@ test('the admin API: loopback only, and only with the admin token', async () => 
   assert.equal(res.status, 200);
   assert.ok(res.body.pcs.length >= 3);
   for (const pc of res.body.pcs) {
-    assert.equal(typeof pc.active, 'boolean');
+    assert.ok(!('active' in pc));
     assert.equal(typeof pc.connected, 'boolean');
     assert.ok(!('tokenHash' in pc) && !('prevTokenHash' in pc));
   }

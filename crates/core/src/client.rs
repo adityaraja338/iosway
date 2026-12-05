@@ -22,9 +22,9 @@ use crate::error::{Error, Result};
 use crate::run::{RunRequest, RunStream};
 use crate::types::{
     CodePairResponse, CrashQuery, CrashReport, CrashesResponse, Device, DevicesResponse, Health,
-    Info, LogsQuery, ManifestRequest, ManifestResponse, PairResponse, Pasteboard, Probe,
-    RotateResponse, Screen, SimRequest, SimResponse, TunnelPorts, UiAction, UiActionResult,
-    UiDescribe, UiIdle, UiIdleResult, UiScreen, UploadResponse,
+    Info, LogsQuery, ManifestRequest, ManifestResponse, Pasteboard, Probe, RotateResponse, Screen,
+    SimRequest, SimResponse, TunnelPorts, UiAction, UiActionResult, UiDescribe, UiIdle,
+    UiIdleResult, UiScreen, UploadResponse,
 };
 use crate::version::{PROTOCOL, PROTOCOL_HEADER};
 
@@ -224,13 +224,6 @@ impl Client {
         self.json(Method::GET, "/health", None).await
     }
 
-    /// `POST /pair {force}` with this PC's own token: makes it the active PC
-    /// (`pair --force` takes the Mac over).
-    pub async fn pair(&self, force: bool) -> Result<PairResponse> {
-        self.json(Method::POST, "/pair", Some(json!({ "force": force })))
-            .await
-    }
-
     /// `GET /health` of a Mac that isn't paired yet (a discovery candidate, or
     /// `iosway pair <ip>`): no token or client headers, but with
     /// `x-iosway-protocol`, so the answer has the protocol this PC and that
@@ -260,14 +253,13 @@ impl Client {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
-    /// `POST /pair/code {code, force}` (64 KiB limit; the agent strips spaces and
+    /// `POST /pair/code {code}` (64 KiB limit; the agent strips spaces and
     /// dashes, so "482 913" works). Needs no token: the config only has to carry
     /// the host, port and client id. Errors are [`Error::Agent`] with
     /// [`Error::code`] `wrong-code` (403, `details()["attemptsLeft"]`),
-    /// `pairing-locked` (403), `pairing-closed` (403), `in-use` (409,
-    /// `details()["by"]`; resend with `force`).
-    pub async fn pair_code(&self, code: &str, force: bool) -> Result<CodePairResponse> {
-        let body = json!({ "code": code, "force": force });
+    /// `pairing-locked` (403), `pairing-closed` (403).
+    pub async fn pair_code(&self, code: &str) -> Result<CodePairResponse> {
+        let body = json!({ "code": code });
         self.json(Method::POST, "/pair/code", Some(body)).await
     }
 

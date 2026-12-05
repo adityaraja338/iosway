@@ -169,7 +169,7 @@ class FakePC {
     return {
       'x-iosway-client': this.id,
       'x-iosway-client-name': this.name,
-      'x-iosway-protocol': '2',
+      'x-iosway-protocol': '5',
       ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
     };
   }
@@ -759,7 +759,7 @@ describe('through the real agent', () => {
     const svc = await echoService();
     const pc = new FakePC({ id: cfg.clientId, name: 'real agent PC', port: agent.port, token: cfg.token });
     const hello = await pc.connect();
-    assert.equal(hello.protocol, 2);
+    assert.equal(hello.protocol, 5);
     const port = await freePort();
     assert.deepEqual(await pc.setPorts([{ port, pcPort: svc.port, name: 'reverse' }]), [{ port, pcPort: svc.port, macPort: port, listening: true }]);
     assert.equal(await roundTrip(port, 'through the agent'), 'through the agent');

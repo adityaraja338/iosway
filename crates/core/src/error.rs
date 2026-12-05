@@ -26,10 +26,9 @@ pub enum Error {
     /// body's `error`, or "HTTP {status}" when there is none (see [`Error::agent`]);
     /// `tail` is the body's `tail` (printed under the message); `code` is the
     /// body's `code` (e.g. "other-client" on a 403, or the pairing codes
-    /// `wrong-code`, `pairing-locked`, `pairing-closed`, `in-use`); `details` is
-    /// the whole JSON body (`Value::Null` when it wasn't JSON), for the extra
-    /// fields some codes carry (`attemptsLeft` with `wrong-code`, `by` with
-    /// `in-use`). Display: `message`.
+    /// `wrong-code`, `pairing-locked`, `pairing-closed`); `details` is the
+    /// whole JSON body (`Value::Null` when it wasn't JSON), for the extra
+    /// fields some codes carry (`attemptsLeft` with `wrong-code`). Display: `message`.
     Agent {
         status: u16,
         message: String,
@@ -40,8 +39,8 @@ pub enum Error {
     /// The agent speaks another protocol: `version::mac_too_old` or
     /// `version::pc_too_old`. Display: the message.
     Protocol(String),
-    /// The Mac won't work with this PC: a bad token, or it's paired with another
-    /// PC ("This Mac was paired with …"). Display: the message.
+    /// The Mac won't work with this PC: a bad token, or it unpaired this PC.
+    /// Display: the message.
     Refused(String),
     /// No package.json here or above (`findProjectRoot`).
     /// "No package.json found here or in any parent folder. Run this inside your Expo project."
@@ -50,7 +49,7 @@ pub enum Error {
     /// "The connection to the Mac closed before the run finished."
     RunLost,
     /// Bad command line (unknown option, missing argument, usage line).
-    /// Display: the message, e.g. "Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878] [--force]".
+    /// Display: the message, e.g. "Usage: iosway pair [<mac-ip>] [--code <digits>] [--port 7878]".
     Usage(String),
     /// A local file or socket error. Display: the io error.
     Io(io::Error),

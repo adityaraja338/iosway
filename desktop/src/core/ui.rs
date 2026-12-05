@@ -13,7 +13,7 @@ pub enum UiEvent {
     // The home screen's list of Macs.
     Macs(iosway_core::macs::MacList),
     // A pairing from window `win`'s home screen finished.
-    Paired { win: u32, force: bool, result: Result<(), iosway_core::Error> },
+    Paired { win: u32, result: Result<(), iosway_core::Error> },
     // A line for the server's terminal; dropped without one.
     Log(String),
     // Metros found by the poll (gpu/mod.rs, while a Mac is current).

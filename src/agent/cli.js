@@ -22,7 +22,7 @@ Getting started:
   setup [--check] [--yes]    Check this Mac and fix what's missing (Xcode, simulators, CocoaPods)
         [--download]         With --yes, also download the iOS Simulator runtime (about 8 GB)
   pair [--seconds N]         Show a pairing code to type into iosway pair on your computer
-  status                     Is the host running? Version, port, active PC
+  status                     Is the host running? Version, port, connected PCs
   doctor                     Check everything, change nothing
 
 Running the host:
@@ -111,11 +111,6 @@ async function external(spec, name, cmd, args, fallbacks = []) {
 
 const addresses = () => Object.values(os.networkInterfaces()).flat()
   .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
-
-async function pairedPC() {
-  const { pairedClient } = await import('./clients.js');
-  return pairedClient() || null;
-}
 
 // /health's body when a iosway agent answers on this Mac's port, else null.
 async function runningAgent(port) {
@@ -254,7 +249,7 @@ async function pcsNow(port) {
   }
   const { readDb, publicRecord } = await import('./clients.js');
   const { db } = readDb();
-  const pcs = db.pcs.map((pc) => publicRecord(pc, { active: pc.id === db.active, connected: false, tunnel: null }));
+  const pcs = db.pcs.map((pc) => publicRecord(pc, { connected: false, tunnel: null }));
   return { pcs, live: false, health };
 }
 
@@ -263,7 +258,6 @@ async function unpairOffline(ids) {
   const { readDb, writeDb } = await import('./clients.js');
   const { db } = readDb();
   db.pcs = db.pcs.filter((pc) => !ids.includes(pc.id));
-  if (ids.includes(db.active)) db.active = null;
   writeDb(db);
 }
 
@@ -398,9 +392,8 @@ async function pcsCmd(args) {
   for (const pc of pcs) {
     const state = live ? (pc.connected ? 'connected' : 'idle') : 'host not running';
     const seen = pc.lastSeenAt ? `last seen ${pc.lastSeenAt.slice(0, 16).replace('T', ' ')}` : 'never seen';
-    console.log(`  ${pc.active ? '*' : ' '} ${pc.name.padEnd(width)}  ${tokenKind(pc).padEnd(12)}  ${state.padEnd(9)}  ${seen}  id ${pc.id.slice(0, 8)}`);
+    console.log(`  ${pc.name.padEnd(width)}  ${tokenKind(pc).padEnd(12)}  ${state.padEnd(9)}  ${seen}  id ${pc.id.slice(0, 8)}`);
   }
-  console.log(color.dim('  * the active PC: the Mac works with one PC at a time, and switches when the active one is idle.'));
   return 0;
 }
 
@@ -458,13 +451,6 @@ function formatUptime(seconds) {
   return m ? `${m}m` : `${seconds % 60}s`;
 }
 
-function describeTunnel(t) {
-  if (!t) return 'unknown';
-  if (!t.connected) return 'not connected';
-  const ports = (t.ports || []).map((p) => (p.listening ? String(p.port) : `${p.port} (${p.error || 'not listening'})`));
-  return ports.length ? `up, ports ${ports.join(', ')}` : 'up, no ports';
-}
-
 function describeBonjour(b) {
   if (!b || typeof b !== 'object') return 'unknown';
   return b.name ? `${b.state} as "${b.name}"` : String(b.state);
@@ -481,7 +467,6 @@ async function statusCmd(args) {
   const uptimeSeconds = running && startedAt ? Math.max(0, Math.round((Date.now() - Date.parse(startedAt)) / 1000)) : null;
   // W7's live fields (connected, busy, awake) are passed through as written.
   const s = running ? alive || {} : {};
-  const active = pcs.find((pc) => pc.active) || null;
   const out = {
     running,
     version: { running: health?.version || null, installed: VERSION },
@@ -492,13 +477,11 @@ async function statusCmd(args) {
     uptimeSeconds,
     manager: running ? alive?.manager || 'unknown' : 'none',
     logFile: alive?.logFile || LOG_FILE,
-    pairedPC: active,
     pcs: pcs.length,
-    connected: s.connected ?? null,
+    connected: running ? s.connected ?? [] : null,
     busy: s.busy ?? null,
     awake: s.awake ?? null,
     bonjour: s.bonjour ?? null,
-    tunnel: live && active ? active.tunnel ?? null : null,
     health: running,
   };
   if (values.json) {
@@ -519,13 +502,11 @@ async function statusCmd(args) {
     running && ['Uptime', formatUptime(uptimeSeconds) ?? 'unknown'],
     running && ['Started by', out.manager],
     ['Log', out.logFile],
-    ['Active PC', active ? `${active.name}${live && active.connected ? ' (connected)' : ''}` : 'none (run iosway-host pair)'],
-    ['Paired PCs', `${pcs.length} (iosway-host pcs)`],
-    running && out.connected != null && ['Connected now', describe(out.connected)],
+    ['Paired PCs', pcs.length ? `${pcs.length} (iosway-host pcs)` : '0 (run iosway-host pair)'],
+    running && ['Connected now', out.connected.length ? out.connected.join(', ') : 'none'],
     running && out.busy != null && ['Busy', describe(out.busy, 'no')],
     running && out.awake != null && ['Keep-awake', describeAwake(out.awake)],
     running && ['Bonjour', describeBonjour(out.bonjour)],
-    running && live && active && ['Tunnel', describeTunnel(out.tunnel)],
   ].filter(Boolean);
   for (const [k, v] of rows) console.log(`  ${`${k}:`.padEnd(15)}${v}`);
   return running ? 0 : 3;
