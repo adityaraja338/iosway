@@ -40,7 +40,10 @@ pub(crate) async fn run_in(args: Vec<String>, root: Option<PathBuf>) -> Result<i
     let session = Session::hold(&cfg).await?;
     let client = Client::new(cfg.clone());
     let work = async {
-        let mut resp = client.logs(&query).await.map_err(super::without_tail)?;
+        let mut resp = client
+            .logs(&query)
+            .await
+            .map_err(iosway_core::run_ios::without_tail)?;
         println!("{}", crate::out::dim(LOGS_HINT));
         let mut stdout = std::io::stdout();
         // Like `res.pipe(process.stdout)` and waiting for 'end': a body that
@@ -51,7 +54,7 @@ pub(crate) async fn run_in(args: Vec<String>, root: Option<PathBuf>) -> Result<i
         }
         // ...unless the Mac went away, which ends the body too (the session may
         // see it a moment later): then it's "Lost the connection", exit 1.
-        tokio::time::sleep(super::LOSS_GRACE).await;
+        tokio::time::sleep(iosway_core::run_ios::LOSS_GRACE).await;
         Ok(0)
     };
     Ok(super::while_connected(&session, &cfg, None, work)

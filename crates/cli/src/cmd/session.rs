@@ -26,7 +26,9 @@ use iosway_core::sync::find_project_root;
 use iosway_core::{Error, Result, DEFAULT_METRO_PORT, VERSION};
 use tokio::sync::mpsc;
 
-use super::run::{IosOptions, RunLine, Style};
+use iosway_core::run_ios::{run_ios, IosOptions, RunLine, Style};
+
+use super::tunnel::CliHelpers;
 use crate::out;
 
 /// What a key asks for.
@@ -307,9 +309,10 @@ impl Actions for Commands {
             let mut sink = |l: RunLine| {
                 let _ = lines.send(l);
             };
-            match super::run::run_ios_with(&project, opts, &mut sink).await {
-                Ok(Some((done, _))) if done.ok => Ok(()),
-                Ok(Some((done, _))) => Err(done.error.unwrap_or_else(|| "The run failed.".into())),
+            let store = ConfigStore::from_env();
+            match run_ios(&store, None, &project, opts, &CliHelpers, &mut sink).await {
+                Ok(Some(o)) if o.done.ok => Ok(()),
+                Ok(Some(o)) => Err(o.done.error.unwrap_or_else(|| "The run failed.".into())),
                 Ok(None) => Err("Lost the connection to the Mac.".into()),
                 Err(e) => {
                     sink(RunLine::new(Style::Red, format!("✗ {e}")));
@@ -481,7 +484,7 @@ fn run_line(out: &mut dyn Write, to: Option<&mpsc::UnboundedSender<ToWindow>>, l
     if let Some(to) = to {
         let _ = to.send(ToWindow::RunLine(l.text.clone()));
     }
-    say(out, l.style.paint(l.text));
+    say(out, super::run::paint(l.style, l.text));
 }
 
 /// What the background action is doing.

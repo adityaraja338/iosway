@@ -27,6 +27,7 @@ pub mod mjpeg;
 pub mod netif;
 pub mod pairing;
 pub mod run;
+pub mod run_ios;
 pub mod session;
 pub mod sync;
 pub mod time;

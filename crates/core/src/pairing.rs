@@ -253,8 +253,18 @@ impl Note {
 ///
 /// An unreachable Mac is not an error here: the command's own request then
 /// fails with the usual message.
-pub async fn ensure_ready(store: &ConfigStore, mut on_note: impl FnMut(Note)) -> Result<Config> {
-    let mut cfg = store.require()?;
+pub async fn ensure_ready(store: &ConfigStore, on_note: impl FnMut(Note)) -> Result<Config> {
+    ensure_ready_for(store, store.require()?, on_note).await
+}
+
+/// [`ensure_ready`] for a given saved Mac (`store.find_mac`), current or not:
+/// the app runs sessions on several Macs. Changes are saved to that Mac's
+/// entry only, and the current Mac stays as it is.
+pub async fn ensure_ready_for(
+    store: &ConfigStore,
+    mut cfg: Config,
+    mut on_note: impl FnMut(Note),
+) -> Result<Config> {
     let mut health = health_of(&cfg).await;
 
     // Whether the Mac might be elsewhere: any error (including ECONNREFUSED,

@@ -43,7 +43,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         let png = client
             .screenshot(device.as_deref())
             .await
-            .map_err(super::without_tail)?;
+            .map_err(iosway_core::run_ios::without_tail)?;
         let name = match val {
             Some(v) if !v.is_empty() => PathBuf::from(v),
             _ => PathBuf::from(screenshot_name()),

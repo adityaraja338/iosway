@@ -43,7 +43,7 @@ pub async fn run(args: Vec<String>) -> Result<i32> {
         let mut resp = client
             .stream(device, 30)
             .await
-            .map_err(super::without_tail)?;
+            .map_err(iosway_core::run_ios::without_tail)?;
         out::ok(format!(
             "The Mac answered the stream request in {} ms",
             started.elapsed().as_millis()

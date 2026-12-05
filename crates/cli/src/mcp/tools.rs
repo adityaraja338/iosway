@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 
 use super::metro::{MetroState, OwnedMetro, Ring};
 use crate::cmd::ready_with;
-use crate::cmd::run::{run_ios_with, IosOptions, RunLine, Style};
+use crate::cmd::tunnel::CliHelpers;
+use iosway_core::run_ios::{run_ios, IosOptions, RunLine, Style};
 
 /// Lines `logs` returns per call; the rest wait for the next call.
 const MAX_LINES: usize = 200;
@@ -341,9 +342,17 @@ impl Tools {
             ..IosOptions::default()
         };
         let mut lines = Vec::new();
-        let run = run_ios_with(&root, opts, &mut |l: RunLine| lines.push(l)).await;
+        let run = run_ios(
+            &self.store,
+            None,
+            &root,
+            opts,
+            &CliHelpers,
+            &mut |l: RunLine| lines.push(l),
+        )
+        .await;
         let done = match run {
-            Ok(Some((done, _))) => done,
+            Ok(Some(o)) => o.done,
             Ok(None) => return Ok(result(texts(&lines), true)), // the Mac was lost; the lines say so
             Err(e) => {
                 let steps = texts(&lines);
@@ -414,8 +423,18 @@ impl Tools {
             ..IosOptions::default()
         };
         let mut lines = Vec::new();
-        match run_ios_with(&self.root()?, opts, &mut |l: RunLine| lines.push(l)).await? {
-            Some((done, _)) if done.ok => Ok(()),
+        let root = self.root()?;
+        match run_ios(
+            &self.store,
+            None,
+            &root,
+            opts,
+            &CliHelpers,
+            &mut |l: RunLine| lines.push(l),
+        )
+        .await?
+        {
+            Some(o) if o.done.ok => Ok(()),
             _ => Err(Error::Other(format!(
                 "Relaunching the app failed:\n{}",
                 texts(&lines)

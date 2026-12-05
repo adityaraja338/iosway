@@ -1841,3 +1841,138 @@ async fn tunnel_ports_and_health_of_an_agent() {
     assert_eq!(health.agent_id.as_deref(), Some("mac-1"));
     assert!(health.pairing);
 }
+
+// ---------------------------------------------------------------------------
+// M5: one run path (run_ios) for a named Mac
+// ---------------------------------------------------------------------------
+
+use iosway_core::config::key;
+use iosway_core::pairing::ensure_ready_for;
+use iosway_core::run_ios::{run_ios, IosOptions, RunLine};
+use iosway_core::tunnel_files::HelperProcess;
+
+/// No tunnel helper: these runs are direct.
+struct NoHelpers;
+
+impl HelperProcess for NoHelpers {
+    fn alive(&self, _pid: u32) -> bool {
+        false
+    }
+    fn spawn(&self, _store: &ConfigStore, _agent_id: &str) -> std::io::Result<u32> {
+        Err(std::io::Error::other("no helpers in tests"))
+    }
+}
+
+/// A saved Mac with a fresh own token, so `ensure_ready` makes no side calls.
+fn fresh_mac(port: u16, agent_id: &str) -> iosway_core::Config {
+    let mut cfg = support::config(port);
+    cfg.token_kind = Some(TokenKind::Pc);
+    cfg.token_issued_at = Some(ISSUED_AT.clone());
+    cfg.agent_id = Some(agent_id.into());
+    cfg.mac_name = Some(agent_id.into());
+    cfg
+}
+
+#[tokio::test]
+async fn run_ios_uses_the_named_mac_not_the_current_one() {
+    let mock_b = MockAgent::start(
+        |req| match req.path.split('?').next().unwrap_or_default() {
+            "/health" => Reply::json(
+                200,
+                json!({ "ok": true, "name": "iosway-host", "version": VERSION, "protocol": 5,
+                        "platform": "darwin", "agentId": "mac-b", "macName": "mac-b" }),
+            ),
+            "/run" => Reply::stream(
+                "application/x-ndjson",
+                &[
+                    (0, "{\"t\":\"step\",\"msg\":\"Launching\"}\n"),
+                    (
+                        10,
+                        "{\"t\":\"done\",\"ok\":true,\"ms\":1500,\"logFile\":\"/l\"}\n",
+                    ),
+                ],
+            ),
+            _ => support::not_found(req),
+        },
+        |_| SessionPlan::Hello(hello(Some(5)), Then::Serve),
+    )
+    .await;
+    let (_dir, store) = temp_store();
+    let b = fresh_mac(mock_b.port, "mac-b");
+    store.save(&b).unwrap();
+    let a = fresh_mac(1, "mac-a"); // nothing there
+    store.save(&a).unwrap(); // A is current
+    let project = tempfile::tempdir().unwrap();
+    let opts = IosOptions {
+        direct: true,
+        metro_host: Some("127.0.0.1".into()),
+        skip_sync: true,
+        metro_port: 8081,
+        ..Default::default()
+    };
+    let mut lines: Vec<RunLine> = Vec::new();
+    let r = run_ios(
+        &store,
+        Some(&key(&b)),
+        project.path(),
+        opts,
+        &NoHelpers,
+        &mut |l| lines.push(l),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(r.done.ok, "{lines:?}");
+    assert_eq!(requests_to(&mock_b, "POST", "/run").len(), 1);
+    assert_eq!(
+        requests_to(&mock_b, "POST", "/run")[0].json()["devServerUrl"],
+        "http://127.0.0.1:8081"
+    );
+    assert_eq!(r.mac_port, None);
+    assert_eq!(store.current_key(), Some(key(&a))); // the current Mac is untouched
+    assert!(lines.iter().any(|l| l.text == "▸ Launching"));
+}
+
+#[tokio::test]
+async fn run_ios_is_send() {
+    // The app spawns it on its runtime.
+    fn send<T: Send>(_: T) {}
+    let (_dir, store) = temp_store();
+    send(run_ios(
+        &store,
+        None,
+        std::path::Path::new("."),
+        IosOptions::default(),
+        &NoHelpers,
+        &mut |_| {},
+    ));
+}
+
+#[tokio::test]
+async fn ensure_ready_for_saves_to_that_mac_only() {
+    let _env = DISCOVERY_ENV.lock().await;
+    let (agent, _) = mac_agent(Some(5)).await; // says it's "mac-1"
+    let target = support::mdns::responder(support::mdns::Announce {
+        agent_id: "mac-1".into(),
+        name: "Studio".into(),
+        port: agent.port,
+        addr: std::net::Ipv4Addr::LOCALHOST,
+    });
+    std::env::set_var(iosway_core::discovery::TARGET_ENV, &target);
+    let (_dir, store) = temp_store();
+    let (_gone, gone_port) = support::silent_port();
+    let b = fresh_mac(gone_port, "mac-1");
+    store.save(&b).unwrap();
+    let a = fresh_mac(closed_port(), "mac-a");
+    store.save(&a).unwrap(); // A is current
+    let mut notes = Vec::new();
+    let ready = ensure_ready_for(&store, store.find_mac("mac-1").unwrap(), |n| notes.push(n))
+        .await
+        .unwrap();
+    assert_eq!(ready.port, agent.port);
+    assert!(matches!(notes[..], [Note::Moved { .. }]));
+    assert_eq!(store.find_mac("mac-1").unwrap().port, agent.port);
+    let a_now = store.find_mac("mac-a").unwrap();
+    assert_eq!((a_now.port, a_now.token), (a.port, a.token)); // untouched
+    assert_eq!(store.current_key(), Some("mac-a".into()));
+}
