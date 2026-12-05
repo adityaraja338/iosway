@@ -1,0 +1,513 @@
+// The main window's egui pieces: the sessions panel on the left, tabs across
+// the top, the selected session's output at the bottom, and the questions
+// (which simulator, where a Metro goes, closing a pop-out, quitting). The
+// session's picture is custom-drawn in the rect main_ui leaves (chrome.rs).
+#![allow(dead_code)] // plan 2 Task 8 wires it into the window
+
+use egui::text::LayoutJob;
+use egui::{vec2, Align, Button, Color32, Context, FontId, Frame, Id, Key, Layout, Margin, Rect, RichText, Stroke, TextFormat, Ui, WidgetText};
+use iosway_core::run_ios::{RunLine, Style};
+
+use super::ui::{dialog, MenuItem};
+use crate::core::layout::{Rgb, Theme};
+use crate::core::SessionId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetroState {
+    None,
+    Running { port: u16, mac_port: Option<u16> },
+    Stopped { port: u16 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionRow {
+    pub id: SessionId,
+    pub tab: String,
+    pub mac: String,
+    pub sim: String,
+    pub project: Option<String>,
+    pub metro: MetroState,
+    pub running: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainAction {
+    Select(SessionId),
+    New,
+    Stop(SessionId),
+    PopOut(SessionId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SimPick {
+    Start(String),
+    Back,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetroAnswer {
+    Connect(SessionId),
+    New,
+    NotNow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopOutClose {
+    BackToApp,
+    CloseSession,
+    Cancel,
+}
+
+// Points: the sessions panel's width and the output panel's starting height.
+const PANEL: f32 = 250.0;
+const OUTPUT: f32 = 160.0;
+
+fn color(c: Rgb) -> Color32 {
+    Color32::from_rgb(c.0, c.1, c.2)
+}
+
+fn theme(ctx: &Context) -> Theme {
+    Theme::new(ctx.global_style().visuals.dark_mode)
+}
+
+fn metro_text(m: MetroState) -> String {
+    match m {
+        MetroState::None => "No Metro".into(),
+        MetroState::Running { port, mac_port: Some(mac) } => format!("Metro :{port} → Mac :{mac}"),
+        MetroState::Running { port, mac_port: None } => format!("Metro :{port}"),
+        MetroState::Stopped { .. } => "Metro stopped".into(),
+    }
+}
+
+// A session's row: the simulator, then its Mac, project and Metro in small type.
+fn row_text(r: &SessionRow, t: &Theme) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let mut add = |text: &str, size: f32, c: Rgb| job.append(text, 0.0, TextFormat { font_id: FontId::proportional(size), color: color(c), ..Default::default() });
+    add(&r.sim, 14.0, t.text);
+    if r.running {
+        add(" · running", 12.0, t.accent);
+    }
+    add(&format!("\n{}", r.mac), 12.0, t.muted);
+    if let Some(p) = &r.project {
+        add(&format!("\n{p}"), 12.0, t.text);
+    }
+    let metro = match r.metro {
+        MetroState::Running { .. } => t.ok,
+        MetroState::Stopped { .. } => t.warn,
+        MetroState::None => t.muted,
+    };
+    add(&format!("\n{}", metro_text(r.metro)), 12.0, metro);
+    job.halign = Align::LEFT;
+    job
+}
+
+// One line of run output in its colours (Ok: a green "✓ ", the rest plain).
+fn line_text(l: &RunLine, t: &Theme) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let mut add = |text: &str, c: Color32| job.append(text, 0.0, TextFormat { font_id: FontId::monospace(12.0), color: c, ..Default::default() });
+    match (l.style, l.text.strip_prefix("✓ ")) {
+        (Style::Ok, Some(rest)) => {
+            add("✓ ", color(t.ok));
+            add(rest, color(t.text));
+        }
+        (Style::Ok, None) => add(&l.text, color(t.text)),
+        (s, _) => add(&l.text, style_color(s, t)),
+    }
+    job
+}
+
+fn wide(text: impl Into<WidgetText>, ui: &Ui) -> Button<'static> {
+    Button::new(text.into()).min_size(vec2(ui.available_width(), 30.0)).corner_radius(15)
+}
+
+/// Left panel (rows: Mac, simulator, project, Metro state; Stop and Pop out on the selected row; New session),
+/// tabs across the top (below `top_inset` points, chrome::TITLEBAR on macOS), output panel at the bottom for
+/// `output`. Returns what was clicked and the central rect (points) left for the session's picture.
+pub fn main_ui(ctx: &Context, rows: &[SessionRow], selected: Option<SessionId>, output: &[RunLine], top_inset: f32) -> (Option<MainAction>, Rect) {
+    let t = theme(ctx);
+    let mut action = None;
+    let rect = ctx.root_ui(|ui| {
+        egui::Panel::left("app-sessions").resizable(false).exact_size(PANEL).show(ui, |ui| {
+            ui.add_space(top_inset);
+            if ui.add(wide("New session", ui)).clicked() {
+                action = Some(MainAction::New);
+            }
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                for r in rows {
+                    let here = selected == Some(r.id);
+                    if ui.add(Button::selectable(here, row_text(r, &t)).min_size(vec2(ui.available_width(), 0.0))).clicked() {
+                        action = Some(MainAction::Select(r.id));
+                    }
+                    if here {
+                        ui.horizontal(|ui| {
+                            if ui.button("Stop").clicked() {
+                                action = Some(MainAction::Stop(r.id));
+                            }
+                            if ui.button("Pop out").clicked() {
+                                action = Some(MainAction::PopOut(r.id));
+                            }
+                        });
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        });
+        egui::Panel::top("app-tabs").show(ui, |ui| {
+            ui.add_space(top_inset);
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for r in rows {
+                        if ui.add(Button::selectable(selected == Some(r.id), r.tab.as_str()).min_size(vec2(0.0, 28.0))).clicked() {
+                            action = Some(MainAction::Select(r.id));
+                        }
+                    }
+                });
+            });
+        });
+        if selected.is_some() {
+            egui::Panel::bottom("app-output").resizable(true).default_size(OUTPUT).show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+                    if output.is_empty() {
+                        ui.label(RichText::new("No output yet. iosway run ios on this session shows here.").weak());
+                    }
+                    for l in output {
+                        ui.label(line_text(l, &t));
+                    }
+                });
+            });
+        }
+        // Left unused so egui doesn't take the pointer there: taps go to the simulator.
+        ui.available_rect_before_wrap()
+    });
+    (action, rect)
+}
+
+/// Tab labels: the simulator's name, plus " · <Mac>" when two sessions share that name.
+pub fn tab_labels(rows: &[(String, String)]) -> Vec<String> {
+    rows.iter()
+        .map(|(sim, mac)| match rows.iter().filter(|(s, _)| s == sim).count() > 1 {
+            true => format!("{sim} · {mac}"),
+            false => sim.clone(),
+        })
+        .collect()
+}
+
+// A modal in the window's style; `close` is what Escape or a click outside means.
+fn modal<T>(ctx: &Context, id: &str, close: T, add: impl FnOnce(&mut Ui) -> Option<T>) -> Option<T> {
+    let width = (420.0f32).min(ctx.content_rect().width() - 32.0);
+    let r = egui::Modal::new(Id::unique(id)).frame(Frame::window(&ctx.global_style()).inner_margin(Margin::same(20))).show(ctx, |ui| {
+        ui.set_width(width - 40.0);
+        add(ui)
+    });
+    let closed = r.should_close();
+    r.inner.or_else(|| closed.then_some(close))
+}
+
+fn outlined(b: Button<'static>, on: bool, ui: &Ui) -> Button<'static> {
+    if on { b.stroke(Stroke::new(1.5, ui.visuals().selection.bg_fill)) } else { b }
+}
+
+/// Which of `mac`'s free simulators a new session starts; Enter takes `default` (outlined).
+pub fn pick_simulator(ctx: &Context, mac: &str, items: &[MenuItem], default: Option<&str>) -> Option<SimPick> {
+    let max = ctx.content_rect().height() * 0.6;
+    modal(ctx, "pick-simulator", SimPick::Cancel, |ui| {
+        let mut picked = None;
+        ui.label(RichText::new(format!("New session on {mac}")).size(15.0).strong());
+        ui.label(RichText::new(if items.is_empty() { "No free simulators on this Mac." } else { "Pick a simulator." }).weak());
+        ui.add_space(10.0);
+        egui::ScrollArea::vertical().max_height(max).show(ui, |ui| {
+            for it in items {
+                let b = Button::new(format!("{}{}", it.name, it.note)).right_text(RichText::new(&it.runtime).small().weak()).min_size(vec2(ui.available_width(), 30.0)).corner_radius(8);
+                if ui.add(outlined(b, default == Some(it.udid.as_str()), ui)).clicked() {
+                    picked = Some(SimPick::Start(it.udid.clone()));
+                }
+            }
+        });
+        if let Some(d) = default.filter(|_| ui.input(|i| i.key_pressed(Key::Enter))) {
+            picked = Some(SimPick::Start(d.to_string()));
+        }
+        ui.add_space(12.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.add(Button::new("Cancel").min_size(vec2(80.0, 30.0)).corner_radius(15)).clicked() {
+                picked = Some(SimPick::Cancel);
+            }
+            if ui.add(Button::new("Back").min_size(vec2(80.0, 30.0)).corner_radius(15)).clicked() {
+                picked = Some(SimPick::Back);
+            }
+        });
+        picked
+    })
+}
+
+/// "Metro started for <project> on :<port>." "Connect it to:" [each session's tab] [New session]; Escape/outside: NotNow.
+pub fn metro_popup(ctx: &Context, project: &str, port: u16, rows: &[SessionRow], pre: Option<SessionId>) -> Option<MetroAnswer> {
+    modal(ctx, "metro-popup", MetroAnswer::NotNow, |ui| {
+        let mut answer = None;
+        ui.label(RichText::new(format!("Metro started for {project} on :{port}.")).size(15.0).strong());
+        ui.label(RichText::new("Connect it to:").weak());
+        ui.add_space(10.0);
+        for r in rows {
+            let b = Button::new(r.tab.as_str()).right_text(RichText::new(&r.mac).small().weak()).min_size(vec2(ui.available_width(), 30.0)).corner_radius(8);
+            if ui.add(outlined(b, pre == Some(r.id), ui)).clicked() {
+                answer = Some(MetroAnswer::Connect(r.id));
+            }
+        }
+        if ui.add(Button::new("New session").min_size(vec2(ui.available_width(), 30.0)).corner_radius(8)).clicked() {
+            answer = Some(MetroAnswer::New);
+        }
+        if let Some(id) = pre.filter(|_| ui.input(|i| i.key_pressed(Key::Enter))) {
+            answer = Some(MetroAnswer::Connect(id));
+        }
+        ui.add_space(12.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.add(Button::new("Not now").min_size(vec2(80.0, 30.0)).corner_radius(15)).clicked() {
+                answer = Some(MetroAnswer::NotNow);
+            }
+        });
+        answer
+    })
+}
+
+/// The only session without a running Metro, if exactly one.
+pub fn preselect(rows: &[SessionRow]) -> Option<SessionId> {
+    let mut free = rows.iter().filter(|r| !matches!(r.metro, MetroState::Running { .. }));
+    match (free.next(), free.next()) {
+        (Some(r), None) => Some(r.id),
+        _ => None,
+    }
+}
+
+/// Closing a pop-out: [Back to the app] [Close the session] [Cancel]; Escape cancels.
+pub fn popout_close(ctx: &Context, sim: &str) -> Option<PopOutClose> {
+    let answers = [PopOutClose::BackToApp, PopOutClose::CloseSession, PopOutClose::Cancel];
+    dialog(ctx, "popout-close", &format!("Close {sim}?"), "The session can keep running in the app.", &["Back to the app", "Close the session", "Cancel"], 2).map(|i| answers[i])
+}
+
+/// "Quit iosway?" "<n> sessions end." [Quit] [Cancel]; Escape cancels.
+pub fn quit_question(ctx: &Context, sessions: usize) -> Option<bool> {
+    let detail = if sessions == 1 { "1 session ends.".to_string() } else { format!("{sessions} sessions end.") };
+    dialog(ctx, "quit", "Quit iosway?", &detail, &["Quit", "Cancel"], 1).map(|i| i == 0)
+}
+
+pub fn style_color(style: Style, t: &Theme) -> Color32 {
+    color(match style {
+        Style::Red => t.danger,
+        Style::Yellow => t.warn,
+        Style::Green | Style::Ok => t.ok,
+        Style::Cyan => t.accent,
+        Style::Dim => t.muted,
+        Style::Plain => t.text,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, vec2, Event, Key, Modifiers, PointerButton, RawInput};
+
+    const S1: SessionId = SessionId(1);
+    const S2: SessionId = SessionId(2);
+    const W: f32 = 1100.0;
+    const H: f32 = 800.0;
+    const INSET: f32 = 28.0;
+
+    type Shapes = Vec<egui::epaint::ClippedShape>;
+
+    fn frame(ctx: &Context, events: Vec<Event>, ui: impl FnMut(&Context)) -> Shapes {
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(W, H))), events, ..Default::default() };
+        let mut out = ctx.run_pass(input, ui);
+        out.textures_delta.clear();
+        out.shapes
+    }
+
+    fn texts(shapes: &Shapes) -> Vec<String> {
+        shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect()
+    }
+
+    // Where `text` was drawn: an exact match (a button) first, else a text containing it.
+    fn at(shapes: &Shapes, text: &str) -> egui::Pos2 {
+        let find = |exact: bool| {
+            shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if (exact && t.galley.text() == text) || (!exact && t.galley.text().contains(text)) => Some(t.pos + t.galley.rect.center().to_vec2()),
+                _ => None,
+            })
+        };
+        find(true)
+            .or_else(|| find(false))
+            .unwrap_or_else(|| panic!("no {text:?} on screen in {:?}", texts(shapes)))
+    }
+
+    fn key(key: Key) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+    }
+
+    // Two frames (areas and panels are sized on the first); the second's shapes.
+    fn shown<T>(ctx: &Context, f: &mut impl FnMut(&Context) -> Option<T>) -> Shapes {
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            shapes = frame(ctx, vec![], |ctx| assert!(f(ctx).is_none()));
+        }
+        shapes
+    }
+
+    // Shows `f`, then clicks the text containing `label`; what `f` returned on the click.
+    fn click<T>(label: &str, mut f: impl FnMut(&Context) -> Option<T>) -> Option<T> {
+        let ctx = Context::default();
+        let at = at(&shown(&ctx, &mut f), label);
+        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut got = None;
+        for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)]] {
+            frame(&ctx, events, |ctx| got = got.take().or(f(ctx)));
+        }
+        got
+    }
+
+    // Shows `f`, then presses `k`; what `f` returned.
+    fn press<T>(k: Key, mut f: impl FnMut(&Context) -> Option<T>) -> Option<T> {
+        let ctx = Context::default();
+        shown(&ctx, &mut f);
+        let mut got = None;
+        frame(&ctx, vec![key(k)], |ctx| got = f(ctx));
+        got
+    }
+
+    fn row(id: SessionId, mac: &str, sim: &str, project: Option<&str>, metro: MetroState) -> SessionRow {
+        SessionRow { id, tab: sim.into(), mac: mac.into(), sim: sim.into(), project: project.map(Into::into), metro, running: false }
+    }
+
+    fn rows() -> Vec<SessionRow> {
+        vec![
+            row(S1, "Mac mini", "iPhone 17", Some("my-app"), MetroState::Running { port: 8081, mac_port: Some(18081) }),
+            row(S2, "Studio Mac", "iPad Air", None, MetroState::None),
+            row(SessionId(3), "Studio Mac", "iPhone 16e", None, MetroState::Stopped { port: 8082 }),
+        ]
+    }
+
+    fn output() -> Vec<RunLine> {
+        vec![RunLine::new(Style::Cyan, "▸ Building"), RunLine::new(Style::Red, "✗ Build failed")]
+    }
+
+    // main_ui as a click-test function: its action, the rect dropped.
+    fn main<'a>(rows: &'a [SessionRow], out: &'a [RunLine]) -> impl FnMut(&Context) -> Option<MainAction> + 'a {
+        move |ctx| main_ui(ctx, rows, Some(S1), out, INSET).0
+    }
+
+    #[test]
+    fn rows_show_mac_simulator_project_and_metro() {
+        let (rows, out) = (rows(), output());
+        let t = texts(&shown(&Context::default(), &mut main(&rows, &out)));
+        for s in ["Mac mini", "Studio Mac", "iPhone 17", "iPad Air", "my-app", "Metro :8081 → Mac :18081", "No Metro", "Metro stopped"] {
+            assert!(t.iter().any(|x| x.contains(s)), "{s} in {t:?}");
+        }
+    }
+
+    #[test]
+    fn clicking_a_row_or_tab_selects_it() {
+        let (rows, out) = (rows(), output());
+        assert_eq!(click("iPad Air", main(&rows, &out)), Some(MainAction::Select(S2)));
+        assert_eq!(click("iPhone 16e", main(&rows, &out)), Some(MainAction::Select(SessionId(3))));
+        // Only the row says the Mac: this is the row, not the tab.
+        assert_eq!(click("Studio Mac", main(&rows, &out)), Some(MainAction::Select(S2)));
+    }
+
+    #[test]
+    fn stop_and_pop_out_act_on_the_selected_session() {
+        let (rows, out) = (rows(), output());
+        assert_eq!(click("Stop", main(&rows, &out)), Some(MainAction::Stop(S1)));
+        assert_eq!(click("Pop out", main(&rows, &out)), Some(MainAction::PopOut(S1)));
+        assert_eq!(click("New session", main(&rows, &out)), Some(MainAction::New));
+        // No sessions: New session is still there.
+        assert_eq!(click("New session", |ctx| main_ui(ctx, &[], None, &[], INSET).0), Some(MainAction::New));
+    }
+
+    #[test]
+    fn central_rect_leaves_room_for_the_panels() {
+        let (rows, out) = (rows(), output());
+        let ctx = Context::default();
+        let mut rect = Rect::NOTHING;
+        for _ in 0..2 {
+            frame(&ctx, vec![], |ctx| rect = main_ui(ctx, &rows, Some(S1), &out, INSET).1);
+        }
+        assert!(rect.left() > 0.0 && rect.top() > INSET && rect.bottom() < H, "{rect:?}");
+        assert!(rect.width() > 500.0 && rect.height() > 400.0, "{rect:?}");
+        // Taps on the picture go to the simulator, not egui.
+        frame(&ctx, vec![Event::PointerMoved(rect.center())], |ctx| _ = main_ui(ctx, &rows, Some(S1), &out, INSET));
+        assert!(!ctx.egui_wants_pointer_input());
+    }
+
+    #[test]
+    fn output_panel_shows_the_lines() {
+        let (rows, out) = (rows(), output());
+        let t = texts(&shown(&Context::default(), &mut main(&rows, &out)));
+        for s in ["▸ Building", "✗ Build failed"] {
+            assert!(t.iter().any(|x| x.contains(s)), "{s} in {t:?}");
+        }
+    }
+
+    #[test]
+    fn tab_labels_add_the_mac_only_for_twins() {
+        assert_eq!(tab_labels(&[("iPhone 17".into(), "A".into()), ("iPhone 17".into(), "B".into()), ("iPad".into(), "A".into())]), ["iPhone 17 · A", "iPhone 17 · B", "iPad"]);
+    }
+
+    #[test]
+    fn preselect_only_the_single_session_without_metro() {
+        let r = |id, metro| row(id, "A", "iPhone 17", None, metro);
+        let running = MetroState::Running { port: 8081, mac_port: None };
+        assert_eq!(preselect(&[r(S1, MetroState::None), r(S2, running)]), Some(S1));
+        assert_eq!(preselect(&[r(S1, MetroState::None), r(S2, MetroState::None)]), None);
+        assert_eq!(preselect(&[]), None);
+    }
+
+    #[test]
+    fn metro_popup_enter_connects_the_preselected_escape_is_not_now() {
+        let rows = rows();
+        let popup = |ctx: &Context| metro_popup(ctx, "my-app", 8081, &rows, Some(S2));
+        assert_eq!(press(Key::Enter, popup), Some(MetroAnswer::Connect(S2)));
+        assert_eq!(press(Key::Escape, popup), Some(MetroAnswer::NotNow));
+        assert_eq!(click("New session", popup), Some(MetroAnswer::New));
+        assert_eq!(click("iPhone 16e", popup), Some(MetroAnswer::Connect(SessionId(3))));
+        assert!(texts(&shown(&Context::default(), &mut { popup })).iter().any(|t| t.contains("Metro started for my-app on :8081.")));
+    }
+
+    #[test]
+    fn popout_close_answers() {
+        let f = |ctx: &Context| popout_close(ctx, "iPhone 17");
+        assert_eq!(click("Back to the app", f), Some(PopOutClose::BackToApp));
+        assert_eq!(click("Close the session", f), Some(PopOutClose::CloseSession));
+        assert_eq!(click("Cancel", f), Some(PopOutClose::Cancel));
+        assert_eq!(press(Key::Escape, f), Some(PopOutClose::Cancel));
+    }
+
+    #[test]
+    fn quit_question_answers() {
+        let f = |ctx: &Context| quit_question(ctx, 2);
+        assert!(texts(&shown(&Context::default(), &mut { f })).iter().any(|t| t == "2 sessions end."));
+        assert_eq!(click("Quit", f), Some(true));
+        assert_eq!(click("Cancel", f), Some(false));
+        assert_eq!(press(Key::Escape, f), Some(false));
+    }
+
+    #[test]
+    fn pick_simulator_starts_the_clicked_one() {
+        let items: Vec<MenuItem> = [("UDID-1", "iPhone 17"), ("UDID-2", "iPad Air")]
+            .into_iter()
+            .map(|(u, n)| MenuItem { udid: u.into(), name: n.into(), runtime: "iOS 26.0".into(), note: "" })
+            .collect();
+        let f = |ctx: &Context| pick_simulator(ctx, "Mac mini", &items, Some("UDID-1"));
+        assert_eq!(click("iPad Air", f), Some(SimPick::Start("UDID-2".into())));
+        assert_eq!(press(Key::Enter, f), Some(SimPick::Start("UDID-1".into())));
+        assert_eq!(click("Back", f), Some(SimPick::Back));
+        assert_eq!(press(Key::Escape, f), Some(SimPick::Cancel));
+    }
+
+    #[test]
+    fn style_colors_follow_the_theme() {
+        let t = Theme::new(true);
+        let c = |x: crate::core::layout::Rgb| Color32::from_rgb(x.0, x.1, x.2);
+        assert_eq!(style_color(Style::Red, &t), c(t.danger));
+        assert_eq!(style_color(Style::Ok, &t), c(t.ok));
+        assert_eq!(style_color(Style::Plain, &t), c(t.text));
+    }
+}

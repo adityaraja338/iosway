@@ -7,6 +7,7 @@
 // The device menu and the "this window or a new one" question are
 // drawn inside the window with egui (gpu/ui.rs) instead of being OS popups.
 
+mod app_ui;
 mod chrome;
 mod conn;
 mod home;
