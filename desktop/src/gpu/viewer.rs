@@ -350,7 +350,7 @@ impl View {
             sc_s,
             v,
             &self.input.layout,
-            &chrome::Picture { show_phone: s.show_phone, placeholder: s.placeholder.as_deref(), banner: s.banner.as_deref(), toast, touch: self.input.touch, offline: s.offline },
+            &chrome::Picture { show_phone: s.show_phone, placeholder: s.placeholder.as_deref(), banner: s.banner.as_deref(), toast, touch: self.input.touch, offline: s.offline, agent_tap: None },
         );
         let dot = match s.dot {
             Dot::Live => t.ok,

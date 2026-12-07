@@ -4,7 +4,7 @@
 // session's picture is custom-drawn in the rect main_ui leaves (chrome.rs).
 
 use egui::text::LayoutJob;
-use egui::{vec2, Align, Button, Color32, Context, FontId, Frame, Id, Key, Layout, Margin, Rect, RichText, Stroke, TextFormat, Ui, WidgetText};
+use egui::{pos2, vec2, Align, Align2, Button, Color32, Context, FontId, Frame, Id, Key, Layout, Margin, Rect, RichText, Stroke, TextFormat, Ui, WidgetText};
 use iosway_core::run_ios::{RunLine, Style};
 
 use super::ui::{dialog, MenuItem};
@@ -27,6 +27,8 @@ pub struct SessionRow {
     pub project: Option<String>,
     pub metro: MetroState,
     pub running: bool,
+    // The agents attached to this session, in the order they attached.
+    pub agents: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +86,9 @@ fn row_text(r: &SessionRow, t: &Theme) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut add = |text: &str, size: f32, c: Rgb| job.append(text, 0.0, TextFormat { font_id: FontId::proportional(size), color: color(c), ..Default::default() });
     add(&r.sim, 14.0, t.text);
+    if !r.agents.is_empty() {
+        add(&format!("  {AI}"), 12.0, t.accent);
+    }
     if r.running {
         add(" · running", 12.0, t.accent);
     }
@@ -100,6 +105,9 @@ fn row_text(r: &SessionRow, t: &Theme) -> LayoutJob {
     job.halign = Align::LEFT;
     job
 }
+
+// The badge after a session's name when an agent is attached to it.
+const AI: &str = "AI";
 
 // One line of run output in its colours (Ok: a green "✓ ", the rest plain).
 fn line_text(l: &RunLine, t: &Theme) -> LayoutJob {
@@ -158,7 +166,11 @@ pub fn main_ui(ctx: &Context, rows: &[SessionRow], selected: Option<SessionId>, 
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for r in rows {
-                        if ui.add(Button::selectable(selected == Some(r.id), r.tab.as_str()).min_size(vec2(0.0, 28.0))).clicked() {
+                        let mut b = Button::selectable(selected == Some(r.id), r.tab.as_str()).min_size(vec2(0.0, 28.0));
+                        if !r.agents.is_empty() {
+                            b = b.right_text(RichText::new(AI).size(12.0).strong().color(color(t.accent)));
+                        }
+                        if ui.add(b).clicked() {
                             action = Some(MainAction::Select(r.id));
                         }
                     }
@@ -181,6 +193,43 @@ pub fn main_ui(ctx: &Context, rows: &[SessionRow], selected: Option<SessionId>, 
         ui.available_rect_before_wrap()
     });
     (action, rect)
+}
+
+/// None for no agents, else the first to attach and a count of the rest:
+/// "claude-code is using this session", "claude-code and 1 other agent are using this session".
+pub fn banner_text(agents: &[String]) -> Option<String> {
+    let first = agents.first()?;
+    Some(match agents.len() - 1 {
+        0 => format!("{first} is using this session"),
+        1 => format!("{first} and 1 other agent are using this session"),
+        n => format!("{first} and {n} other agents are using this session"),
+    })
+}
+
+/// The banner at the top centre of `area` (points), 12 pt down (56 pt when `below_mac_banner`): text and a
+/// Stop button. True when Stop was clicked. An egui Area, so it takes the pointer only over itself.
+pub fn agent_banner(ctx: &Context, area: Rect, text: &str, below_mac_banner: bool) -> bool {
+    let t = theme(ctx);
+    let top = area.top() + if below_mac_banner { 56.0 } else { 12.0 };
+    egui::Area::new(Id::unique("agent-banner"))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_TOP)
+        .fixed_pos(pos2(area.center().x, top))
+        .show(ctx, |ui| {
+            Frame::popup(&ctx.global_style())
+                .inner_margin(Margin::symmetric(14, 8))
+                .corner_radius(18)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(AI).size(12.0).strong().color(color(t.accent)));
+                        ui.label(RichText::new(text).size(14.0).strong());
+                        ui.add(Button::new("Stop").min_size(vec2(60.0, 26.0)).corner_radius(13)).clicked()
+                    })
+                    .inner
+                })
+                .inner
+        })
+        .inner
 }
 
 /// Tab labels: the simulator's name, plus " · <Mac>" when two sessions share that name.
@@ -373,7 +422,7 @@ mod tests {
     }
 
     fn row(id: SessionId, mac: &str, sim: &str, project: Option<&str>, metro: MetroState) -> SessionRow {
-        SessionRow { id, tab: sim.into(), mac: mac.into(), sim: sim.into(), project: project.map(Into::into), metro, running: false }
+        SessionRow { id, tab: sim.into(), mac: mac.into(), sim: sim.into(), project: project.map(Into::into), metro, running: false, agents: vec![] }
     }
 
     fn rows() -> Vec<SessionRow> {
@@ -499,6 +548,39 @@ mod tests {
         assert_eq!(press(Key::Enter, f), Some(SimPick::Start("UDID-1".into())));
         assert_eq!(click("Back", f), Some(SimPick::Back));
         assert_eq!(press(Key::Escape, f), Some(SimPick::Cancel));
+    }
+
+    #[test]
+    fn banner_text_names_one_or_counts() {
+        assert_eq!(banner_text(&[]), None);
+        assert_eq!(banner_text(&["claude-code".into()]).unwrap(), "claude-code is using this session");
+        assert_eq!(banner_text(&["a".into(), "a".into()]).unwrap(), "a and 1 other agent are using this session");
+        assert_eq!(banner_text(&["a".into(), "b".into(), "c".into()]).unwrap(), "a and 2 other agents are using this session");
+    }
+
+    #[test]
+    fn rows_and_tabs_show_the_ai_badge() {
+        let out = output();
+        let ai = |rows: &[SessionRow]| texts(&shown(&Context::default(), &mut main(rows, &out))).iter().filter(|t| t.contains("AI")).count();
+        assert_eq!(ai(&rows()), 0);
+        let mut with = rows();
+        with[1].agents = vec!["claude-code".into()];
+        // The row's first line and the tab.
+        assert_eq!(ai(&with), 2);
+    }
+
+    #[test]
+    fn agent_banner_stop_is_clicked() {
+        let area = Rect::from_min_max(pos2(250.0, 60.0), pos2(W, 640.0));
+        let text = "claude-code is using this session";
+        let f = |ctx: &Context| agent_banner(ctx, area, text, false).then_some(());
+        // shown() also checks that nothing is clicked without a click.
+        let p = at(&shown(&Context::default(), &mut { f }), text);
+        assert!(area.contains(p) && p.y < area.center().y, "{p:?}");
+        assert_eq!(click("Stop", f), Some(()));
+        // Below the Mac's banner: further down.
+        let low = at(&shown(&Context::default(), &mut |ctx: &Context| agent_banner(ctx, area, text, true).then_some(())), text);
+        assert!(low.y > p.y + 30.0, "{low:?} vs {p:?}");
     }
 
     #[test]

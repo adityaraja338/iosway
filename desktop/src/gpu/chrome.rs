@@ -2,6 +2,8 @@
 // toasts, colours and tooltips, laid out in an area of the window (all of a
 // pop-out, the central part of the main window). Icons are Lucide's, from a font cut to the ones used. All sizes are points times `s`.
 
+use std::time::Duration;
+
 use crate::core::layout::{Layout, RectF, Rgb, Theme};
 
 use super::render::{rgba, Align, Font, Fonts, Scene};
@@ -203,6 +205,23 @@ pub struct Picture<'a> {
     pub toast: Option<(&'a str, bool)>,
     pub touch: Option<(f32, f32)>,
     pub offline: bool,
+    // Where an agent last tapped, in video-area pixels, and the dot's alpha.
+    pub agent_tap: Option<(f32, f32, f32)>,
+}
+
+// How long the dot where an agent tapped stays, fading as it goes.
+pub const TAP_DOT: Duration = Duration::from_millis(1500);
+
+/// Alpha 0.8 at 0, linearly to 0 at TAP_DOT; None from then on.
+pub fn tap_alpha(age: Duration) -> Option<f32> {
+    (age < TAP_DOT).then(|| 0.8 * (1.0 - age.as_secs_f32() / TAP_DOT.as_secs_f32()))
+}
+
+/// A point on the simulator (points, of a `points` sized screen) in video-area pixels on `screen`.
+pub fn tap_px(screen: RectF, points: (f64, f64), at: (f64, f64)) -> (f32, f32) {
+    let x = screen.left as f64 + at.0 * screen.width() as f64 / points.0;
+    let y = screen.top as f64 + at.1 * screen.height() as f64 / points.1;
+    (x as f32, y as f32)
 }
 
 // The phone around the picture, and what's drawn over the video area.
@@ -229,6 +248,12 @@ pub fn picture(sc: &mut Scene, f: &mut Fonts, t: &Theme, s: f32, v: RectF, l: &L
             let dot = RectF::new(v.left + x - r, v.top + y - r, 2.0 * r, 2.0 * r);
             sc.round(dot, r, [1.0, 1.0, 1.0, 0.55]);
             sc.stroke(dot, r, 1.0 * s, [0.0, 0.0, 0.0, 0.35]);
+        }
+        if let Some((x, y, a)) = p.agent_tap {
+            let r = 14.0 * s;
+            let dot = RectF::new(v.left + x - r, v.top + y - r, 2.0 * r, 2.0 * r);
+            sc.round(dot, r, rgba(t.accent, a));
+            sc.stroke(dot, r, 1.5 * s, [1.0, 1.0, 1.0, a]);
         }
         if p.offline {
             sc.rect(at(l.outer.inflate(10.0 * s, 10.0 * s)), rgba(t.bg, 0.65));
@@ -297,5 +322,19 @@ mod tests {
             assert_eq!((v.left, v.right), (area.left, area.right));
             assert!(v.top >= area.top + TOOLBAR * s - 1.0 && v.bottom <= area.bottom, "{v:?} at {s}");
         }
+    }
+
+    #[test]
+    fn tap_dot_fades_over_1_5_s() {
+        assert_eq!(tap_alpha(Duration::ZERO), Some(0.8));
+        assert!(tap_alpha(Duration::from_millis(750)).unwrap() < 0.5);
+        assert_eq!(tap_alpha(TAP_DOT), None);
+    }
+
+    #[test]
+    fn tap_px_maps_points_onto_the_screen_rect() {
+        assert_eq!(tap_px(RectF::new(100., 50., 393., 852.), (393., 852.), (196.5, 426.)), (296.5, 476.));
+        // A screen drawn at half size.
+        assert_eq!(tap_px(RectF::new(0., 0., 196.5, 426.), (393., 852.), (100., 200.)), (50., 100.));
     }
 }

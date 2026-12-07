@@ -632,6 +632,7 @@ impl App {
                 project: s.metro.as_ref().map(|m| project_name(&m.root)),
                 metro: metro_state(s.metro.as_ref(), &self.metros_seen),
                 running: s.running,
+                agents: Vec::new(),
             })
             .collect();
         let pick = self.new_session.as_ref().and_then(|n| n.mac.as_deref()).and_then(|k| self.sh.conns.get(k)).filter(|c| c.devices_loaded).map(|c| {
