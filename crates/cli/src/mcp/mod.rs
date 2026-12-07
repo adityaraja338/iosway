@@ -5,6 +5,9 @@
 //! nothing this reaches prints to stdout (run output goes into results, notes
 //! to stderr).
 
+// ponytail: unused until the tools act on sessions (plan 3, Task 3), which drops this.
+#[allow(dead_code)]
+mod app;
 pub mod metro;
 mod tools;
 

@@ -54,6 +54,20 @@ pub(crate) async fn ready_with(store: &ConfigStore, sink: &mut Sink<'_>) -> Resu
     .await
 }
 
+/// [`ready_with`] for the saved Mac `mac` (its key), current or not: an app
+/// session's Mac.
+#[allow(dead_code)] // the mcp tools use it from plan 3 Task 3
+pub(crate) async fn ready_for(
+    store: &ConfigStore,
+    mac: &str,
+    sink: &mut Sink<'_>,
+) -> Result<Config> {
+    iosway_core::pairing::ensure_ready_for(store, store.find_mac(mac)?, |note| {
+        sink(RunLine::new(Style::Dim, note.message()));
+    })
+    .await
+}
+
 /// The current directory, where the project is looked for.
 pub(crate) fn cwd() -> Result<PathBuf> {
     Ok(std::env::current_dir()?)
