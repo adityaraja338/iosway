@@ -75,7 +75,7 @@ fn theme(ctx: &Context) -> Theme {
 fn metro_text(m: MetroState) -> String {
     match m {
         MetroState::None => "No Metro".into(),
-        MetroState::Running { port, mac_port: Some(mac) } => format!("Metro :{port} → Mac :{mac}"),
+        MetroState::Running { port, mac_port: Some(mac) } => format!("Metro :{port} to Mac :{mac}"),
         MetroState::Running { port, mac_port: None } => format!("Metro :{port}"),
         MetroState::Stopped { .. } => "Metro stopped".into(),
     }
@@ -113,10 +113,16 @@ fn row_text(r: &SessionRow, t: &Theme, selected: bool) -> LayoutJob {
 // The badge after a session's name when an agent is attached to it.
 const AI: &str = "AI";
 
-// One line of run output in its colours (Ok: a green "✓ ", the rest plain).
+// egui's built-in fonts have no ✓ ✗ ▸ →, which draw as boxes; these look alike and are there.
+// ponytail: drop once the window's fonts carry those glyphs.
+fn drawable(text: &str) -> String {
+    text.chars().map(|c| match c { '✓' => '√', '✗' => '×', '▸' | '→' => '»', c => c }).collect()
+}
+
+// One line of run output in its colours (Ok: a green "✓ ", drawn as "√ ", the rest plain).
 fn line_text(l: &RunLine, t: &Theme) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let mut add = |text: &str, c: Color32| job.append(text, 0.0, TextFormat { font_id: FontId::monospace(12.0), color: c, ..Default::default() });
+    let mut add = |text: &str, c: Color32| job.append(&drawable(text), 0.0, TextFormat { font_id: FontId::monospace(12.0), color: c, ..Default::default() });
     match (l.style, l.text.strip_prefix("✓ ")) {
         (Style::Ok, Some(rest)) => {
             add("✓ ", color(t.ok));
@@ -172,9 +178,12 @@ pub fn main_ui(ctx: &Context, rows: &[SessionRow], selected: Option<SessionId>, 
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for r in rows {
-                        let mut b = Button::selectable(selected == Some(r.id), r.tab.as_str()).min_size(vec2(0.0, 28.0));
+                        let on = selected == Some(r.id);
+                        let mut b = Button::selectable(on, r.tab.as_str()).min_size(vec2(0.0, 28.0));
                         if !r.agents.is_empty() {
-                            b = b.right_text(RichText::new(AI).size(12.0).strong().color(color(t.accent)));
+                            // White on the selected tab's accent fill, as on the selected row.
+                            let c = if on { Color32::WHITE } else { color(t.accent) };
+                            b = b.right_text(RichText::new(AI).size(12.0).strong().color(c));
                         }
                         if ui.add(b).clicked() {
                             action = Some(MainAction::Select(r.id));
@@ -458,7 +467,7 @@ mod tests {
     fn rows_show_mac_simulator_project_and_metro() {
         let (rows, out) = (rows(), output());
         let t = texts(&shown(&Context::default(), &mut main(&rows, &out)));
-        for s in ["Mac mini", "Studio Mac", "iPhone 17", "iPad Air", "my-app", "Metro :8081 → Mac :18081", "No Metro", "Metro stopped"] {
+        for s in ["Mac mini", "Studio Mac", "iPhone 17", "iPad Air", "my-app", "Metro :8081 to Mac :18081", "No Metro", "Metro stopped"] {
             assert!(t.iter().any(|x| x.contains(s)), "{s} in {t:?}");
         }
     }
@@ -501,7 +510,7 @@ mod tests {
     fn output_panel_shows_the_lines() {
         let (rows, out) = (rows(), output());
         let t = texts(&shown(&Context::default(), &mut main(&rows, &out)));
-        for s in ["▸ Building", "✗ Build failed"] {
+        for s in ["» Building", "× Build failed"] {
             assert!(t.iter().any(|x| x.contains(s)), "{s} in {t:?}");
         }
     }
@@ -536,7 +545,7 @@ mod tests {
         let rows = rows();
         let popup = |ctx: &Context| metro_popup(ctx, "my-app", 8081, &rows, Some(S2));
         let ctx = Context::default();
-        let mut got = |dt, events| {
+        let got = |dt, events| {
             let mut a = None;
             frame_after(&ctx, dt, events, |ctx| a = a.or(popup(ctx)));
             a
@@ -646,6 +655,25 @@ mod tests {
         with[1].agents = vec!["claude-code".into()];
         // The row's first line and the tab.
         assert_eq!(ai(&with), 2);
+    }
+
+    #[test]
+    fn the_selected_tabs_badge_is_white() {
+        let out = output();
+        let mut rows = rows();
+        rows[0].agents = vec!["claude-code".into()];
+        rows[1].agents = vec!["claude-code".into()];
+        // The tabs' badges (the rows' are inside the name's text); S1 is selected.
+        let colors: Vec<Color32> = shown(&Context::default(), &mut main(&rows, &out))
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == AI => Some(t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color)),
+                _ => None,
+            })
+            .collect();
+        let t = Theme::new(true);
+        assert_eq!(colors.len(), 2, "{colors:?}");
+        assert!(colors.contains(&Color32::WHITE) && colors.contains(&color(t.accent)), "{colors:?}");
     }
 
     #[test]
