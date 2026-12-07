@@ -562,8 +562,10 @@ impl Session {
         });
     }
 
-    // Primary+V: puts this computer's clipboard on the simulator's pasteboard and
-    // presses ⌘V; in fallback mode, or against an old host, the text is typed.
+    // Primary+V: puts this computer's clipboard on the simulator's pasteboard (so
+    // iOS's own Paste menu has it too) and types it. ⌘V from here makes iOS ask
+    // "Allow Paste?" every time, so it's only for text a US keyboard can't type.
+    // In fallback mode the text is typed.
     pub fn paste(&mut self, sh: &Shared) {
         let Some(text) = platform::clipboard().filter(|t| !t.is_empty()) else {
             return self.toast("The clipboard has no text", false);
@@ -577,6 +579,7 @@ impl Session {
         let (ui, id, udid) = (sh.ui.clone(), self.id, self.udid.clone());
         sh.rt.spawn(async move {
             let msg = match net::set_pasteboard(&client, &cfg, &udid, &text).await {
+                Ok(()) if typable(&text) => json!({ "t": "text", "text": text }),
                 Ok(()) => json!({ "t": "key", "code": 25, "shift": false, "meta": true, "alt": false }),
                 Err(e) => return ui.toast(Some(id), format!("Paste failed: {e}"), true),
             };
@@ -711,10 +714,23 @@ impl Sessions {
     }
 }
 
+// What the host's /live "text" can type: printable ASCII, newlines and tabs, up to its 2000 characters.
+fn typable(text: &str) -> bool {
+    text.chars().count() <= 2000 && text.chars().all(|c| matches!(c, ' '..='~' | '\n' | '\r' | '\t'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn paste_types_what_a_us_keyboard_can() {
+        assert!(typable("Hello, world!\n\tx = [1, 2]; ~`"));
+        assert!(!typable("café"));
+        assert!(!typable("👍"));
+        assert!(!typable(&"a".repeat(2001)));
+    }
 
     fn dev(udid: &str, name: &str, state: &str) -> Device {
         Device { udid: udid.into(), name: name.into(), state: state.into(), runtime: "iOS 26.0".into(), rank: 0 }

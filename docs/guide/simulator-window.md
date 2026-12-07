@@ -34,7 +34,7 @@ The modifier key is Ctrl on Windows and Linux, and ⌘ on macOS. Below, "Mod" me
 | Left edge of the frame | Volume up and down |
 | Right edge of the frame | Side button (hold for Siri) |
 
-The clipboard works both ways. Mod+V puts your clipboard on the simulator's pasteboard and pastes it, so any text works, not just what a US keyboard can type. Text you copy in iOS (Mod+C, Mod+X, or iOS's own Copy menu) is on your clipboard by the time you switch to another app. Only new iOS copies come across, so whatever you copy on your computer meanwhile isn't overwritten.
+The clipboard works both ways. Mod+V puts your clipboard on the simulator's pasteboard and types it in, so iOS doesn't ask "Allow Paste?". Text a US keyboard can't type (accents, emoji, other scripts) is pasted with ⌘V instead, and iOS asks first: tap Allow Paste. Text you copy in iOS (Mod+C, Mod+X, or iOS's own Copy menu) is on your clipboard by the time you switch to another app. Only new iOS copies come across, so whatever you copy on your computer meanwhile isn't overwritten.
 
 A recording is made on the Mac and saved on your computer when you stop it. One left running stops by itself after 15 minutes. Stopping the session or quitting the app stops and saves it. Closing a pop-out with Back to the app doesn't: the session keeps recording in its tab.
 
