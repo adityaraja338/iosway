@@ -473,18 +473,12 @@ pub fn main(req: Request) {
     // has a session on, whoever booted it; the calls get about 3 s in all to go out.
     let mut shutdowns: Vec<_> = app.sessions.iter().filter_map(|s| s.shut_down_simulator(&app.sh)).collect();
     shutdowns.extend(app.shutting_down.drain(..).map(|(_, t)| t));
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    for task in shutdowns {
-        let _ = app.sh.rt.block_on(tokio::time::timeout_at(deadline, task));
-    }
+    wait_for(&app.sh.rt, shutdowns, Duration::from_secs(3));
     for s in app.sessions.iter_mut() {
         s.stop(&app.sh);
     }
     // Recordings still saving get a little time to land in Downloads.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    for task in app.sh.saves.take() {
-        let _ = app.sh.rt.block_on(tokio::time::timeout_at(deadline, task));
-    }
+    wait_for(&app.sh.rt, app.sh.saves.take(), Duration::from_secs(15));
     #[cfg(unix)]
     let _ = std::fs::remove_file(&sock);
     app_link::remove_app_file(&store, std::process::id());
@@ -517,6 +511,19 @@ fn should_ask(prev: &HashSet<MetroKey>, dismissed: &HashSet<MetroKey>, now: &[Fo
 }
 
 /// should_ask, minus Metros a session already has (an agent's handoff included).
+// Waits for `tasks`, up to `limit` in all. The timer is made inside block_on:
+// tokio's timers need the runtime, and main() isn't in it (made outside, it panics).
+fn wait_for<T>(rt: &tokio::runtime::Runtime, tasks: Vec<tokio::task::JoinHandle<T>>, limit: Duration) {
+    rt.block_on(async move {
+        let _ = tokio::time::timeout(limit, async {
+            for t in tasks {
+                let _ = t.await;
+            }
+        })
+        .await;
+    });
+}
+
 fn to_ask(prev: &HashSet<MetroKey>, dismissed: &HashSet<MetroKey>, now: &[FoundMetro], connected: &HashSet<MetroKey>) -> Vec<FoundMetro> {
     should_ask(prev, dismissed, now).into_iter().filter(|m| !connected.contains(&metro_key(m))).collect()
 }
@@ -1667,6 +1674,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quit_waits_for_its_tasks_outside_the_runtime() {
+        // Quit runs in main(), outside the runtime: this used to panic ("no reactor running").
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let done = rt.spawn(async {});
+        let slow = rt.spawn(async { tokio::time::sleep(Duration::from_secs(60)).await });
+        let t = Instant::now();
+        wait_for(&rt, vec![done, slow], Duration::from_millis(200));
+        assert!(t.elapsed() < Duration::from_secs(2));
+    }
     use iosway_core::metro::FoundMetro;
     use std::collections::HashSet;
 
