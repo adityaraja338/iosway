@@ -76,8 +76,8 @@ Left for the maintainer (plan 2 Task 10 Step 2, not run by an agent): the real-m
 - [x] Tab switch is instant, with no "viewer joined" in the host log. (Windows, 2026-12-07)
 - [x] A pop-out plus its tab both control the simulator. (Windows, 2026-12-07)
 - [x] Two Expo apps on 8081 and 8082 each connect through the popup and get their own Mac ports. (Windows, 2026-12-07: 18081 and 18082)
-- [ ] Closing the main window asks, then quits, and the tunnel helpers exit once their ports are gone.
-- [ ] No change in video latency, input, clipboard or high-DPI.
+- [ ] Closing the main window asks, then quits, and the tunnel helpers exit once their ports are gone. (Windows, 2026-12-07: the helper and the app exited, nothing left running; whether it asked first wasn't confirmed)
+- [ ] No change in video latency, input, clipboard or high-DPI. (Windows, 2026-12-07: video latency fine; input, clipboard and high-DPI not compared yet)
 
 2026-12-05: M5 round 2 plan 1 — the host serves many sessions (protocol 5; plan `docs/superpowers/plans/2026-12-05-m5r2-plan1-host-many-sessions.md`). Several PCs use one Mac at once: no active PC, so `iosway pair --force`, the window's Take over, the `in-use` error and the 4003 close are gone on both sides (`/info` has `connectedPcs`, the status file's `connected` is a list). Syncs and runs take turns per project and native builds go one at a time Mac-wide; a run that waits shows "Waiting for the build of <project> from <PC>" and nothing answers 409 busy (`src/agent/locks.js`). The idle shutdown counts runs per simulator. Each Metro gets its own Mac port from 18081 up, skipping ports another program holds. The host ID is 9 digits from the Mac's hardware UUID (never stored; `iwh status` and `iosway macs` show it as `740 078 558`), and the host won't start without one. The client's dead protocol 3/4 checks in `iosway mcp` are gone. A 0.14 PC pairs again after updating. Not yet checked on a real Mac with two clients (plan Task 5 Step 2). Next: plan 2, the multi-session app.
 
