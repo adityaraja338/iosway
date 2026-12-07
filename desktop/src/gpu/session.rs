@@ -23,6 +23,7 @@ use crate::core::video::{Stats, Toast, VideoCmd, VideoEvent};
 use crate::core::SessionId;
 
 use super::agents::AgentRun;
+use super::chrome;
 use super::conn::MacConn;
 use super::platform;
 use super::video::{self, Latest, Watchers};
@@ -193,6 +194,14 @@ impl Session {
             self.output.pop_front();
         }
         self.output.push_back(line);
+    }
+
+    /// Where an agent last acted (points) and the dot's alpha, while the dot lasts.
+    /// None before the picture's size is known (the point can't be placed).
+    pub fn tap_dot(&self, now: Instant) -> Option<((f64, f64), f32)> {
+        let (x, y, at) = self.tap?;
+        self.points?;
+        Some(((x, y), chrome::tap_alpha(now.saturating_duration_since(at))?))
     }
 
     pub fn is_pad(&self) -> bool {
@@ -726,5 +735,17 @@ mod tests {
         assert_eq!(udids("mac-a"), ["Y"]);
         assert_eq!(udids("mac-b"), ["X", "Y"]);
         assert!(sessions.on_mac("mac-a").count() == 1 && sessions.on_mac("mac-b").count() == 0);
+    }
+
+    #[test]
+    fn a_tap_dot_lives_1_5_s_and_needs_the_screen_size() {
+        let mut s = Session::new(SessionId(1), "mac-a".into(), &dev("X", "iPhone 17", "Booted"), "balanced".into());
+        let t0 = Instant::now();
+        s.tap = Some((10., 20., t0));
+        assert_eq!(s.tap_dot(t0), None);
+        s.points = Some((393., 852.));
+        assert_eq!(s.tap_dot(t0), Some(((10., 20.), 0.8)));
+        assert!(s.tap_dot(t0 + Duration::from_millis(750)).is_some());
+        assert_eq!(s.tap_dot(t0 + chrome::TAP_DOT), None);
     }
 }

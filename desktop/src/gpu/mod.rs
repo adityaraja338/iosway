@@ -84,6 +84,8 @@ pub enum Out {
     Quit(bool),
     // The Metro popup was answered for `metro`.
     Metro { metro: FoundMetro, answer: MetroAnswer },
+    // Stop on the agents banner: the agents on that session are told to stop.
+    StopAgents(SessionId),
 }
 
 pub enum NewStep {
@@ -131,6 +133,13 @@ fn start_endpoint(store: &ConfigStore, rt: &tokio::runtime::Handle, ui: UiSink) 
     app_link::write_app_file(store, &f).map_err(|e| std::io::Error::other(e.to_string()))?;
     rt.spawn(app_link::serve(listener, f.token.clone(), move |ev| ui.send(UiEvent::Agent(ev))));
     Ok(f)
+}
+
+/// The toast after Stop on the agents banner, naming them as the banner does.
+pub fn stopped_text(agents: &[String]) -> Option<String> {
+    let text = app_ui::banner_text(agents)?;
+    let who = text.trim_end_matches(" is using this session").trim_end_matches(" are using this session");
+    Some(format!("Stopped {who}. It may carry on after its next call."))
 }
 
 /// A session's Metro as the left panel shows it: running if the last poll found it.
@@ -641,6 +650,8 @@ impl App {
             None => self.main.as_mut()?,
             Some(i) => self.popouts.get_mut(i)?,
         };
+        // ponytail: the banner's text is worked out per event; a few names, cheap.
+        v.agents = v.session().and_then(|id| app_ui::banner_text(&self.agents.names_on(id)));
         let sess = v.session().and_then(|id| self.sessions.get_mut(id));
         // The Metro popup waits while another question is open.
         let metro = self.metro_asks.first().filter(|_| !self.quitting && parts.as_ref().is_some_and(|p| p.1.is_none())).cloned();
@@ -670,7 +681,7 @@ impl App {
                 project: s.metro.as_ref().map(|m| project_name(&m.root)),
                 metro: metro_state(s.metro.as_ref(), &self.metros_seen),
                 running: s.running,
-                agents: Vec::new(),
+                agents: self.agents.names_on(s.id),
             })
             .collect();
         let pick = self.new_session.as_ref().and_then(|n| n.mac.as_deref()).and_then(|k| self.sh.conns.get(k)).filter(|c| c.devices_loaded).map(|c| {
@@ -791,6 +802,7 @@ impl App {
                         self.redraw_main();
                     }
                     Out::Metro { metro, answer } => self.on_metro_answer(metro, answer),
+                    Out::StopAgents(id) => self.stop_agents(id),
                 }
             }
         }
@@ -1422,6 +1434,18 @@ impl App {
 
     // ---- AI agents --------------------------------------------------------------------
 
+    // Stop on the banner: each agent's call in flight returns now, and its
+    // next one says the person pressed Stop (at this time).
+    fn stop_agents(&mut self, id: SessionId) {
+        let text = stopped_text(&self.agents.names_on(id));
+        if self.agents.stop(id, &agents::clock(&platform::timestamp())) == 0 {
+            return;
+        }
+        if let (Some(s), Some(t)) = (self.sessions.get_mut(id), text) {
+            s.toast(t, false);
+        }
+    }
+
     // A session as agents see it.
     fn info(&self, s: &Session) -> SessionInfo {
         let mac = self.sh.conns.get(&s.mac).map_or_else(|| s.mac.clone(), |c| home::name(&c.cfg));
@@ -1512,8 +1536,8 @@ impl App {
     }
 
     // Debug builds: the app's own script steps (the main window's buttons and
-    // questions, by name): new, tab N (from 1), stop, popout (the selected
-    // tab), pick [NAME] (in the simulator picker; the default without a
+    // questions, by name): new, tab N (from 1), stop, popout, agentstop (the
+    // agents banner's Stop; these on the selected tab), pick [NAME] (in the simulator picker; the default without a
     // name), closepop back|close|cancel (the first pop-out), quit yes|no,
     // metro connect [N]|new|no (the Metro popup: tab N, else the preselected one).
     // False for a step the main window takes (viewer.rs View::script).
@@ -1533,6 +1557,10 @@ impl App {
             (Some("stop"), _) => match self.selected {
                 Some(id) => Out::Main(MainAction::Stop(id)),
                 None => return no("no session to stop"),
+            },
+            (Some("agentstop"), _) => match self.selected {
+                Some(id) => Out::StopAgents(id),
+                None => return no("no session to stop agents on"),
             },
             (Some("popout"), _) => match self.main_shows() {
                 Some(id) => Out::Main(MainAction::PopOut(id)),
@@ -1587,6 +1615,13 @@ mod tests {
     use super::*;
     use iosway_core::metro::FoundMetro;
     use std::collections::HashSet;
+
+    #[test]
+    fn stop_toast_names_the_agents_as_the_banner_does() {
+        assert_eq!(stopped_text(&[]), None);
+        assert_eq!(stopped_text(&["claude-code".into()]).unwrap(), "Stopped claude-code. It may carry on after its next call.");
+        assert_eq!(stopped_text(&["a".into(), "b".into(), "c".into()]).unwrap(), "Stopped a and 2 other agents. It may carry on after its next call.");
+    }
 
     #[test]
     fn metro_seen_rules() {

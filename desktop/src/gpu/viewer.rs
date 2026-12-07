@@ -73,6 +73,9 @@ pub struct View {
     modal: bool,
     // A pop-out asks whether to close.
     pub closing: bool,
+    // The agents banner for the session shown (app_ui::banner_text), set by
+    // the app before each event; None without agents on it.
+    pub agents: Option<String>,
     fitted: Option<(f32, bool)>,
     is_pad: bool,
     // Pointer and keyboard state for the chrome.
@@ -109,6 +112,7 @@ impl View {
             central: RectF::default(),
             modal: false,
             closing: false,
+            agents: None,
             fitted: None,
             is_pad: false,
             cursor: (-1.0, -1.0),
@@ -301,7 +305,8 @@ impl View {
         let sess = sess.filter(|_| self.session().is_some());
         let empty = std::collections::VecDeque::new();
         let output = sess.map_or(&empty, |s| &s.output).as_slices().0;
-        let (frame, central) = self.run_egui(sh, sess.map_or("", |s| s.name.as_str()), output, main);
+        let mac_banner = sess.is_some_and(|s| s.banner.is_some());
+        let (frame, central) = self.run_egui(sh, sess.map_or("", |s| s.name.as_str()), output, mac_banner, main);
         if let Some(c) = central.filter(|c| *c != self.central) {
             self.central = c;
             self.relayout();
@@ -343,6 +348,14 @@ impl View {
         }
         let v = self.video_area();
         let toast = s.toast.as_ref().map(|t| (t.text.as_str(), t.err));
+        // Where an agent last acted, fading; frames keep coming while it does.
+        let agent_tap = s.points.zip(s.tap_dot(Instant::now())).map(|(points, (at, a))| {
+            let (x, y) = chrome::tap_px(self.input.layout.screen, points, at);
+            (x, y, a)
+        });
+        if agent_tap.is_some() {
+            self.redraw();
+        }
         chrome::picture(
             &mut sc,
             &mut gpu.fonts,
@@ -350,7 +363,7 @@ impl View {
             sc_s,
             v,
             &self.input.layout,
-            &chrome::Picture { show_phone: s.show_phone, placeholder: s.placeholder.as_deref(), banner: s.banner.as_deref(), toast, touch: self.input.touch, offline: s.offline, agent_tap: None },
+            &chrome::Picture { show_phone: s.show_phone, placeholder: s.placeholder.as_deref(), banner: s.banner.as_deref(), toast, touch: self.input.touch, offline: s.offline, agent_tap },
         );
         let dot = match s.dot {
             Dot::Live => t.ok,
@@ -390,8 +403,9 @@ impl View {
 
     // One egui frame. The main window: its panels, the home screen while a
     // new session is set up, and its questions (the Metro popup among them); a
-    // pop-out: the close question. The main window's central part (physical pixels).
-    fn run_egui(&mut self, sh: &Shared, device: &str, output: &[iosway_core::run_ios::RunLine], mut main: Option<&mut MainUi>) -> (EguiFrame, Option<RectF>) {
+    // pop-out: the close question. Both: the agents banner over the video area
+    // (below the Mac's banner when that shows). The main window's central part (physical pixels).
+    fn run_egui(&mut self, sh: &Shared, device: &str, output: &[iosway_core::run_ios::RunLine], mac_banner: bool, mut main: Option<&mut MainUi>) -> (EguiFrame, Option<RectF>) {
         let ctx = self.egui.egui_ctx().clone();
         if let Some(m) = &main {
             self.modal = m.quitting || m.pick.is_some() || m.metro.is_some();
@@ -399,6 +413,9 @@ impl View {
         let was_open = self.popup();
         let input = self.egui.take_egui_input(&self.window);
         let (mut central, mut closing) = (None, None);
+        // Not over a question: that has the pointer.
+        let banner = self.agents.clone().zip(self.session()).filter(|_| !self.popup());
+        let (s, popout_area) = (self.scale, self.area());
         let empty = iosway_core::macs::MacList { paired: Vec::new(), nearby: Vec::new(), before: Vec::new() };
         let out = ctx.run_pass(input, |ctx| {
             if let Some(m) = main.as_deref_mut() {
@@ -431,6 +448,14 @@ impl View {
             } else if self.closing {
                 closing = app_ui::popout_close(ctx, device);
             }
+            if let Some((text, id)) = &banner {
+                let area = central.map_or(popout_area, |r| RectF { left: r.left() * s, top: r.top() * s, right: r.right() * s, bottom: r.bottom() * s });
+                let v = chrome::video_area(area, s);
+                let v = egui::Rect::from_min_max(egui::pos2(v.left / s, v.top / s), egui::pos2(v.right / s, v.bottom / s));
+                if app_ui::agent_banner(ctx, v, text, mac_banner) {
+                    sh.out(Out::StopAgents(*id));
+                }
+            }
         });
         if let Some(answer) = closing {
             self.closing = false;
@@ -447,7 +472,6 @@ impl View {
             self.redraw();
         }
         let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
-        let s = self.scale;
         let central = central.map(|r| RectF { left: r.left() * s, top: r.top() * s, right: r.right() * s, bottom: r.bottom() * s });
         (EguiFrame { jobs, textures: out.textures_delta, pixels_per_point: out.pixels_per_point }, central)
     }
@@ -582,9 +606,9 @@ impl View {
         self.session().is_none() || self.modal || self.closing
     }
 
-    // egui draws something: the main window's panels always, a pop-out only a question.
+    // egui draws something: the main window's panels always, a pop-out only a question or the agents banner.
     fn egui_shown(&self) -> bool {
-        self.kind == Kind::Main || self.popup()
+        self.kind == Kind::Main || self.popup() || self.agents.is_some()
     }
 
     fn pointer_moved(&mut self, sh: &Shared, sess: Option<&mut Session>, x: f32, y: f32) {
