@@ -30,8 +30,10 @@ pub enum UiEvent {
     Pasteboard { session: SessionId, text: String, copied: bool },
     // A line of a session's run (gpu/mod.rs start_run), for its output panel.
     RunLine { session: SessionId, line: iosway_core::run_ios::RunLine },
-    // A session's run ended: the Metro's Mac port (when tunneled), or why it couldn't run.
-    RunDone { session: SessionId, result: Result<Option<u16>, String> },
+    // A session's run ended (its `lines` empty: they came as RunLine).
+    RunDone { session: SessionId, run: iosway_core::app_link::RunReply },
+    // From the endpoint for AI agents (gpu/mod.rs start_endpoint).
+    Agent(iosway_core::app_link::ServerEvent),
     // A later launch (`iosway view`) handed its request to this process.
     Request(super::Request),
 }

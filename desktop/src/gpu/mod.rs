@@ -6,9 +6,13 @@
 // window. New session shows the home screen (gpu/home.rs) in the main window;
 // opening a Mac there asks which of its free simulators to start. A Metro
 // started on this PC asks which session it's for, and runs that session's
-// project through the CLI's run path (iosway_core::run_ios).
+// project through the CLI's run path (iosway_core::run_ios). `iosway mcp`
+// reaches the app on a loopback endpoint (start_endpoint, app.json): AI agents
+// list, attach to and start sessions, hand a session their Metro and run it
+// through the same run path (gpu/agents.rs keeps who is on which session).
 // The app doesn't follow or change config.json's current Mac; only pairing sets it.
 
+mod agents;
 mod app_ui;
 mod chrome;
 mod conn;
@@ -38,7 +42,8 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Theme as WinitTheme, Window, WindowId};
 
-use iosway_core::config::key;
+use iosway_core::app_link::{self, AgentId, AppFile, Reply, ServerEvent, SessionInfo, ToApp};
+use iosway_core::config::{key, new_client_id};
 use iosway_core::metro::{find_metros, FoundMetro};
 use iosway_core::macs::MacList;
 use iosway_core::pairing::{pair_error_text, CodePairRequest};
@@ -49,6 +54,7 @@ use crate::core::config::{self, Config};
 use crate::core::net::{self, MacState};
 use crate::core::ui::{UiEvent, UiSink};
 use crate::core::{Request, SessionId};
+use agents::{AgentRun, Agents};
 use app_ui::{MainAction, MetroAnswer, MetroState, PopOutClose, SessionRow, SimPick};
 use conn::Conns;
 use home::{HomeAction, HomeState};
@@ -101,11 +107,30 @@ impl NewSession {
 }
 
 /// A session's run: its Mac's key, and `run ios` on its simulator with its
-/// Metro's port, through the tunnel (the rest as `iosway run ios` with no options).
-pub fn run_options(s: &Session) -> (String, IosOptions) {
+/// Metro's port, through the tunnel (the rest as `iosway run ios` with no
+/// options). An agent may rebuild, or relaunch (no sync).
+pub fn run_options(s: &Session, rebuild: bool, relaunch: bool) -> (String, IosOptions) {
     // ponytail: only called with a Metro connected; 8081 is Metro's own default.
     let port = s.metro.as_ref().map_or(8081, |m| m.port);
-    (s.mac.clone(), IosOptions { device: Some(s.udid.clone()), metro_port: port, ..Default::default() })
+    (s.mac.clone(), IosOptions { device: Some(s.udid.clone()), metro_port: port, rebuild, skip_sync: relaunch, ..Default::default() })
+}
+
+/// A request waiting for its Mac's simulators: `iosway view --device`, or an
+/// agent's start_session (`agent`: who to answer, and the request's id).
+pub struct Pending {
+    pub mac: String,
+    pub req: Request,
+    pub agent: Option<(AgentId, u64)>,
+}
+
+/// The endpoint `iosway mcp` finds through app.json: loopback, a new token
+/// each launch. Its events reach the window thread as UiEvent::Agent.
+fn start_endpoint(store: &ConfigStore, rt: &tokio::runtime::Handle, ui: UiSink) -> std::io::Result<AppFile> {
+    let listener = rt.block_on(app_link::bind())?;
+    let f = AppFile { port: listener.local_addr()?.port(), token: new_client_id(), pid: std::process::id() };
+    app_link::write_app_file(store, &f).map_err(|e| std::io::Error::other(e.to_string()))?;
+    rt.spawn(app_link::serve(listener, f.token.clone(), move |ev| ui.send(UiEvent::Agent(ev))));
+    Ok(f)
 }
 
 /// A session's Metro as the left panel shows it: running if the last poll found it.
@@ -384,6 +409,10 @@ pub fn main(req: Request) {
         eprintln!("iosway-agent: couldn't listen on {} (later launches will open their own copy)", sock.display());
     }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
+    let store = ConfigStore::from_env();
+    if let Err(e) = start_endpoint(&store, rt.handle(), ui.clone()) {
+        eprintln!("iosway-agent: couldn't open the endpoint for AI agents ({e}); iosway mcp won't find this app");
+    }
     let mut app = App {
         sh: Shared {
             conns: Conns::default(),
@@ -403,6 +432,7 @@ pub fn main(req: Request) {
         new_session: None,
         quitting: false,
         pending: Vec::new(),
+        agents: Agents::default(),
         events,
         next_win: 1,
         first: Some(req),
@@ -430,6 +460,7 @@ pub fn main(req: Request) {
     }
     #[cfg(unix)]
     let _ = std::fs::remove_file(&sock);
+    app_link::remove_app_file(&store, std::process::id());
     app.sh.rt.shutdown_background();
 }
 
@@ -458,6 +489,11 @@ fn should_ask(prev: &HashSet<MetroKey>, dismissed: &HashSet<MetroKey>, now: &[Fo
     now.iter().filter(|m| !prev.contains(&metro_key(m)) && !dismissed.contains(&metro_key(m))).cloned().collect()
 }
 
+/// should_ask, minus Metros a session already has (an agent's handoff included).
+fn to_ask(prev: &HashSet<MetroKey>, dismissed: &HashSet<MetroKey>, now: &[FoundMetro], connected: &HashSet<MetroKey>) -> Vec<FoundMetro> {
+    should_ask(prev, dismissed, now).into_iter().filter(|m| !connected.contains(&metro_key(m))).collect()
+}
+
 struct App {
     sh: Shared,
     gpu: Option<Gpu>,
@@ -471,8 +507,10 @@ struct App {
     new_session: Option<NewSession>,
     // The main window asks whether to quit.
     quitting: bool,
-    // `iosway view --device` requests on a Mac (its key) whose simulators aren't known yet.
-    pending: Vec<(String, Request)>,
+    // `iosway view --device` and agents' start requests on a Mac whose simulators aren't known yet.
+    pending: Vec<Pending>,
+    // AI agents on the endpoint, and their sessions.
+    agents: Agents,
     events: Receiver<UiEvent>,
     next_win: u32,
     // The launch's own request, until the event loop can open windows.
@@ -693,7 +731,7 @@ impl App {
 
     // Connections no session, New session or waiting request uses any more are closed.
     fn drop_unused_macs(&mut self) {
-        let waiting = self.new_session.iter().filter_map(|n| n.mac.clone()).chain(self.pending.iter().map(|(m, _)| m.clone()));
+        let waiting = self.new_session.iter().filter_map(|n| n.mac.clone()).chain(self.pending.iter().map(|p| p.mac.clone()));
         let used: HashSet<String> = self.sessions.iter().map(|s| s.mac.clone()).chain(waiting).collect();
         self.sh.conns.retain(|k| used.contains(k));
     }
@@ -857,8 +895,14 @@ impl App {
         let Some(i) = ids.iter().position(|x| *x == id) else { return };
         self.release_port(id);
         if let Some(mut s) = self.sessions.remove(id) {
+            // An agent waiting on its run hears now; the run's end finds no session.
+            if let Some(r) = s.agent_run.take() {
+                self.agents.reply(r.agent, Reply { id: r.id, error: Some("The session was stopped in iosway.".into()), ..Default::default() });
+            }
             s.stop(&self.sh);
         }
+        // Its agents keep erroring until they attach to or start another.
+        self.agents.forget_session(id);
         self.popouts.retain(|v| v.session() != Some(id));
         if self.selected == Some(id) {
             self.selected = ids.get(i + 1).or(i.checked_sub(1).and_then(|j| ids.get(j))).copied();
@@ -885,7 +929,7 @@ impl App {
                     let name = home::name(&c.cfg);
                     self.note(format!("Connecting to {name}…"));
                 }
-                self.pending.push((mac, req));
+                self.pending.push(Pending { mac, req, agent: None });
                 self.run_pending();
             }
             None => self.toast_app("No current Mac to open that simulator on. Pair one here.".into(), true),
@@ -893,37 +937,63 @@ impl App {
     }
 
     // Requests whose Mac's simulators are now known (or whose Mac is gone).
+    // An agent's is answered instead of toasted.
     fn run_pending(&mut self) {
-        for (mac, req) in mem::take(&mut self.pending) {
-            let Some(c) = self.sh.conns.get(&mac) else { continue };
+        for Pending { mac, req, agent } in mem::take(&mut self.pending) {
+            let Some(c) = self.sh.conns.get(&mac) else {
+                self.fail(agent, "That Mac isn't open.".into());
+                continue;
+            };
             if c.state == Mac::Refused {
                 let msg = c.lost_msg.clone();
-                self.toast_app(msg, true);
+                self.fail(agent, msg);
                 continue;
             }
             if !c.devices_loaded {
-                self.pending.push((mac, req));
+                self.pending.push(Pending { mac, req, agent });
                 continue;
             }
-            let query = req.device.clone().unwrap_or_default();
-            let Some(d) = c.match_device(&query) else {
-                self.toast_app(format!("No simulator matches \"{query}\"."), true);
-                continue;
-            };
-            match request_target(&self.sessions, &mac, &d.udid) {
-                Target::Select(id) => {
-                    if let Some(s) = self.sessions.get_mut(id) {
-                        s.refresh(&self.sh, req.quality.as_deref());
+            // Only an agent's start has no device: a free one is taken.
+            let udid = match req.device.as_deref() {
+                None => None,
+                Some(q) => match c.match_device(q) {
+                    Some(d) => Some(d.udid),
+                    None => {
+                        self.fail(agent, format!("No simulator matches \"{q}\"."));
+                        continue;
                     }
-                    self.sh.out(Out::Main(MainAction::Select(id)));
-                }
+                },
+            };
+            match udid.as_deref().map_or(Target::Start, |u| request_target(&self.sessions, &mac, u)) {
+                Target::Select(id) => match agent {
+                    Some((a, rid)) => self.reply_attached(a, rid, id),
+                    None => {
+                        if let Some(s) = self.sessions.get_mut(id) {
+                            s.refresh(&self.sh, req.quality.as_deref());
+                        }
+                        self.sh.out(Out::Main(MainAction::Select(id)));
+                    }
+                },
                 Target::Start => {
                     let quality = req.quality.unwrap_or_else(|| "balanced".into());
-                    if let Err(e) = self.start_on(mac, Some(d.udid), quality) {
-                        self.toast_app(e, true);
+                    match self.start_on(mac, udid, quality) {
+                        Ok(id) => {
+                            if let Some((a, rid)) = agent {
+                                self.reply_attached(a, rid, id);
+                            }
+                        }
+                        Err(e) => self.fail(agent, e),
                     }
                 }
             }
+        }
+    }
+
+    // Why a request failed: to the agent that asked, else as a toast.
+    fn fail(&mut self, agent: Option<(AgentId, u64)>, msg: String) {
+        match agent {
+            Some((a, id)) => self.agents.reply(a, Reply { id, error: Some(msg), ..Default::default() }),
+            None => self.toast_app(msg, true),
         }
     }
 
@@ -1069,14 +1139,15 @@ impl App {
     fn on_metros(&mut self, found: Vec<FoundMetro>) {
         self.polling_metros = false;
         self.next_metro = Instant::now() + METRO_POLL;
-        let ask = should_ask(&self.metros_seen, &self.dismissed, &found);
+        let connected: HashSet<MetroKey> = self.sessions.iter().filter_map(|s| s.metro.as_ref()).map(|m| (m.port, m.root.clone())).collect();
+        let ask = to_ask(&self.metros_seen, &self.dismissed, &found, &connected);
         let seen: HashSet<MetroKey> = found.iter().map(metro_key).collect();
         let changed = seen != self.metros_seen;
         self.metros_seen = seen;
         self.dismissed.retain(|k| self.metros_seen.contains(k));
-        self.metro_asks.retain(|m| self.metros_seen.contains(&metro_key(m)));
-        let connected: HashSet<MetroKey> = self.sessions.iter().filter_map(|s| s.metro.as_ref()).map(|m| (m.port, m.root.clone())).collect();
-        self.metro_asks.extend(ask.into_iter().filter(|m| !connected.contains(&metro_key(m))));
+        // A Metro a session got since it was queued (an agent's handoff) isn't asked about.
+        self.metro_asks.retain(|m| self.metros_seen.contains(&metro_key(m)) && !connected.contains(&metro_key(m)));
+        self.metro_asks.extend(ask);
         if changed {
             self.redraw_main();
         }
@@ -1110,47 +1181,52 @@ impl App {
             s.push_output(RunLine::new(Style::Yellow, "! A run is already going; this Metro is used from the next run."));
             return self.redraw_main();
         }
-        self.start_run(id);
+        self.start_run(id, false, false, None);
     }
 
     // `run ios` for session `id` on the runtime, its lines and end coming
-    // back as UiEvent::RunLine and RunDone.
-    fn start_run(&mut self, id: SessionId) {
+    // back as UiEvent::RunLine and RunDone. `for_agent`: the agent and request
+    // the end is answered to, with the run's lines.
+    fn start_run(&mut self, id: SessionId, rebuild: bool, relaunch: bool, for_agent: Option<(AgentId, u64)>) {
         let Some(s) = self.sessions.get_mut(id) else { return };
         let Some(root) = s.metro.as_ref().map(|m| m.root.clone()) else { return };
         s.running = true;
-        let (mac, opts) = run_options(s);
+        s.agent_run = for_agent.map(|(agent, id)| AgentRun { agent, id, lines: Vec::new() });
+        let (mac, opts) = run_options(s, rebuild, relaunch);
         let ui = self.sh.ui.clone();
         self.sh.rt.spawn(async move {
             let lines = ui.clone();
             let mut sink = move |line: RunLine| lines.send(UiEvent::RunLine { session: id, line });
             let store = ConfigStore::from_env();
-            let result = match run_ios(&store, Some(&mac), &root, opts, &platform::AppHelpers, &mut sink).await {
-                Ok(Some(o)) => Ok(o.mac_port),
-                Ok(None) => Err("Lost the connection to the Mac.".to_string()),
-                Err(e) => {
-                    sink(RunLine::new(Style::Red, format!("✗ {e}")));
-                    for t in e.tail() {
-                        sink(RunLine::new(Style::Dim, t));
-                    }
-                    Err(e.to_string())
+            let result = run_ios(&store, Some(&mac), &root, opts, &platform::AppHelpers, &mut sink).await;
+            if let Err(e) = &result {
+                sink(RunLine::new(Style::Red, format!("✗ {e}")));
+                for t in e.tail() {
+                    sink(RunLine::new(Style::Dim, t));
                 }
-            };
-            ui.send(UiEvent::RunDone { session: id, result });
+            }
+            ui.send(UiEvent::RunDone { session: id, run: app_link::run_reply(&result) });
         });
         self.redraw_main();
     }
 
-    fn on_run_done(&mut self, id: SessionId, result: Result<Option<u16>, String>) {
+    fn on_run_done(&mut self, id: SessionId, run: app_link::RunReply) {
         let Some(s) = self.sessions.get_mut(id) else { return };
         s.running = false;
-        match result {
-            Ok(mac_port) => {
-                if let Some(m) = s.metro.as_mut() {
-                    m.mac_port = mac_port;
-                }
+        // A failed run without a port leaves the last one shown (the tunnel keeps it).
+        if run.ok || run.mac_port.is_some() {
+            if let Some(m) = s.metro.as_mut() {
+                m.mac_port = run.mac_port;
             }
-            Err(e) => s.toast(e, true),
+        }
+        if !run.ok {
+            let why = if run.lost { Some("Lost the connection to the Mac.".to_string()) } else { run.error.clone() };
+            if let Some(why) = why {
+                s.toast(why, true);
+            }
+        }
+        if let Some(r) = s.agent_run.take() {
+            self.agents.reply(r.agent, Reply { id: r.id, run: Some(app_link::RunReply { lines: r.lines, ..run }), ..Default::default() });
         }
         self.redraw_main();
     }
@@ -1212,7 +1288,11 @@ impl App {
             ns.home.note = Some(msg.to_string());
             self.redraw_main();
         }
-        self.pending.retain(|(m, _)| m != key);
+        let (lost, keep): (Vec<Pending>, Vec<Pending>) = mem::take(&mut self.pending).into_iter().partition(|p| p.mac == key);
+        self.pending = keep;
+        for p in lost.into_iter().filter(|p| p.agent.is_some()) {
+            self.fail(p.agent, msg.to_string());
+        }
     }
 
     fn on_event(&mut self, ev: UiEvent) {
@@ -1234,7 +1314,7 @@ impl App {
                     }
                     Err(e) => {
                         let msg = format!("Couldn't list simulators: {e}");
-                        if self.pending.iter().any(|(m, _)| *m == mac) {
+                        if self.pending.iter().any(|p| p.mac == mac && p.agent.is_none()) {
                             self.toast_app(msg.clone(), true);
                         }
                         self.mac_lost_views(&mac, &msg);
@@ -1307,7 +1387,8 @@ impl App {
                     }
                 }
             }
-            UiEvent::RunDone { session, result } => self.on_run_done(session, result),
+            UiEvent::RunDone { session, run } => self.on_run_done(session, run),
+            UiEvent::Agent(ev) => self.on_agent(ev),
             UiEvent::Request(req) => self.on_request(req),
         }
     }
@@ -1336,6 +1417,97 @@ impl App {
                 }
                 self.mac_lost_views(key, &msg);
             }
+        }
+    }
+
+    // ---- AI agents --------------------------------------------------------------------
+
+    // A session as agents see it.
+    fn info(&self, s: &Session) -> SessionInfo {
+        let mac = self.sh.conns.get(&s.mac).map_or_else(|| s.mac.clone(), |c| home::name(&c.cfg));
+        agents::session_info(s, &mac, self.agents.names_on(s.id))
+    }
+
+    fn infos(&self) -> Vec<SessionInfo> {
+        self.sessions.iter().map(|s| self.info(s)).collect()
+    }
+
+    // Agents on a session show in the main window's rows and tab, and over its picture.
+    fn redraw_session(&self, id: SessionId) {
+        self.redraw_main();
+        if let Some(s) = self.sessions.get(id) {
+            s.redraw();
+        }
+    }
+
+    // Agent `agent` is on session `id` now; request `rid` gets the session.
+    fn reply_attached(&mut self, agent: AgentId, rid: u64, id: SessionId) {
+        self.agents.attach(agent, id);
+        let info = self.sessions.get(id).map(|s| self.info(s));
+        self.agents.reply(agent, Reply { id: rid, session: info, ..Default::default() });
+        self.redraw_session(id);
+    }
+
+    fn on_agent(&mut self, ev: ServerEvent) {
+        match ev {
+            ServerEvent::Joined { agent, client, tx } => self.agents.join(agent, client, tx),
+            ServerEvent::Left { agent } => {
+                if let Some(id) = self.agents.leave(agent) {
+                    self.redraw_session(id);
+                }
+            }
+            // Only Action comes without an id, and it gets no reply.
+            ServerEvent::Message { agent, id, msg } => self.on_agent_msg(agent, id.unwrap_or_default(), msg),
+        }
+    }
+
+    fn on_agent_msg(&mut self, agent: AgentId, rid: u64, msg: ToApp) {
+        let reply = |error: &str| Reply { id: rid, error: Some(error.into()), ..Default::default() };
+        match msg {
+            ToApp::Hello { .. } => {}
+            ToApp::List => self.agents.reply(agent, Reply { id: rid, sessions: Some(self.infos()), ..Default::default() }),
+            ToApp::Attach { session } => {
+                if self.sessions.get(SessionId(session)).is_some() {
+                    self.agents.attach(agent, SessionId(session));
+                    self.redraw_session(SessionId(session));
+                }
+                self.agents.reply(agent, agents::attach_reply(rid, self.infos(), session));
+            }
+            ToApp::Start { mac, device } => {
+                let mac = match mac {
+                    None => self.current_mac().ok_or_else(|| self.sh.config_error.clone().unwrap_or_else(|| "No current Mac. Pair one in iosway first.".into())),
+                    Some(q) => ConfigStore::from_env().find_mac(&q).map(|cfg| self.sh.conns.open(self.sh.rt.handle(), cfg, &self.sh.ui).key.clone()).map_err(|e| e.to_string()),
+                };
+                match mac {
+                    Ok(mac) => {
+                        self.pending.push(Pending { mac, req: Request { device, ..Default::default() }, agent: Some((agent, rid)) });
+                        self.run_pending();
+                    }
+                    Err(e) => self.agents.reply(agent, reply(&e)),
+                }
+            }
+            ToApp::Metro { session, port, root } => {
+                if let Some(s) = self.sessions.get_mut(SessionId(session)) {
+                    if agents::metro_for_agent(s, port, root) {
+                        self.redraw_main();
+                    }
+                }
+                self.agents.reply(agent, agents::attach_reply(rid, self.infos(), session));
+            }
+            ToApp::Run { session, rebuild, relaunch } => match self.sessions.get(SessionId(session)) {
+                None => self.agents.reply(agent, agents::attach_reply(rid, self.infos(), session)),
+                Some(s) if s.running => self.agents.reply(agent, reply(agents::BUSY)),
+                Some(s) if s.metro.is_none() => self.agents.reply(agent, reply(agents::NO_PROJECT)),
+                Some(_) => self.start_run(SessionId(session), rebuild, relaunch, Some((agent, rid))),
+            },
+            ToApp::Action { session, x: Some(x), y: Some(y), .. } => {
+                if let Some(s) = self.sessions.get_mut(SessionId(session)) {
+                    s.tap = Some((x, y, Instant::now()));
+                    // Only windows showing it redraw.
+                    s.redraw();
+                }
+            }
+            ToApp::Action { .. } => {}
         }
     }
 
@@ -1481,9 +1653,41 @@ mod tests {
     fn run_options_use_the_sessions_simulator_and_metro_port() {
         let mut sessions = Sessions::default();
         let id = session_with(&mut sessions, MAC_B, "UDID-2", Some(metro(8082, "/p/app")));
-        let (mac, o) = run_options(sessions.get(id).unwrap());
+        let (mac, o) = run_options(sessions.get(id).unwrap(), false, false);
         assert_eq!(mac, MAC_B);
         assert_eq!(o, IosOptions { device: Some("UDID-2".into()), metro_port: 8082, ..Default::default() });
+        // An agent's rebuild, and its relaunch (no sync).
+        let (_, o) = run_options(sessions.get(id).unwrap(), true, true);
+        assert_eq!(o, IosOptions { device: Some("UDID-2".into()), metro_port: 8082, rebuild: true, skip_sync: true, ..Default::default() });
+    }
+
+    #[test]
+    fn a_session_metro_is_never_asked_about() {
+        let m = FoundMetro { port: 8081, root: PathBuf::from("/p/app") };
+        let none = HashSet::new();
+        // New and not dismissed, but a session has it (an agent handed it over): not asked.
+        assert!(to_ask(&none, &none, std::slice::from_ref(&m), &HashSet::from([metro_key(&m)])).is_empty());
+        assert_eq!(to_ask(&none, &none, std::slice::from_ref(&m), &none), vec![m]);
+    }
+
+    #[test]
+    fn endpoint_accepts_the_token_in_app_json() {
+        let dir = std::env::temp_dir().join(format!("iosway-agent-endpoint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = ConfigStore::at(&dir);
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let (tx, rx) = channel();
+        let f = start_endpoint(&store, rt.handle(), UiSink::new(tx, Arc::new(|| {}))).unwrap();
+        assert_eq!(iosway_core::app_link::read_app_file(&store), Some(f));
+        let link = rt.block_on(iosway_core::app_link::AppLink::connect(&store, "x", |_| true));
+        assert!(link.is_some());
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            UiEvent::Agent(ServerEvent::Joined { client, .. }) => assert_eq!(client, "x"),
+            ev => panic!("{ev:?}"),
+        }
+        drop(link);
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

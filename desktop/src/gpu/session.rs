@@ -22,6 +22,7 @@ use crate::core::ui::UiEvent;
 use crate::core::video::{Stats, Toast, VideoCmd, VideoEvent};
 use crate::core::SessionId;
 
+use super::agents::AgentRun;
 use super::conn::MacConn;
 use super::platform;
 use super::video::{self, Latest, Watchers};
@@ -56,6 +57,10 @@ pub struct Session {
     pub output: VecDeque<RunLine>,
     // A run (gpu/mod.rs start_run) is going.
     pub running: bool,
+    // That run is an agent's: it gets the run's lines and end.
+    pub agent_run: Option<AgentRun>,
+    // Where an agent last acted (points) and when, for the tap dot.
+    pub tap: Option<(f64, f64, Instant)>,
     quality: String,
     // The stream's generation: events and frames of an older stream are dropped.
     pub gen: u64,
@@ -123,6 +128,8 @@ impl Session {
             metro: None,
             output: VecDeque::new(),
             running: false,
+            agent_run: None,
+            tap: None,
             quality,
             gen: 0,
             video_tx: std::sync::mpsc::channel().0,
@@ -176,6 +183,12 @@ impl Session {
     }
 
     pub fn push_output(&mut self, line: RunLine) {
+        if let Some(r) = self.agent_run.as_mut() {
+            if r.lines.len() >= OUTPUT_LINES {
+                r.lines.remove(0);
+            }
+            r.lines.push(line.clone());
+        }
         if self.output.len() >= OUTPUT_LINES {
             self.output.pop_front();
         }
@@ -199,7 +212,7 @@ impl Session {
         self.watchers.lock().unwrap().retain(|x| x.id() != w.id());
     }
 
-    fn redraw(&self) {
+    pub fn redraw(&self) {
         video::redraw(&self.watchers);
     }
 
