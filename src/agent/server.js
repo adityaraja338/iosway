@@ -344,8 +344,10 @@ async function streamLogs(req, res, query) {
 
 // ---- live screen ---------------------------------------------------------
 
-async function streamScreen(req, res, query) {
+async function streamScreen(req, res, query, client) {
   const dev = await sim.resolveDevice(query.get('device'));
+  const other = live.inUseBy(dev.udid, client.id);
+  if (other) throw new HttpError(409, `${dev.name} is in use by ${other}.`);
   if (dev.state !== 'Booted') await sim.boot(dev.udid);
   const fps = Math.min(30, Math.max(1, Number(query.get('fps')) || 30));
   const boundary = 'ioswayframe';
@@ -445,7 +447,14 @@ export async function startAgent({ port } = {}) {
       switch (route) {
         case 'GET /info': return sendJson(res, 200, await info(req, client, agentId));
         case 'GET /doctor': return sendJson(res, 200, { checks: (await runChecks({ scope: 'doctor' })).map(publicResult) });
-        case 'GET /devices': return sendJson(res, 200, { devices: await sim.listDevices({ all: url.searchParams.has('all') }) });
+        case 'GET /devices': {
+          const devices = await sim.listDevices({ all: url.searchParams.has('all') });
+          for (const d of devices) {
+            const by = live.inUseBy(d.udid, client.id);
+            if (by) d.inUseBy = by;
+          }
+          return sendJson(res, 200, { devices });
+        }
         case 'GET /probe': {
           const target = url.searchParams.get('url') || '';
           if (!/^https?:\/\//.test(target)) throw new HttpError(400, 'Only http(s) URLs can be probed');
@@ -499,7 +508,7 @@ export async function startAgent({ port } = {}) {
           return res.end(mp4);
         }
         case 'GET /logs': return await streamLogs(req, res, url.searchParams);
-        case 'GET /stream': return await streamScreen(req, res, url.searchParams);
+        case 'GET /stream': return await streamScreen(req, res, url.searchParams, client);
         case 'GET /screen': return sendJson(res, 200, await screenStatus(url.searchParams));
         case 'GET /tunnel/ports': return sendJson(res, 200, tunnel.portsFor(client.id));
         case 'POST /input': {
@@ -579,7 +588,7 @@ export async function startAgent({ port } = {}) {
       if (url.pathname === '/session') return clients.addSession(ws, client, { protocol, via });
       if (url.pathname === '/tunnel') return tunnel.attachControl(ws, client, { protocol });
       heartbeat(ws); // a silent drop closes the viewer, which lifts a finger still held down
-      live.attachViewer(ws, { device: url.searchParams.get('device'), quality: url.searchParams.get('quality') })
+      live.attachViewer(ws, { device: url.searchParams.get('device'), quality: url.searchParams.get('quality'), client })
         .catch((err) => { try { ws.close(1011, err.message.slice(0, 120)); } catch { /* ignore */ } });
     });
   });

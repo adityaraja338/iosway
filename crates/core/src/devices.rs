@@ -25,6 +25,7 @@ mod tests {
             state: "Shutdown".into(),
             runtime: "iOS 18.2".into(),
             rank: 0,
+            in_use_by: None,
         }
     }
 

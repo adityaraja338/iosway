@@ -101,8 +101,8 @@ test('an own token works, and another PC\'s token is refused', async () => {
 });
 
 // A /live window for a PC: resolves with its first message (or the refusal) and how it closed.
-function liveView(cfg) {
-  const ws = new WebSocket(`ws://127.0.0.1:${agent.port}/live`, { headers: pcHeaders(cfg, '5') });
+function liveView(cfg, device = '') {
+  const ws = new WebSocket(`ws://127.0.0.1:${agent.port}/live?device=${encodeURIComponent(device)}`, { headers: pcHeaders(cfg, '5') });
   const closed = new Promise((resolve) => ws.on('close', (code) => resolve(code)));
   const first = new Promise((resolve) => {
     ws.once('message', (m) => resolve(JSON.parse(m.toString())));
@@ -132,8 +132,9 @@ test('two paired PCs hold /session and /live at once; neither is closed', async 
   const sa = await session(a);
   const sb = await session(b);
   assert.ok(sa.hello && sb.hello, 'both sessions are let in');
-  // Both open a window: neither is refused (the fake idb then fails the video with 1011).
-  const [la, lb] = [liveView(a), liveView(b)];
+  // Both open a window, each on its own simulator (one PC per simulator): neither
+  // is refused (the fake idb then fails the video with 1011).
+  const [la, lb] = [liveView(a, 'iPhone 17 Pro'), liveView(b, 'iPhone 16')];
   assert.equal((await la.first).t, 'status');
   assert.equal((await lb.first).t, 'status');
   assert.notEqual(await la.closed, 4003);

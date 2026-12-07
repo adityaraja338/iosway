@@ -12,6 +12,8 @@ pub struct MenuItem {
     pub runtime: String,
     // " · running", " · open in another window", or "".
     pub note: &'static str,
+    /// Another PC watches it (`inUseBy`): shown, not clickable.
+    pub in_use_by: Option<String>,
 }
 
 fn c(c: Rgb) -> Color32 {

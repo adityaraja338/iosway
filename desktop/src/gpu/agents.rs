@@ -138,7 +138,7 @@ mod tests {
     }
 
     fn session(metro: Option<Metro>) -> Session {
-        let d = Device { udid: "UDID-1".into(), name: "iPhone 17".into(), state: "Booted".into(), runtime: "iOS 26.0".into(), rank: 0 };
+        let d = Device { udid: "UDID-1".into(), name: "iPhone 17".into(), state: "Booted".into(), runtime: "iOS 26.0".into(), rank: 0, in_use_by: None };
         let mut s = Session::new(S1, "mac-a".into(), &d, "balanced".into());
         s.metro = metro;
         s

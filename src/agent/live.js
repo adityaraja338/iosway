@@ -671,15 +671,38 @@ function shutDownIfOurs(dev) {
     .catch((err) => log(`could not shut down ${dev.name}: ${err.message}`));
 }
 
-export async function attachViewer(ws, { device, quality }) {
+// One PC per simulator: the name of the other PC whose /live viewers (paused ones
+// too: a background tab) hold this simulator, or null. clientId's own don't count.
+export function inUseBy(udid, clientId) {
+  for (const v of sessions.get(udid)?.viewers || []) {
+    if (v.client && v.client.id !== clientId) return v.client.name;
+  }
+  return null;
+}
+
+// A close reason fits in a control frame (123 bytes); cut by bytes, not characters.
+function closeReason(text) {
+  let s = text;
+  while (Buffer.byteLength(s) > 120) s = s.slice(0, -1);
+  return s;
+}
+
+// client: the PC ({ id, name }) this viewer belongs to.
+export async function attachViewer(ws, { device, quality, client = null }) {
   const dev = await sim.resolveDevice(device);
+  const other = client && inUseBy(dev.udid, client.id);
+  if (other) {
+    log(`refused ${client.name} on ${dev.name}: ${other} is watching it`);
+    ws.close(4010, closeReason(`${dev.name} is in use by ${other}.`));
+    return;
+  }
   let session = sessions.get(dev.udid);
   if (!session) {
     session = new LiveSession(dev.udid, dev.name);
     sessions.set(dev.udid, session);
   }
   clearTimeout(session.idleTimer);
-  const viewer = { ws, needsKey: true, gesture: null };
+  const viewer = { ws, client, needsKey: true, gesture: null };
   session.viewers.add(viewer);
   log(`viewer joined ${dev.name} (${session.viewers.size} watching)`);
 

@@ -61,6 +61,7 @@ mod tests {
             state: state.into(),
             runtime: runtime.into(),
             rank: 0,
+            in_use_by: None,
         }
     }
 

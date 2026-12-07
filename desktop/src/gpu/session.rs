@@ -109,6 +109,7 @@ pub fn visibility_msg(was: bool, now: bool) -> Option<Value> {
 
 /// A new session's simulator: a booted one, else the first iPhone, else the first.
 pub fn default_device<'a>(free: &[&'a Device]) -> Option<&'a Device> {
+    let free: Vec<&Device> = free.iter().copied().filter(|d| d.in_use_by.is_none()).collect();
     free.iter().find(|d| d.state == "Booted").or_else(|| free.iter().find(|d| d.name.starts_with("iPhone"))).or(free.first()).copied()
 }
 
@@ -419,6 +420,14 @@ impl Session {
                 if code == 4003 {
                     return Some(reason);
                 }
+                // Another PC watches this simulator (one PC per simulator): final, no
+                // retry and no fallback view; the host's reason says who.
+                if code == 4010 {
+                    let why = if reason.is_empty() { format!("{} is in use by another computer.", self.name) } else { reason };
+                    self.set_status(why.clone(), Dot::Err);
+                    self.set_placeholder(why);
+                    return None;
+                }
                 if code == 4000 || !self.online(sh) {
                     self.set_status("Mac disconnected · reconnecting…", Dot::Err);
                     self.live_retry = Some(Instant::now() + Duration::from_millis(2000));
@@ -537,16 +546,17 @@ impl Session {
         });
     }
 
-    /// Asks the Mac to shut this simulator down now (Stop in the app). The session
-    /// is gone by the reply, so a failure is the app's toast.
-    pub fn shut_down_simulator(&self, sh: &Shared) {
-        let Some((client, cfg)) = self.http(sh) else { return };
+    /// Asks the Mac to shut this simulator down now (Stop, a pop-out's Close the
+    /// session, Quit). The session is gone by the reply, so a failure is the app's
+    /// toast. The task, so quitting can wait for the call to go out.
+    pub fn shut_down_simulator(&self, sh: &Shared) -> Option<tokio::task::JoinHandle<()>> {
+        let (client, cfg) = self.http(sh)?;
         let (ui, name, udid) = (sh.ui.clone(), self.name.clone(), self.udid.clone());
-        sh.rt.spawn(async move {
+        Some(sh.rt.spawn(async move {
             if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": "shutdown", "device": udid })).await {
                 ui.toast(None, format!("Couldn't shut down {name}: {e}"), true);
             }
-        });
+        }))
     }
 
     pub fn screenshot(&mut self, sh: &Shared) {
@@ -733,7 +743,36 @@ mod tests {
     }
 
     fn dev(udid: &str, name: &str, state: &str) -> Device {
-        Device { udid: udid.into(), name: name.into(), state: state.into(), runtime: "iOS 26.0".into(), rank: 0 }
+        Device { udid: udid.into(), name: name.into(), state: state.into(), runtime: "iOS 26.0".into(), rank: 0, in_use_by: None }
+    }
+
+    fn shared() -> Shared {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        Shared {
+            conns: Default::default(),
+            macs: None,
+            config_error: None,
+            rt: tokio::runtime::Builder::new_current_thread().build().unwrap(),
+            ui: crate::core::ui::UiSink::new(tx, Arc::new(|| {})),
+            next_gen: Default::default(),
+            outbox: Default::default(),
+            saves: Default::default(),
+        }
+    }
+
+    #[test]
+    fn live_closed_4010_shows_the_reason_and_stays_put() {
+        let sh = shared();
+        let mut s = Session::new(SessionId(1), "mac-a".into(), &dev("X", "iPhone 17", "Booted"), "balanced".into());
+        s.mode = Mode::Live;
+        let reason = "iPhone 17 is in use by Aadi-PC.".to_string();
+        assert_eq!(s.on_live(&sh, LiveEvent::Closed { code: 4010, reason: reason.clone() }), None);
+        assert_eq!(s.status, reason);
+        assert_eq!(s.placeholder.as_deref(), Some(reason.as_str()));
+        // Final: no retry, no fallback view.
+        assert!(s.live_retry.is_none());
+        assert_eq!(s.mode, Mode::Live);
+        assert!(s.fallback.is_none());
     }
 
     #[test]
@@ -751,6 +790,9 @@ mod tests {
         assert_eq!(default_device(&[&pad, &phone]).unwrap().udid, "2");
         assert_eq!(default_device(&[&pad]).unwrap().udid, "1");
         assert!(default_device(&[]).is_none());
+        // Another PC's simulator is never the default.
+        let taken = Device { in_use_by: Some("Aadi-PC".into()), ..dev("4", "iPhone 17 Pro", "Booted") };
+        assert_eq!(default_device(&[&taken, &pad, &phone]).unwrap().udid, "2");
     }
 
     #[test]

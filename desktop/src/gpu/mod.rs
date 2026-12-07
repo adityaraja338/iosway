@@ -468,6 +468,13 @@ pub fn main(req: Request) {
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("iosway-agent: {e}");
     }
+    // Quitting, however the event loop ended, shuts down every simulator this app
+    // has a session on, whoever booted it; the calls get about 3 s in all to go out.
+    let shutdowns: Vec<_> = app.sessions.iter().filter_map(|s| s.shut_down_simulator(&app.sh)).collect();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    for task in shutdowns {
+        let _ = app.sh.rt.block_on(tokio::time::timeout_at(deadline, task));
+    }
     for s in app.sessions.iter_mut() {
         s.stop(&app.sh);
     }
@@ -700,7 +707,7 @@ impl App {
             Pick {
                 mac: home::name(&c.cfg),
                 default: default_device(&free).map(|d| d.udid.clone()),
-                items: free.iter().map(|d| MenuItem { udid: d.udid.clone(), name: d.name.clone(), runtime: d.runtime.clone(), note: if d.state == "Booted" { " · running" } else { "" } }).collect(),
+                items: free.iter().map(|d| MenuItem { udid: d.udid.clone(), name: d.name.clone(), runtime: d.runtime.clone(), note: if d.state == "Booted" { " · running" } else { "" }, in_use_by: d.in_use_by.clone() }).collect(),
             }
         });
         (rows, pick)
@@ -885,7 +892,7 @@ impl App {
             s.unwatch(&v.window);
         }
         match id.filter(|_| stop) {
-            Some(id) => self.stop_session(id),
+            Some(id) => self.stop_and_shut_down(id),
             None => self.sync_visibility(),
         }
     }
@@ -904,6 +911,7 @@ impl App {
         let free = free_devices(&c.devices, &self.sessions, &mac);
         let device = match &device {
             Some(q) => match c.match_device(q) {
+                Some(d) if d.in_use_by.is_some() => return Err(format!("{} is in use by {}.", d.name, d.in_use_by.as_deref().unwrap_or_default())),
                 Some(d) if free.iter().any(|f| f.udid == d.udid) => d,
                 Some(d) => return Err(format!("{} is already open in another session.", d.name)),
                 None => return Err(format!("No simulator matches \"{q}\".")),
@@ -921,12 +929,12 @@ impl App {
         Ok(id)
     }
 
-    /// Stop in the main window, answered: the session stops and its simulator
-    /// shuts down now, unless another session here shows it. Other ways a
-    /// session ends leave the simulator to the host's idle shutdown.
+    /// Stop in the main window, or a pop-out's Close the session, answered: the
+    /// session stops and its simulator shuts down now, unless another session
+    /// here shows it. Quitting shuts them all down (in main()).
     fn stop_and_shut_down(&mut self, id: SessionId) {
         if let Some(s) = self.sessions.get(id).filter(|s| !sim_still_used(&self.sessions, &s.mac, &s.udid, id)) {
-            s.shut_down_simulator(&self.sh);
+            let _ = s.shut_down_simulator(&self.sh);
         }
         self.stop_session(id);
     }
@@ -1695,7 +1703,7 @@ mod tests {
 
     #[test]
     fn request_target_selects_an_open_simulator_on_that_mac_only() {
-        let d = crate::core::net::Device { udid: "X".into(), name: "iPhone 17".into(), state: "Booted".into(), runtime: "iOS 26.0".into(), rank: 0 };
+        let d = crate::core::net::Device { udid: "X".into(), name: "iPhone 17".into(), state: "Booted".into(), runtime: "iOS 26.0".into(), rank: 0, in_use_by: None };
         let mut sessions = Sessions::default();
         let id = sessions.next_id();
         sessions.add(Session::new(id, "mac-a".into(), &d, "balanced".into()));
@@ -1708,7 +1716,7 @@ mod tests {
     const MAC_B: &str = "mac-b";
 
     fn session_with(sessions: &mut Sessions, mac: &str, udid: &str, metro: Option<Metro>) -> SessionId {
-        let d = crate::core::net::Device { udid: udid.into(), name: "iPhone 17".into(), state: "Booted".into(), runtime: "iOS 26.0".into(), rank: 0 };
+        let d = crate::core::net::Device { udid: udid.into(), name: "iPhone 17".into(), state: "Booted".into(), runtime: "iOS 26.0".into(), rank: 0, in_use_by: None };
         let id = sessions.next_id();
         let mut s = Session::new(id, mac.into(), &d, "balanced".into());
         s.metro = metro;

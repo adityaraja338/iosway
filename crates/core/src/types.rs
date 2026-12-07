@@ -20,6 +20,9 @@ pub struct Device {
     /// Newer runtimes rank higher; the agent sorts by it. Missing from old agents.
     #[serde(default)]
     pub rank: i64,
+    /// The other PC watching this simulator (one PC per simulator); only in `GET /devices`.
+    #[serde(default, rename = "inUseBy", skip_serializing_if = "Option::is_none")]
+    pub in_use_by: Option<String>,
 }
 
 /// `GET /devices` → `{ devices }`.

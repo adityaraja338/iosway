@@ -19,7 +19,8 @@ The dev server's own output stays in its terminal. What iosway does for a sessio
 The app holds sessions. A session is one paired Mac and one of its simulators. You can have several at once, on the same Mac or on different Macs.
 
 - **The left panel** lists the sessions: the Mac, the simulator, the project and its Metro (`No Metro`, `Metro :8081 → Mac :18081`, or `Metro stopped`). The selected one has **Stop** and **Pop out**. **New session** is at the bottom. A session an AI agent uses has an **AI** badge (see [AI agents](ai-agents.md)).
-- **Stop** asks "Stop <simulator>?" first. Then the session ends and its simulator shuts down on the Mac, unless another session shows the same simulator. Ending a session any other way (Close the session on a pop-out, or Quit) leaves the simulator to the Mac, which shuts down one it booted itself after 30 seconds unused.
+- **Stop** asks "Stop <simulator>?" first. Then the session ends and its simulator shuts down on the Mac, unless another session shows the same simulator. **Close the session** on a pop-out does the same (its own question already asked), and **Quit** shuts down every simulator the app has a session on, whoever booted it.
+- **One PC per simulator.** While one computer shows a simulator, another computer can't open it: New session shows it greyed out as "in use by <computer>", and a session that tries anyway shows "<simulator> is in use by <computer>." It becomes free once the first computer's sessions on it end. Your own tab and pop-out of the same simulator are fine.
 - **The tabs** across the top switch sessions. A tab is named after its simulator, plus the Mac when two sessions use simulators with the same name. Switching is instant: a session in a background tab keeps its connection and its last picture, and the Mac stops sending it video until you come back.
 - **The output panel** at the bottom shows the selected session's run: sync, build, launch, and errors.
 - **Pop out** moves a session into its own window, sized to the phone. Its tab stays, and both control the same simulator. Closing a pop-out asks: **Back to the app** (the session keeps running in its tab), **Close the session**, or **Cancel**.
@@ -57,7 +58,7 @@ iosway never starts, stops or restarts a dev server you started.
 
 ## Closing the app
 
-Closing the main window asks **Quit iosway?**, with how many sessions end. Quit stops every session (a recording in progress is saved first), closes the pop-outs and removes the sessions' Metro ports from the tunnel; Cancel keeps everything.
+Closing the main window asks **Quit iosway?**, with how many sessions end and that their simulators shut down. Quit shuts those simulators down on their Macs (it waits up to about 3 seconds for the Macs to hear it), stops every session (a recording in progress is saved first), closes the pop-outs and removes the sessions' Metro ports from the tunnel; Cancel keeps everything.
 
 The first iOS run does a full native build and can take several minutes on a base Mac mini. Later runs skip the build unless native code changed (see [Sync and builds](sync.md)).
 

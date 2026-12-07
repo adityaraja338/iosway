@@ -273,8 +273,12 @@ pub fn pick_simulator(ctx: &Context, mac: &str, items: &[MenuItem], default: Opt
         ui.add_space(10.0);
         egui::ScrollArea::vertical().max_height(max).show(ui, |ui| {
             for it in items {
-                let b = Button::new(format!("{}{}", it.name, it.note)).right_text(RichText::new(&it.runtime).small().weak()).min_size(vec2(ui.available_width(), 30.0)).corner_radius(8);
-                if ui.add(outlined(b, default == Some(it.udid.as_str()), ui)).clicked() {
+                let label = match &it.in_use_by {
+                    Some(pc) => format!("{} · in use by {pc}", it.name),
+                    None => format!("{}{}", it.name, it.note),
+                };
+                let b = Button::new(label).right_text(RichText::new(&it.runtime).small().weak()).min_size(vec2(ui.available_width(), 30.0)).corner_radius(8);
+                if ui.add_enabled(it.in_use_by.is_none(), outlined(b, default == Some(it.udid.as_str()), ui)).clicked() {
                     picked = Some(SimPick::Start(it.udid.clone()));
                 }
             }
@@ -339,9 +343,9 @@ pub fn popout_close(ctx: &Context, sim: &str) -> Option<PopOutClose> {
     dialog(ctx, "popout-close", &format!("Close {sim}?"), "The session can keep running in the app.", &["Back to the app", "Close the session", "Cancel"], 2).map(|i| answers[i])
 }
 
-/// "Quit iosway?" "<n> sessions end." [Quit] [Cancel]; Escape cancels.
+/// "Quit iosway?" "<n> sessions end and their simulators shut down." [Quit] [Cancel]; Escape cancels.
 pub fn quit_question(ctx: &Context, sessions: usize) -> Option<bool> {
-    let detail = if sessions == 1 { "1 session ends.".to_string() } else { format!("{sessions} sessions end.") };
+    let detail = if sessions == 1 { "1 session ends and its simulator shuts down.".to_string() } else { format!("{sessions} sessions end and their simulators shut down.") };
     dialog(ctx, "quit", "Quit iosway?", &detail, &["Quit", "Cancel"], 1).map(|i| i == 0)
 }
 
@@ -543,7 +547,9 @@ mod tests {
     #[test]
     fn quit_question_answers() {
         let f = |ctx: &Context| quit_question(ctx, 2);
-        assert!(texts(&shown(&Context::default(), &mut { f })).iter().any(|t| t == "2 sessions end."));
+        assert!(texts(&shown(&Context::default(), &mut { f })).iter().any(|t| t == "2 sessions end and their simulators shut down."));
+        let one = |ctx: &Context| quit_question(ctx, 1);
+        assert!(texts(&shown(&Context::default(), &mut { one })).iter().any(|t| t == "1 session ends and its simulator shuts down."));
         assert_eq!(click("Quit", f), Some(true));
         assert_eq!(click("Cancel", f), Some(false));
         assert_eq!(press(Key::Escape, f), Some(false));
@@ -578,13 +584,25 @@ mod tests {
     fn pick_simulator_starts_the_clicked_one() {
         let items: Vec<MenuItem> = [("UDID-1", "iPhone 17"), ("UDID-2", "iPad Air")]
             .into_iter()
-            .map(|(u, n)| MenuItem { udid: u.into(), name: n.into(), runtime: "iOS 26.0".into(), note: "" })
+            .map(|(u, n)| MenuItem { udid: u.into(), name: n.into(), runtime: "iOS 26.0".into(), note: "", in_use_by: None })
             .collect();
         let f = |ctx: &Context| pick_simulator(ctx, "Mac mini", &items, Some("UDID-1"));
         assert_eq!(click("iPad Air", f), Some(SimPick::Start("UDID-2".into())));
         assert_eq!(press(Key::Enter, f), Some(SimPick::Start("UDID-1".into())));
         assert_eq!(click("Back", f), Some(SimPick::Back));
         assert_eq!(press(Key::Escape, f), Some(SimPick::Cancel));
+    }
+
+    #[test]
+    fn pick_simulator_greys_one_another_pc_uses() {
+        let items = vec![
+            MenuItem { udid: "UDID-1".into(), name: "iPhone 17".into(), runtime: "iOS 26.0".into(), note: "", in_use_by: Some("Aadi-PC".into()) },
+            MenuItem { udid: "UDID-2".into(), name: "iPad Air".into(), runtime: "iOS 26.0".into(), note: "", in_use_by: None },
+        ];
+        let f = |ctx: &Context| pick_simulator(ctx, "Mac mini", &items, Some("UDID-2"));
+        assert!(texts(&shown(&Context::default(), &mut { f })).iter().any(|t| t == "iPhone 17 · in use by Aadi-PC"));
+        assert_eq!(click("iPhone 17 · in use by Aadi-PC", f), None);
+        assert_eq!(click("iPad Air", f), Some(SimPick::Start("UDID-2".into())));
     }
 
     #[test]
