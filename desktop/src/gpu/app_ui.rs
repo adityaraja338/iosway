@@ -153,7 +153,7 @@ pub fn main_ui(ctx: &Context, rows: &[SessionRow], selected: Option<SessionId>, 
                     }
                     if here {
                         // Framed, so they read as buttons under the row.
-                        let framed = |text: &'static str, ui: &Ui| Button::new(text).min_size(vec2(80.0, 26.0)).corner_radius(13).fill(ui.visuals().widgets.inactive.bg_fill).stroke(ui.visuals().widgets.inactive.bg_stroke);
+                        let framed = |text: &'static str, ui: &Ui| Button::new(text).min_size(vec2(80.0, 26.0)).corner_radius(13).fill(ui.visuals().widgets.inactive.bg_fill).stroke(Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color));
                         ui.horizontal(|ui| {
                             if ui.add(framed("Stop", ui)).clicked() {
                                 action = Some(MainAction::Stop(r.id));
