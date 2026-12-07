@@ -15,6 +15,7 @@ use iosway_core::types::{
 };
 use iosway_core::{Client, ConfigStore, Error, Result};
 use serde_json::{json, Value};
+use tokio::sync::watch;
 
 use super::app::{find_or_start, gone_text, pick, same_project, Attached, Pick, APP_WAIT};
 use super::metro::{MetroState, OwnedMetro, Ring};
@@ -196,6 +197,8 @@ pub(super) struct Tools {
     /// The app, connected at the first call that needs it.
     link: Option<AppLink>,
     attached: Attached,
+    /// The link's Stop count already answered with [`stopped_text`].
+    stop_seen: u64,
     /// `--device`: only for a session this server starts.
     device: Option<String>,
     /// `--metro-port`: for a session that has no Metro yet.
@@ -238,6 +241,7 @@ impl Tools {
             client_name: "An AI agent".into(),
             link: None,
             attached: Attached::None,
+            stop_seen: 0,
             device,
             metro_port,
             metro: None,
@@ -247,11 +251,29 @@ impl Tools {
         }
     }
 
+    /// The link's Stop watch, if connected, with the Stops so far marked
+    /// seen: it changes on the next one.
+    pub(super) fn stops(&self) -> Option<watch::Receiver<(u64, String)>> {
+        self.link.as_ref().map(|l| {
+            let mut rx = l.stops();
+            rx.borrow_and_update();
+            rx
+        })
+    }
+
     /// The `tools/call` result for `name`, or None for an unknown tool. A
     /// failure is a result with `isError`, never an `Err`.
     pub(super) async fn call(&mut self, name: &str, args: &Value) -> Option<Value> {
         if !all_tools().iter().any(|t| t["name"] == name) {
             return None;
+        }
+        // A Stop since the last call: this call does nothing but say so, once.
+        if let Some(rx) = self.stops() {
+            let (n, at) = rx.borrow().clone();
+            if n > self.stop_seen {
+                self.stop_seen = n;
+                return Some(result(stopped_text(&at), true));
+            }
         }
         if self.read_only && !READ_ONLY.contains(&name) {
             let why = format!(
@@ -336,6 +358,8 @@ impl Tools {
                 self.attached = Attached::Gone(text);
             }
             self.link = Some(link);
+            // A new link counts its Stops from 0.
+            self.stop_seen = 0;
         }
         Ok(self.link.as_ref().expect("just connected"))
     }
@@ -1039,8 +1063,18 @@ fn capped(lines: Vec<String>, next: usize) -> (String, usize) {
     (text, next - more)
 }
 
+/// The next call's answer after the person pressed Stop at `at`.
+pub(super) fn stopped_text(at: &str) -> String {
+    format!("The user pressed Stop in iosway at {at} and may be using the simulator. Nothing was done. Check with them or look at the screen (describe_ui) before you continue.")
+}
+
+/// The answer to the call in flight when the person pressed Stop at `at`.
+pub(super) fn cancelled_text(at: &str) -> String {
+    format!("The user pressed Stop in iosway at {at}, so this call was stopped. A sync or build already running on the Mac finishes on its own.")
+}
+
 /// A tool result: text (a string as is, anything else as compact JSON).
-fn result(v: impl Into<Value>, is_error: bool) -> Value {
+pub(super) fn result(v: impl Into<Value>, is_error: bool) -> Value {
     let text = match v.into() {
         Value::String(s) => s,
         v => v.to_string(),
@@ -1144,7 +1178,7 @@ pub(super) mod tests {
     use std::net::{TcpListener, TcpStream};
 
     /// What a mock agent was asked: method, path and JSON body (Null if none).
-    type Asked = Arc<Mutex<Vec<(String, String, Value)>>>;
+    pub(in crate::mcp) type Asked = Arc<Mutex<Vec<(String, String, Value)>>>;
 
     /// A mock Mac agent on a free port: `answer(method, path)` gives the
     /// status and JSON body for each request.
@@ -1153,7 +1187,7 @@ pub(super) mod tests {
     }
 
     /// [`mock_agent`], also keeping what it was asked.
-    fn mock_asked(answer: fn(&str, &str) -> (u16, Value)) -> (u16, Asked) {
+    pub(in crate::mcp) fn mock_asked(answer: fn(&str, &str) -> (u16, Value)) -> (u16, Asked) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let asked = Asked::default();

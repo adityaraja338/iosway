@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use iosway_core::{ConfigStore, Result, DEFAULT_METRO_PORT, VERSION};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::watch;
 
 use crate::args::{self, flag, value, Opt};
 use tools::Tools;
@@ -101,7 +102,15 @@ async fn handle(tools: &mut Tools, line: &str) -> Option<Value> {
         "tools/list" => json!({ "tools": tools::list(tools.read_only) }),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
-            match tools.call(name, &params["arguments"]).await {
+            let stops = tools.stops();
+            // Stop drops the call: a Run's wait ends, the app's run goes on.
+            // Biased, so a Stop the call already answers isn't also a cancel.
+            let r = tokio::select! {
+                biased;
+                r = tools.call(name, &params["arguments"]) => r,
+                at = next_stop(stops) => Some(tools::result(tools::cancelled_text(&at), true)),
+            };
+            match r {
                 Some(r) => r,
                 None => return Some(error(id, -32602, format!("Unknown tool: {name}"))),
             }
@@ -111,6 +120,16 @@ async fn handle(tools: &mut Tools, line: &str) -> Option<Value> {
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
+/// When the next Stop arrives: its time. Never, without a link.
+async fn next_stop(rx: Option<watch::Receiver<(u64, String)>>) -> String {
+    if let Some(mut rx) = rx {
+        if rx.changed().await.is_ok() {
+            return rx.borrow().1.clone();
+        }
+    }
+    std::future::pending().await
+}
+
 fn error(id: Value, code: i64, message: String) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
@@ -118,7 +137,8 @@ fn error(id: Value, code: i64, message: String) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tools::tests::{four, mock_agent, paired, two_deletes};
+    use tools::tests::{four, mock_agent, mock_asked, paired, two_deletes};
+    use tools::{cancelled_text, stopped_text};
 
     /// Runs `script` (one request per line) through the loop; the answers.
     async fn exchange(tools: &mut Tools, script: &[Value]) -> Vec<Value> {
@@ -344,5 +364,103 @@ mod tests {
                 .unwrap();
         assert_eq!(status["mac"]["reachable"], false);
         assert_eq!(answers[2]["result"], json!({}));
+    }
+
+    /// A Mac whose idle wait takes 5 s, so a `wait_for` is still in flight.
+    fn slow_idle(method: &str, path: &str) -> (u16, Value) {
+        match (method, path) {
+            ("POST", "/ui/idle") => {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                (200, json!({ "ok": true }))
+            }
+            ("POST", "/ui/describe") => (
+                200,
+                json!({ "device": "iPhone", "elements": [{ "role": "button", "label": "Sign in" }] }),
+            ),
+            _ => four(method, path),
+        }
+    }
+
+    fn call(id: i64, name: &str) -> String {
+        req(id, "tools/call", json!({ "name": name, "arguments": {} })).to_string()
+    }
+
+    fn answer_text(a: &Value) -> &str {
+        a["result"]["content"][0]["text"].as_str().unwrap()
+    }
+
+    #[tokio::test]
+    async fn stop_cancels_the_call_and_the_next_call_errors_once() {
+        let (port, asked) = mock_asked(slow_idle);
+        let (home, mut tools) = paired(port);
+        // Attached by a first call.
+        let a = handle(&mut tools, &call(1, "describe_ui")).await.unwrap();
+        assert!(a["result"].get("isError").is_none(), "{a}");
+
+        let started = std::time::Instant::now();
+        let wait = call(2, "wait_for");
+        let (a, ()) = tokio::join!(handle(&mut tools, &wait), async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            home.app.press_stop(1, "14:02");
+        });
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        let a = a.unwrap();
+        assert_eq!(a["result"]["isError"], true);
+        assert_eq!(answer_text(&a), cancelled_text("14:02"));
+
+        let describes = || {
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, p, _)| p == "/ui/describe")
+                .count()
+        };
+        let before = describes();
+        let a = handle(&mut tools, &call(3, "describe_ui")).await.unwrap();
+        assert_eq!(a["result"]["isError"], true);
+        assert_eq!(answer_text(&a), stopped_text("14:02"));
+        assert_eq!(describes(), before, "nothing was done");
+
+        let a = handle(&mut tools, &call(4, "describe_ui")).await.unwrap();
+        assert!(a["result"].get("isError").is_none(), "{a}");
+        assert_eq!(describes(), before + 1);
+    }
+
+    #[tokio::test]
+    async fn stop_while_idle_errors_the_next_call_once() {
+        let (home, mut tools) = paired(mock_agent(slow_idle));
+        let a = handle(&mut tools, &call(1, "describe_ui")).await.unwrap();
+        assert!(a["result"].get("isError").is_none(), "{a}");
+        home.app.press_stop(1, "09:15");
+        // The Stop arrives over the link; give it a moment.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let a = handle(&mut tools, &call(2, "describe_ui")).await.unwrap();
+        assert_eq!(answer_text(&a), stopped_text("09:15"));
+        let a = handle(&mut tools, &call(3, "describe_ui")).await.unwrap();
+        assert!(a["result"].get("isError").is_none(), "{a}");
+    }
+
+    #[tokio::test]
+    async fn a_stop_for_another_session_is_not_ours() {
+        let (home, mut tools) = paired(mock_agent(slow_idle));
+        let a = handle(&mut tools, &call(1, "describe_ui")).await.unwrap();
+        assert!(a["result"].get("isError").is_none(), "{a}");
+        home.app.press_stop(2, "09:15");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let a = handle(&mut tools, &call(2, "describe_ui")).await.unwrap();
+        assert!(a["result"].get("isError").is_none(), "{a}");
+    }
+
+    #[test]
+    fn stop_texts_are_the_specs() {
+        assert_eq!(
+            stopped_text("14:02"),
+            "The user pressed Stop in iosway at 14:02 and may be using the simulator. Nothing was done. Check with them or look at the screen (describe_ui) before you continue."
+        );
+        assert_eq!(
+            cancelled_text("14:02"),
+            "The user pressed Stop in iosway at 14:02, so this call was stopped. A sync or build already running on the Mac finishes on its own."
+        );
     }
 }
