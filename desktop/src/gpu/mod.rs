@@ -449,6 +449,7 @@ pub fn main(req: Request) {
         new_session: None,
         quitting: false,
         stop_asked: None,
+        shutting_down: Vec::new(),
         pending: Vec::new(),
         agents: Agents::default(),
         events,
@@ -470,7 +471,8 @@ pub fn main(req: Request) {
     }
     // Quitting, however the event loop ended, shuts down every simulator this app
     // has a session on, whoever booted it; the calls get about 3 s in all to go out.
-    let shutdowns: Vec<_> = app.sessions.iter().filter_map(|s| s.shut_down_simulator(&app.sh)).collect();
+    let mut shutdowns: Vec<_> = app.sessions.iter().filter_map(|s| s.shut_down_simulator(&app.sh)).collect();
+    shutdowns.extend(app.shutting_down.drain(..).map(|(_, t)| t));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     for task in shutdowns {
         let _ = app.sh.rt.block_on(tokio::time::timeout_at(deadline, task));
@@ -532,6 +534,9 @@ struct App {
     new_session: Option<NewSession>,
     // The main window asks whether to quit.
     quitting: bool,
+    // Simulator shutdowns still on their way, by Mac: that Mac's connection stays
+    // until they land, since the host ends a PC's requests when its last connection goes.
+    shutting_down: Vec<(String, tokio::task::JoinHandle<()>)>,
     // The main window asks whether to stop this session (its Stop).
     stop_asked: Option<SessionId>,
     // `iosway view --device` and agents' start requests on a Mac whose simulators aren't known yet.
@@ -761,7 +766,9 @@ impl App {
     // Connections no session, New session or waiting request uses any more are closed.
     fn drop_unused_macs(&mut self) {
         let waiting = self.new_session.iter().filter_map(|n| n.mac.clone()).chain(self.pending.iter().map(|p| p.mac.clone()));
-        let used: HashSet<String> = self.sessions.iter().map(|s| s.mac.clone()).chain(waiting).collect();
+        self.shutting_down.retain(|(_, t)| !t.is_finished());
+        let shutting = self.shutting_down.iter().map(|(mac, _)| mac.clone());
+        let used: HashSet<String> = self.sessions.iter().map(|s| s.mac.clone()).chain(waiting).chain(shutting).collect();
         self.sh.conns.retain(|k| used.contains(k));
     }
 
@@ -934,7 +941,9 @@ impl App {
     /// here shows it. Quitting shuts them all down (in main()).
     fn stop_and_shut_down(&mut self, id: SessionId) {
         if let Some(s) = self.sessions.get(id).filter(|s| !sim_still_used(&self.sessions, &s.mac, &s.udid, id)) {
-            let _ = s.shut_down_simulator(&self.sh);
+            if let Some(task) = s.shut_down_simulator(&self.sh) {
+                self.shutting_down.push((s.mac.clone(), task));
+            }
         }
         self.stop_session(id);
     }
