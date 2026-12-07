@@ -1,4 +1,4 @@
-# Where iosway stands (0.14.0, 2026-12-05)
+# Where iosway stands (0.15.0, 2026-12-07)
 
 The setup the maintainer wants, step by step, and what iosway does today.
 
@@ -13,7 +13,7 @@ The setup the maintainer wants, step by step, and what iosway does today.
 | **Pick a simulator, start it** | Yes, in the terminal and in the app (New session picks a simulator; several sessions run at once, on one Mac or several). | `iosway devices`, `iosway sim boot -d "iPhone 17 Pro"`, `iosway view -d "iPhone 17 Pro"` |
 | **Run the app** | Yes: from the app's Metro popup (connect it to a session), or one command. | `iosway`, or `iosway run ios` |
 | **Notice Expo is running and offer to run the app** | Done. Started from any folder, the app notices Expo's dev server (ports 8081–8085) and asks which session to connect it to. | `iosway` |
-| AI agent checks its own changes | Done (0.11–0.12); 0.13 adds 12 more tools (dark mode, links, location, push, permissions, long press, recording, crash reports…), a read-only mode and a log of what the agent did. Next release (M5 round 2): the agent works through the app's sessions, and the app shows it (AI badge, a banner with Stop, a dot where it taps). | `claude mcp add iosway -- iosway mcp` |
+| AI agent checks its own changes | Done (0.11–0.12); 0.13 adds 12 more tools (dark mode, links, location, push, permissions, long press, recording, crash reports…), a read-only mode and a log of what the agent did. 0.15 (M5 round 2): the agent works through the app's sessions, and the app shows it (AI badge, a banner with Stop, a dot where it taps). | `claude mcp add iosway -- iosway mcp` |
 | **Connect over the internet, not just the local network** | **No.** Local network only (Bonjour). Today: set up Tailscale or WireGuard yourself and pair by address. | — (planned: M9) |
 
 ## The gaps against the requirement

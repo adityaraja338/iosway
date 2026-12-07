@@ -1272,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "iosway-agent"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -1294,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "iosway-cli"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "futures-util",
  "iosway-core",
@@ -1308,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "iosway-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "flate2",
  "futures-util",
