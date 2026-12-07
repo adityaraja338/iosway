@@ -510,7 +510,6 @@ fn should_ask(prev: &HashSet<MetroKey>, dismissed: &HashSet<MetroKey>, now: &[Fo
     now.iter().filter(|m| !prev.contains(&metro_key(m)) && !dismissed.contains(&metro_key(m))).cloned().collect()
 }
 
-/// should_ask, minus Metros a session already has (an agent's handoff included).
 // Waits for `tasks`, up to `limit` in all. The timer is made inside block_on:
 // tokio's timers need the runtime, and main() isn't in it (made outside, it panics).
 fn wait_for<T>(rt: &tokio::runtime::Runtime, tasks: Vec<tokio::task::JoinHandle<T>>, limit: Duration) {
@@ -524,6 +523,7 @@ fn wait_for<T>(rt: &tokio::runtime::Runtime, tasks: Vec<tokio::task::JoinHandle<
     });
 }
 
+/// should_ask, minus Metros a session already has (an agent's handoff included).
 fn to_ask(prev: &HashSet<MetroKey>, dismissed: &HashSet<MetroKey>, now: &[FoundMetro], connected: &HashSet<MetroKey>) -> Vec<FoundMetro> {
     should_ask(prev, dismissed, now).into_iter().filter(|m| !connected.contains(&metro_key(m))).collect()
 }
