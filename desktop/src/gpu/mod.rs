@@ -82,6 +82,8 @@ pub enum Out {
     PopOutClose { win: u32, answer: PopOutClose },
     // The quit question: Quit, or Cancel.
     Quit(bool),
+    // The question Stop asks: Stop, or Cancel.
+    Stop(bool),
     // The Metro popup was answered for `metro`.
     Metro { metro: FoundMetro, answer: MetroAnswer },
     // Stop on the agents banner: the agents on that session are told to stop.
@@ -160,6 +162,12 @@ pub fn port_still_used(sessions: &Sessions, mac: &str, port: u16, except: Sessio
 /// The sessions some window shows: the main window's tab and the pop-outs.
 pub fn visible(selected: Option<SessionId>, popouts: &[SessionId]) -> HashSet<SessionId> {
     selected.into_iter().chain(popouts.iter().copied()).collect()
+}
+
+/// Whether a session other than `except` on Mac `mac` shows simulator `udid`
+/// (then Stop leaves it on).
+pub fn sim_still_used(sessions: &Sessions, mac: &str, udid: &str, except: SessionId) -> bool {
+    sessions.on_mac(mac).any(|s| s.id != except && s.udid == udid)
 }
 
 /// What answering a pop-out's close question does: (close the window, stop the session).
@@ -440,6 +448,7 @@ pub fn main(req: Request) {
         selected: None,
         new_session: None,
         quitting: false,
+        stop_asked: None,
         pending: Vec::new(),
         agents: Agents::default(),
         events,
@@ -516,6 +525,8 @@ struct App {
     new_session: Option<NewSession>,
     // The main window asks whether to quit.
     quitting: bool,
+    // The main window asks whether to stop this session (its Stop).
+    stop_asked: Option<SessionId>,
     // `iosway view --device` and agents' start requests on a Mac whose simulators aren't known yet.
     pending: Vec<Pending>,
     // AI agents on the endpoint, and their sessions.
@@ -654,8 +665,8 @@ impl App {
         v.agents = v.session().and_then(|id| app_ui::banner_text(&self.agents.names_on(id)));
         let sess = v.session().and_then(|id| self.sessions.get_mut(id));
         // The Metro popup waits while another question is open.
-        let metro = self.metro_asks.first().filter(|_| !self.quitting && parts.as_ref().is_some_and(|p| p.1.is_none())).cloned();
-        let mut main = parts.map(|(rows, pick)| MainUi { rows, selected: self.selected, new_session: self.new_session.as_mut(), pick, quitting: self.quitting, metro });
+        let metro = self.metro_asks.first().filter(|_| !self.quitting && self.stop_asked.is_none() && parts.as_ref().is_some_and(|p| p.1.is_none())).cloned();
+        let mut main = parts.map(|(rows, pick)| MainUi { rows, selected: self.selected, new_session: self.new_session.as_mut(), pick, quitting: self.quitting, stop: self.stop_asked, metro });
         Some(f(v, &self.sh, gpu, sess, main.as_mut()))
     }
 
@@ -782,7 +793,17 @@ impl App {
                         }
                         self.update_main();
                     }
-                    Out::Main(MainAction::Stop(id)) => self.stop_session(id),
+                    // Stop asks first; only its answer stops the session.
+                    Out::Main(MainAction::Stop(id)) => {
+                        self.stop_asked = Some(id);
+                        self.redraw_main();
+                    }
+                    Out::Stop(yes) => {
+                        if let Some(id) = self.stop_asked.take().filter(|_| yes) {
+                            self.stop_and_shut_down(id);
+                        }
+                        self.redraw_main();
+                    }
                     Out::Main(MainAction::PopOut(id)) => self.pop_out(el, id),
                     Out::NewSession(NewStep::Home(action)) => self.on_home(action),
                     Out::NewSession(NewStep::Pick(pick)) => self.on_pick(pick),
@@ -900,6 +921,16 @@ impl App {
         Ok(id)
     }
 
+    /// Stop in the main window, answered: the session stops and its simulator
+    /// shuts down now, unless another session here shows it. Other ways a
+    /// session ends leave the simulator to the host's idle shutdown.
+    fn stop_and_shut_down(&mut self, id: SessionId) {
+        if let Some(s) = self.sessions.get(id).filter(|s| !sim_still_used(&self.sessions, &s.mac, &s.udid, id)) {
+            s.shut_down_simulator(&self.sh);
+        }
+        self.stop_session(id);
+    }
+
     /// Stops session `id`: its pop-out closes, the next tab is selected, and
     /// its Mac's connection goes if nothing else uses it.
     pub fn stop_session(&mut self, id: SessionId) {
@@ -915,6 +946,10 @@ impl App {
         }
         // Its agents keep erroring until they attach to or start another.
         self.agents.forget_session(id);
+        // Stopped another way while Stop asked: the question goes.
+        if self.stop_asked == Some(id) {
+            self.stop_asked = None;
+        }
         self.popouts.retain(|v| v.session() != Some(id));
         if self.selected == Some(id) {
             self.selected = ids.get(i + 1).or(i.checked_sub(1).and_then(|j| ids.get(j))).copied();
@@ -1536,7 +1571,7 @@ impl App {
     }
 
     // Debug builds: the app's own script steps (the main window's buttons and
-    // questions, by name): new, tab N (from 1), stop, popout, agentstop (the
+    // questions, by name): new, tab N (from 1), stop (asks), stop yes|no (answers), popout, agentstop (the
     // agents banner's Stop; these on the selected tab), pick [NAME] (in the simulator picker; the default without a
     // name), closepop back|close|cancel (the first pop-out), quit yes|no,
     // metro connect [N]|new|no (the Metro popup: tab N, else the preselected one).
@@ -1554,7 +1589,8 @@ impl App {
                 Some(s) => Out::Main(MainAction::Select(s.id)),
                 None => return no(&format!("no tab {n:?}")),
             },
-            (Some("stop"), _) => match self.selected {
+            (Some("stop"), Some(a)) => Out::Stop(a == "yes"),
+            (Some("stop"), None) => match self.selected {
                 Some(id) => Out::Main(MainAction::Stop(id)),
                 None => return no("no session to stop"),
             },
@@ -1749,6 +1785,19 @@ mod tests {
         assert!(!port_still_used(&sessions, MAC_B, 8082, s3));
         let s4 = session_with(&mut sessions, MAC_B, "Y", Some(metro(8081, "/p/app")));
         assert!(!port_still_used(&sessions, MAC_B, 8081, s4));
+    }
+
+    #[test]
+    fn a_simulator_another_session_shows_stays_on() {
+        let mut sessions = Sessions::default();
+        let s1 = session_with(&mut sessions, MAC_A, "X", None);
+        let s2 = session_with(&mut sessions, MAC_B, "X", None);
+        // Mac B's X is another simulator.
+        assert!(!sim_still_used(&sessions, MAC_A, "X", s1));
+        assert!(!sim_still_used(&sessions, MAC_B, "X", s2));
+        let s3 = session_with(&mut sessions, MAC_A, "X", None);
+        assert!(sim_still_used(&sessions, MAC_A, "X", s1));
+        assert!(sim_still_used(&sessions, MAC_A, "X", s3));
     }
 
     #[test]

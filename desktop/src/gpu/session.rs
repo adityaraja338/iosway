@@ -537,6 +537,18 @@ impl Session {
         });
     }
 
+    /// Asks the Mac to shut this simulator down now (Stop in the app). The session
+    /// is gone by the reply, so a failure is the app's toast.
+    pub fn shut_down_simulator(&self, sh: &Shared) {
+        let Some((client, cfg)) = self.http(sh) else { return };
+        let (ui, name, udid) = (sh.ui.clone(), self.name.clone(), self.udid.clone());
+        sh.rt.spawn(async move {
+            if let Err(e) = net::post_json(&client, &cfg, "/sim", json!({ "action": "shutdown", "device": udid })).await {
+                ui.toast(None, format!("Couldn't shut down {name}: {e}"), true);
+            }
+        });
+    }
+
     pub fn screenshot(&mut self, sh: &Shared) {
         let file = platform::downloads_dir().join(format!("Simulator {}.png", platform::timestamp()));
         let Some((client, cfg)) = self.http(sh) else { return };

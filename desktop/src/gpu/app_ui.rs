@@ -82,9 +82,13 @@ fn metro_text(m: MetroState) -> String {
 }
 
 // A session's row: the simulator, then its Mac, project and Metro in small type.
-fn row_text(r: &SessionRow, t: &Theme) -> LayoutJob {
+// Selected, every line is white (the selection stroke, ui.rs) to read on the accent fill.
+fn row_text(r: &SessionRow, t: &Theme, selected: bool) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let mut add = |text: &str, size: f32, c: Rgb| job.append(text, 0.0, TextFormat { font_id: FontId::proportional(size), color: color(c), ..Default::default() });
+    let mut add = |text: &str, size: f32, c: Rgb| {
+        let color = if selected { Color32::WHITE } else { color(c) };
+        job.append(text, 0.0, TextFormat { font_id: FontId::proportional(size), color, ..Default::default() })
+    };
     add(&r.sim, 14.0, t.text);
     if !r.agents.is_empty() {
         add(&format!("  {AI}"), 12.0, t.accent);
@@ -144,15 +148,17 @@ pub fn main_ui(ctx: &Context, rows: &[SessionRow], selected: Option<SessionId>, 
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for r in rows {
                     let here = selected == Some(r.id);
-                    if ui.add(Button::selectable(here, row_text(r, &t)).min_size(vec2(ui.available_width(), 0.0))).clicked() {
+                    if ui.add(Button::selectable(here, row_text(r, &t, here)).min_size(vec2(ui.available_width(), 0.0))).clicked() {
                         action = Some(MainAction::Select(r.id));
                     }
                     if here {
+                        // Framed, so they read as buttons under the row.
+                        let framed = |text: &'static str, ui: &Ui| Button::new(text).min_size(vec2(80.0, 26.0)).corner_radius(13).fill(ui.visuals().widgets.inactive.bg_fill).stroke(ui.visuals().widgets.inactive.bg_stroke);
                         ui.horizontal(|ui| {
-                            if ui.button("Stop").clicked() {
+                            if ui.add(framed("Stop", ui)).clicked() {
                                 action = Some(MainAction::Stop(r.id));
                             }
-                            if ui.button("Pop out").clicked() {
+                            if ui.add(framed("Pop out", ui)).clicked() {
                                 action = Some(MainAction::PopOut(r.id));
                             }
                         });
@@ -337,6 +343,12 @@ pub fn popout_close(ctx: &Context, sim: &str) -> Option<PopOutClose> {
 pub fn quit_question(ctx: &Context, sessions: usize) -> Option<bool> {
     let detail = if sessions == 1 { "1 session ends.".to_string() } else { format!("{sessions} sessions end.") };
     dialog(ctx, "quit", "Quit iosway?", &detail, &["Quit", "Cancel"], 1).map(|i| i == 0)
+}
+
+/// "Stop <sim>?" "The session ends and <sim> shuts down on <mac>." [Stop] [Cancel]; Escape cancels.
+pub fn stop_question(ctx: &Context, sim: &str, mac: &str) -> Option<bool> {
+    let detail = format!("The session ends and {sim} shuts down on {mac}.");
+    dialog(ctx, "stop", &format!("Stop {sim}?"), &detail, &["Stop", "Cancel"], 1).map(|i| i == 0)
 }
 
 pub fn style_color(style: Style, t: &Theme) -> Color32 {
@@ -535,6 +547,31 @@ mod tests {
         assert_eq!(click("Quit", f), Some(true));
         assert_eq!(click("Cancel", f), Some(false));
         assert_eq!(press(Key::Escape, f), Some(false));
+    }
+
+    #[test]
+    fn stop_question_answers() {
+        let f = |ctx: &Context| stop_question(ctx, "iPhone 17", "Mac mini");
+        let t = texts(&shown(&Context::default(), &mut { f }));
+        assert!(t.iter().any(|t| t == "Stop iPhone 17?"), "{t:?}");
+        assert!(t.iter().any(|t| t == "The session ends and iPhone 17 shuts down on Mac mini."), "{t:?}");
+        assert_eq!(click("Stop", f), Some(true));
+        assert_eq!(click("Cancel", f), Some(false));
+        assert_eq!(press(Key::Escape, f), Some(false));
+    }
+
+    #[test]
+    fn selected_row_text_is_one_light_colour() {
+        let t = Theme::new(true);
+        let mut r = rows().remove(0);
+        r.running = true;
+        r.agents = vec!["claude-code".into()];
+        let colours = |job: LayoutJob| job.sections.iter().map(|s| s.format.color).collect::<Vec<_>>();
+        assert!(colours(row_text(&r, &t, true)).iter().all(|c| *c == Color32::WHITE));
+        // Not selected: today's colours (the Mac muted, Metro green).
+        let plain = colours(row_text(&r, &t, false));
+        assert_eq!(plain[0], color(t.text));
+        assert!(plain.contains(&color(t.muted)) && plain.contains(&color(t.ok)), "{plain:?}");
     }
 
     #[test]

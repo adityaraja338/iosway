@@ -46,6 +46,8 @@ pub struct MainUi<'a> {
     // The simulator picker, once the new session's Mac lists its simulators.
     pub pick: Option<Pick>,
     pub quitting: bool,
+    // Stop asks about this session.
+    pub stop: Option<SessionId>,
     // The Metro to ask about (shown when no other question is open).
     pub metro: Option<iosway_core::metro::FoundMetro>,
 }
@@ -69,7 +71,7 @@ pub struct View {
     seen: Option<(SessionId, u64)>,
     // The main window's central part (physical pixels), from its last frame.
     central: RectF,
-    // A question is open over the main window (the picker, quitting).
+    // A question is open over the main window (the picker, quitting, Stop).
     modal: bool,
     // A pop-out asks whether to close.
     pub closing: bool,
@@ -408,7 +410,7 @@ impl View {
     fn run_egui(&mut self, sh: &Shared, device: &str, output: &[iosway_core::run_ios::RunLine], mac_banner: bool, mut main: Option<&mut MainUi>) -> (EguiFrame, Option<RectF>) {
         let ctx = self.egui.egui_ctx().clone();
         if let Some(m) = &main {
-            self.modal = m.quitting || m.pick.is_some() || m.metro.is_some();
+            self.modal = m.quitting || m.stop.is_some() || m.pick.is_some() || m.metro.is_some();
         }
         let was_open = self.popup();
         let input = self.egui.take_egui_input(&self.window);
@@ -438,6 +440,11 @@ impl View {
                 if m.quitting {
                     if let Some(q) = app_ui::quit_question(ctx, m.rows.len()) {
                         sh.out(Out::Quit(q));
+                    }
+                }
+                if let Some(r) = m.stop.and_then(|id| m.rows.iter().find(|r| r.id == id)) {
+                    if let Some(yes) = app_ui::stop_question(ctx, &r.sim, &r.mac) {
+                        sh.out(Out::Stop(yes));
                     }
                 }
                 if let Some(f) = &m.metro {
