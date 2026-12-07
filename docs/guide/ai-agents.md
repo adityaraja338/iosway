@@ -47,7 +47,7 @@ Every tool acts on one session of the app: its Mac, its simulator, its project a
 While an agent uses a session, the app shows:
 
 - an **AI** badge on the session's tab and on its row in the left panel;
-- a banner over the simulator: "claude-code is using this session" (the name the agent's client gives; "… and 1 other agent are using this session" when several share it), with a **Stop** button;
+- while it acts (a tool call, and 3 s after), a banner over the simulator: "claude-code is using this session" (the name the agent's client gives; "… and 1 other agent are using this session" when several share it), with a **Stop** button;
 - a dot that fades where the agent taps, long-presses or starts a swipe.
 
 **Stop** tells the agents on that session to stop. A call in flight returns at once with `The user pressed Stop in iosway at 14:02, so this call was stopped. …`; a sync or build already running on the Mac finishes on its own, in the output panel. The agent's next call does nothing and returns, once, `The user pressed Stop in iosway at 14:02 and may be using the simulator. Nothing was done. Check with them or look at the screen (describe_ui) before you continue.` The call after that runs normally. The banner's Stop leaves the session and its simulator running; the left panel's Stop ends the session.

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use iosway_core::app_link::{AgentId, AgentTx, Reply, SessionInfo, ToAgent};
 use iosway_core::run_ios::RunLine;
@@ -15,12 +16,23 @@ use super::session::{Metro, Session};
 
 pub const BUSY: &str = "A run is already going on this session (started in iosway). Wait for it to finish, then call run_app again.";
 pub const NO_PROJECT: &str = "This session has no project yet; call run_app first.";
+/// The banner stays this long after an agent's call ends, so quick calls don't flicker it.
+pub const BANNER_LINGER: Duration = Duration::from_secs(3);
 
 pub struct Agent {
     // MCP's clientInfo.name, e.g. "claude-code".
     pub client: String,
     pub tx: AgentTx,
     pub session: Option<SessionId>,
+    // A tool call is in flight, and when the last one ended (for the banner).
+    pub busy: bool,
+    pub last_busy: Option<Instant>,
+}
+
+impl Agent {
+    fn acting(&self, now: Instant) -> bool {
+        self.busy || self.last_busy.is_some_and(|t| now < t + BANNER_LINGER)
+    }
 }
 
 // Keyed by the endpoint's ids, which count up, so iteration is join order.
@@ -29,7 +41,7 @@ pub struct Agents(BTreeMap<AgentId, Agent>);
 
 impl Agents {
     pub fn join(&mut self, id: AgentId, client: String, tx: AgentTx) {
-        self.0.insert(id, Agent { client, tx, session: None });
+        self.0.insert(id, Agent { client, tx, session: None, busy: false, last_busy: None });
     }
 
     /// The session it was on (to redraw).
@@ -48,6 +60,41 @@ impl Agents {
         self.0.values().filter(|a| a.session == Some(s)).map(|a| a.client.clone()).collect()
     }
 
+    /// The client names of the agents acting on `s` (a call in flight, or one
+    /// that ended less than BANNER_LINGER ago), in join order: the banner.
+    pub fn acting_on(&self, s: SessionId, now: Instant) -> Vec<String> {
+        self.0.values().filter(|a| a.session == Some(s) && a.acting(now)).map(|a| a.client.clone()).collect()
+    }
+
+    /// A Busy message: the session to redraw, when the agent is on one. A
+    /// call's end after Stop already cleared it changes nothing.
+    pub fn set_busy(&mut self, id: AgentId, busy: bool, now: Instant) -> Option<SessionId> {
+        let a = self.0.get_mut(&id)?;
+        if !busy && !a.busy {
+            return None;
+        }
+        a.busy = busy;
+        if !busy {
+            a.last_busy = Some(now);
+        }
+        a.session
+    }
+
+    /// When the next banner linger ends.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.0.values().filter(|a| !a.busy).filter_map(|a| a.last_busy).map(|t| t + BANNER_LINGER).min()
+    }
+
+    /// Lingers over by `now`, cleared: their sessions, to redraw.
+    pub fn linger_over(&mut self, now: Instant) -> Vec<SessionId> {
+        let mut over = Vec::new();
+        for a in self.0.values_mut().filter(|a| !a.busy && a.last_busy.is_some_and(|t| t + BANNER_LINGER <= now)) {
+            a.last_busy = None;
+            over.extend(a.session);
+        }
+        over
+    }
+
     /// Session `s` stopped: its agents stay connected, attached to nothing.
     pub fn forget_session(&mut self, s: SessionId) {
         for a in self.0.values_mut().filter(|a| a.session == Some(s)) {
@@ -55,13 +102,17 @@ impl Agents {
         }
     }
 
-    /// The banner's Stop: tells the agents on `s`; how many there were.
-    pub fn stop(&self, s: SessionId, at: &str) -> usize {
-        let on: Vec<&Agent> = self.0.values().filter(|a| a.session == Some(s)).collect();
-        for a in &on {
+    /// The banner's Stop: tells the agents on `s` and hides the banner (they
+    /// stay attached); how many there were.
+    pub fn stop(&mut self, s: SessionId, at: &str) -> usize {
+        let mut n = 0;
+        for a in self.0.values_mut().filter(|a| a.session == Some(s)) {
             let _ = a.tx.send(ToAgent::Stop { session: s.0, at: at.to_string() });
+            a.busy = false;
+            a.last_busy = None;
+            n += 1;
         }
-        on.len()
+        n
     }
 
     pub fn reply(&self, id: AgentId, r: Reply) {
@@ -170,6 +221,49 @@ mod tests {
         assert_eq!(a.try_recv().unwrap(), ToAgent::Stop { session: 1, at: "14:02".into() });
         assert!(b.try_recv().is_err());
         assert!(c.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_banner_shows_while_acting_and_lingers() {
+        let mut agents = Agents::default();
+        let _a = join(&mut agents, A, "claude-code");
+        let _b = join(&mut agents, B, "cursor");
+        agents.attach(A, S1);
+        agents.attach(B, S1);
+        let t0 = Instant::now();
+        // Attached but idle: badge, no banner.
+        assert!(agents.acting_on(S1, t0).is_empty());
+        assert_eq!(agents.set_busy(A, true, t0), Some(S1));
+        assert_eq!(agents.acting_on(S1, t0), ["claude-code"]);
+        assert_eq!(agents.next_deadline(), None);
+        let end = t0 + Duration::from_secs(1);
+        agents.set_busy(A, false, end);
+        assert_eq!(agents.next_deadline(), Some(end + BANNER_LINGER));
+        assert_eq!(agents.acting_on(S1, end + BANNER_LINGER - Duration::from_millis(1)), ["claude-code"]);
+        assert!(agents.linger_over(end + Duration::from_secs(1)).is_empty());
+        assert!(agents.acting_on(S1, end + BANNER_LINGER).is_empty());
+        assert_eq!(agents.linger_over(end + BANNER_LINGER), [S1]);
+        assert_eq!(agents.next_deadline(), None);
+        assert!(agents.acting_on(S2, t0).is_empty());
+        assert_eq!(agents.names_on(S1), ["claude-code", "cursor"]);
+    }
+
+    #[test]
+    fn stop_hides_the_banner_at_once_and_keeps_the_agent() {
+        let mut agents = Agents::default();
+        let _a = join(&mut agents, A, "claude-code");
+        agents.attach(A, S1);
+        let t0 = Instant::now();
+        agents.set_busy(A, true, t0);
+        assert_eq!(agents.stop(S1, "14:02"), 1);
+        assert!(agents.acting_on(S1, t0).is_empty());
+        // The stopped call's end doesn't bring it back.
+        assert_eq!(agents.set_busy(A, false, t0), None);
+        assert!(agents.acting_on(S1, t0).is_empty());
+        assert_eq!(agents.names_on(S1), ["claude-code"]);
+        // A next call that acts shows it again.
+        agents.set_busy(A, true, t0);
+        assert_eq!(agents.acting_on(S1, t0), ["claude-code"]);
     }
 
     #[test]

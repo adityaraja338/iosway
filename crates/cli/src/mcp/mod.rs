@@ -425,6 +425,39 @@ mod tests {
         let a = handle(&mut tools, &call(4, "describe_ui")).await.unwrap();
         assert!(a["result"].get("isError").is_none(), "{a}");
         assert_eq!(describes(), before + 1);
+        // Busy around calls 1, 2 (ended by Stop) and 4; the Stop text sends none.
+        handle(&mut tools, &call(5, "list_sessions")).await.unwrap();
+        assert_eq!(busies(&home.app), [true, false, true, false, true, false]);
+    }
+
+    /// The Busy messages the app got, in order (all for session 1).
+    fn busies(app: &iosway_core::app_link::fake::FakeApp) -> Vec<bool> {
+        app.seen()
+            .into_iter()
+            .filter_map(|m| match m {
+                iosway_core::app_link::ToApp::Busy { session: 1, busy } => Some(busy),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_call_on_a_session_is_busy_until_it_ends_even_when_it_fails() {
+        let (home, mut tools) = paired(mock_agent(slow_idle));
+        handle(&mut tools, &call(1, "list_sessions")).await.unwrap();
+        handle(&mut tools, &call(2, "list_devices")).await.unwrap();
+        handle(&mut tools, &call(3, "nope")).await.unwrap();
+        handle(&mut tools, &call(4, "list_sessions")).await.unwrap();
+        assert!(busies(&home.app).is_empty());
+
+        let a = handle(&mut tools, &call(5, "describe_ui")).await.unwrap();
+        assert!(a["result"].get("isError").is_none(), "{a}");
+        // open_url without url: a tool error on the session.
+        let a = handle(&mut tools, &call(6, "open_url")).await.unwrap();
+        assert_eq!(a["result"]["isError"], true);
+        // A round trip, so the app has read every Busy before it.
+        handle(&mut tools, &call(7, "list_sessions")).await.unwrap();
+        assert_eq!(busies(&home.app), [true, false, true, false]);
     }
 
     #[tokio::test]

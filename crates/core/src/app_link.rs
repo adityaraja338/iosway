@@ -113,9 +113,15 @@ pub enum ToApp {
         x: Option<f64>,
         y: Option<f64>,
     },
+    /// A tool call on `session` started (true) or ended (false), for the
+    /// banner. No reply.
+    Busy {
+        session: u64,
+        busy: bool,
+    },
 }
 
-/// A line from the agent: a request carries an id, Hello and Action don't.
+/// A line from the agent: a request carries an id, Hello, Action and Busy don't.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Envelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -440,9 +446,22 @@ impl AppLink {
         rx.await.map_err(|_| closed())
     }
 
-    /// Fire and forget (Action).
+    /// Fire and forget (Action, Busy).
     pub fn send(&self, msg: ToApp) {
         let _ = self.tx.send(Envelope { id: None, msg });
+    }
+
+    /// Sends Busy true for `session` now, and Busy false when the guard is
+    /// dropped: however the call ends (done, failed, or dropped by Stop).
+    pub fn busy(&self, session: u64) -> BusyGuard {
+        self.send(ToApp::Busy {
+            session,
+            busy: true,
+        });
+        BusyGuard {
+            tx: self.tx.clone(),
+            session,
+        }
     }
 
     /// (count, at) of Stops received so far; starts at (0, "").
@@ -452,6 +471,24 @@ impl AppLink {
 
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+}
+
+/// From [`AppLink::busy`]: Busy false on drop.
+pub struct BusyGuard {
+    tx: mpsc::UnboundedSender<Envelope>,
+    session: u64,
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Envelope {
+            id: None,
+            msg: ToApp::Busy {
+                session: self.session,
+                busy: false,
+            },
+        });
     }
 }
 
@@ -715,7 +752,7 @@ pub mod fake {
                 });
                 return;
             }
-            ToApp::Hello { .. } | ToApp::Action { .. } => return,
+            ToApp::Hello { .. } | ToApp::Action { .. } | ToApp::Busy { .. } => return,
         }
         let _ = tx.send(ToAgent::Reply(reply));
     }
@@ -937,6 +974,16 @@ mod tests {
                 },
             ),
             r#"{"t":"action","session":3,"kind":"tap","x":120.5,"y":300.0}"#,
+        );
+        both(
+            env(
+                None,
+                ToApp::Busy {
+                    session: 3,
+                    busy: true,
+                },
+            ),
+            r#"{"t":"busy","session":3,"busy":true}"#,
         );
         both(
             ToAgent::Stop {

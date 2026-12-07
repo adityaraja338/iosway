@@ -789,10 +789,12 @@ A session (`SessionInfo`) is
 | `{"id":4,"t":"metro","session":3,"port":8081,"root":"/p/app"}` | `session`. The Metro becomes the session's only when it has none, so the app's Metro popup never asks about it; the agent compares `project` with its own. |
 | `{"id":5,"t":"run","session":3,"rebuild":false,"relaunch":false}` | `run`: `{ok, lost, error, tail, macPort, lines: [{style, text}]}` when the app's run ends. `relaunch` skips the sync. `error` when a run is already going or the session has no project. |
 | `{"t":"action","session":3,"kind":"tap","x":120.5,"y":300.0}` | Nothing. Where the agent acted, in points, for the tap dot; `x`/`y` null for `type_text`, `scroll`, `press_button`. |
+| `{"t":"busy","session":3,"busy":true}` | Nothing. A tool call on the session started (`true`) or ended (`false`: done, failed or stopped). The banner shows while a call runs and for 3 s after. Calls that touch no session (`list_sessions`, `list_devices`, `app_status` with none attached, errors before one is picked, the once-only Stop text) send none. |
 
 The app also sends, unasked, `{"t":"stop","session":3,"at":"14:02"}` to the
 agents on a session when the person presses Stop on its banner. The agent's
-call in flight returns; its next call errors once (see
+call in flight returns; its next call errors once. The banner hides at once
+(a `busy` false that follows is ignored) and the agent stays attached (see
 [AI agents](guide/ai-agents.md#watching-it-and-stop)).
 
 ## Versioning

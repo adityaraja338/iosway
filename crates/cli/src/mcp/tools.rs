@@ -289,7 +289,11 @@ impl Tools {
             "app_status" => self.app_status().await,
             "list_devices" => self.list_devices().await,
             _ => match self.session().await {
-                Ok(s) => self.on_session(&s, name, args).await,
+                Ok(s) => {
+                    // The app's banner shows while this runs.
+                    let _busy = self.link.as_ref().map(|l| l.busy(s.id));
+                    self.on_session(&s, name, args).await
+                }
                 Err(e) => Err(e),
             },
         };
@@ -504,6 +508,7 @@ impl Tools {
     async fn app_status(&mut self) -> Result<Value> {
         self.link().await?;
         let session = self.attached().await.ok().flatten();
+        let _busy = session.as_ref().and_then(|s| Some(self.link.as_ref()?.busy(s.id)));
         let count = self.sessions().await?.len();
         let (mac, idb) = match self.mac_status(session.as_ref()).await {
             Ok(v) => v,

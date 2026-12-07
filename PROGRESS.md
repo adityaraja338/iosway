@@ -55,7 +55,7 @@ Left for the maintainer (plan 3 Task 8 Step 2, not run by an agent): the real-ma
   - [ ] With the app closed, the first tool call opens it, and the call succeeds within 15 s.
   - [ ] Opening Claude Code alone does not open the app.
   - [ ] No sessions: `run_app` starts one on the current Mac, hands its Metro to the session (no popup), and the run's lines appear in the session's output panel. The left panel shows "Metro :8081 → Mac :18081".
-  - [ ] The AI badge shows on the tab and the row. The banner names the client, and a dot shows where it taps.
+  - [ ] The AI badge shows on the tab and the row while the agent is attached. The banner names the client only while it acts (a call, and 3 s after; the agent sends `busy`), and a dot shows where it taps. Stop hides the banner at once.
   - [ ] Stop during `run_app`: the agent's call returns at once, the build finishes in the output panel, the next call gets the Stop text once, and the call after runs normally.
   - [ ] Two sessions: a tool call before `attach_session` lists both, and `attach_session` works.
   - [ ] A second agent (Cursor or a second Claude Code) on the same session: the banner reads "… and 1 other agent …".

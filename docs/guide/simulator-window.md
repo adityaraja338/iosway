@@ -46,13 +46,13 @@ A session's tab and its pop-out share one stream. A session in a background tab 
 
 ## When an AI agent uses it
 
-An AI agent working through `iosway mcp` uses one of the app's sessions (see [AI agents](ai-agents.md)). While it does:
+An AI agent working through `iosway mcp` uses one of the app's sessions (see [AI agents](ai-agents.md)). Then:
 
-- the session's tab and its row in the left panel show an **AI** badge;
-- a banner over the simulator, in the main window and in a pop-out, reads "claude-code is using this session" (or "… and 1 other agent are using this session"), with a **Stop** button;
+- while the agent is attached, the session's tab and its row in the left panel show an **AI** badge;
+- while the agent is acting (from the start of one of its tool calls until 3 s after it ends, so quick calls don't flicker it), a banner over the simulator, in the main window and in a pop-out, reads "claude-code is using this session" (or "… and 1 other agent are using this session"), with a **Stop** button;
 - a dot fades where the agent taps, long-presses or starts a swipe, for about 1.5 s.
 
-You can keep using the simulator: clicks outside the banner reach it as usual. **Stop** on the banner tells the agent to stop: its call in flight returns at once (a sync or build already running on the Mac finishes in the output panel), and its next call tells it you pressed Stop, so it checks with you before carrying on. The session and its simulator keep running. The badge and banner go when the agent closes its server.
+You can keep using the simulator: clicks outside the banner reach it as usual. **Stop** on the banner tells the agent to stop: its call in flight returns at once (a sync or build already running on the Mac finishes in the output panel), and its next call tells it you pressed Stop, so it checks with you before carrying on. The banner hides at once; the agent stays attached (the badge stays), and its next call that acts shows the banner again. The session and its simulator keep running. The badge goes when the agent closes its server.
 
 Current limits in live mode: pinch and other two-finger gestures aren't supported yet, and typing uses a US keyboard layout.
 

@@ -651,6 +651,10 @@ impl ApplicationHandler for App {
             self.next_check = now + CONFIG_CHECK;
             self.check_config();
         }
+        // An agent's banner linger ended: its banner goes.
+        for id in self.agents.linger_over(now) {
+            self.redraw_session(id);
+        }
         // A session stopped or New session left a Mac: its connection goes if nothing else uses it.
         self.drop_unused_macs();
         let home = self.new_session.as_ref().is_some_and(|n| n.mac.is_none());
@@ -663,7 +667,8 @@ impl ApplicationHandler for App {
         self.process_outbox(el);
         let timers = [Some(self.next_check), (home && !self.refreshing).then_some(self.next_refresh), (!self.polling_metros).then_some(self.next_metro)];
         let views = self.main.iter().chain(self.popouts.iter()).filter_map(|v| v.next_deadline());
-        match self.sessions.iter().filter_map(|s| s.next_deadline()).chain(views).chain(timers.into_iter().flatten()).min() {
+        let timers = timers.into_iter().flatten().chain(self.agents.next_deadline());
+        match self.sessions.iter().filter_map(|s| s.next_deadline()).chain(views).chain(timers).min() {
             Some(t) => el.set_control_flow(ControlFlow::WaitUntil(t.max(now + Duration::from_millis(1)))),
             None => el.set_control_flow(ControlFlow::Wait),
         }
@@ -681,7 +686,7 @@ impl App {
             Some(i) => self.popouts.get_mut(i)?,
         };
         // ponytail: the banner's text is worked out per event; a few names, cheap.
-        v.agents = v.session().and_then(|id| app_ui::banner_text(&self.agents.names_on(id)));
+        v.agents = v.session().and_then(|id| app_ui::banner_text(&self.agents.acting_on(id, Instant::now())));
         let sess = v.session().and_then(|id| self.sessions.get_mut(id));
         // The Metro popup waits while another question is open.
         let metro = self.metro_asks.first().filter(|_| !self.quitting && self.stop_asked.is_none() && parts.as_ref().is_some_and(|p| p.1.is_none())).cloned();
@@ -1495,7 +1500,8 @@ impl App {
     // ---- AI agents --------------------------------------------------------------------
 
     // Stop on the banner: each agent's call in flight returns now, and its
-    // next one says the person pressed Stop (at this time).
+    // next one says the person pressed Stop (at this time). The banner hides
+    // until an agent's next call; the agents stay attached.
     fn stop_agents(&mut self, id: SessionId) {
         let text = stopped_text(&self.agents.names_on(id));
         if self.agents.stop(id, &agents::clock(&platform::timestamp())) == 0 {
@@ -1504,6 +1510,7 @@ impl App {
         if let (Some(s), Some(t)) = (self.sessions.get_mut(id), text) {
             s.toast(t, false);
         }
+        self.redraw_session(id);
     }
 
     // A session as agents see it.
@@ -1540,7 +1547,7 @@ impl App {
                     self.redraw_session(id);
                 }
             }
-            // Only Action comes without an id, and it gets no reply.
+            // Only Action and Busy come without an id, and they get no reply.
             ServerEvent::Message { agent, id, msg } => self.on_agent_msg(agent, id.unwrap_or_default(), msg),
         }
     }
@@ -1592,6 +1599,11 @@ impl App {
                 }
             }
             ToApp::Action { .. } => {}
+            ToApp::Busy { busy, .. } => {
+                if let Some(id) = self.agents.set_busy(agent, busy, Instant::now()) {
+                    self.redraw_session(id);
+                }
+            }
         }
     }
 
