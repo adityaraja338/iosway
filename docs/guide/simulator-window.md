@@ -44,6 +44,16 @@ Quality presets trade sharpness for bandwidth and Mac load: `sharp` is full reso
 
 A session's tab and its pop-out share one stream. A session in a background tab keeps its connection, and the Mac stops sending it video until it's shown again. The Mac stops streaming 30 seconds after the session stops, so it doesn't use the Mac's resources when you're not looking. If the host booted the simulator for the window, it shuts it down then too (unless a sync or run is going on); a simulator that was already running is left alone.
 
+## When an AI agent uses it
+
+An AI agent working through `iosway mcp` uses one of the app's sessions (see [AI agents](ai-agents.md)). While it does:
+
+- the session's tab and its row in the left panel show an **AI** badge;
+- a banner over the simulator, in the main window and in a pop-out, reads "claude-code is using this session" (or "… and 1 other agent are using this session"), with a **Stop** button;
+- a dot fades where the agent taps, long-presses or starts a swipe, for about 1.5 s.
+
+You can keep using the simulator: clicks outside the banner reach it as usual. **Stop** on the banner tells the agent to stop: its call in flight returns at once (a sync or build already running on the Mac finishes in the output panel), and its next call tells it you pressed Stop, so it checks with you before carrying on. The session and its simulator keep running. The badge and banner go when the agent closes its server.
+
 Current limits in live mode: pinch and other two-finger gestures aren't supported yet, and typing uses a US keyboard layout.
 
 ## Video decoding

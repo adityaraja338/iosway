@@ -44,14 +44,38 @@ Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com
 
 ## Log
 
+2026-12-07: M5 round 2 plan 3 — agents in the app (plan `docs/superpowers/plans/2026-12-06-m5r2-plan3-agents-in-the-app.md`, spec phase 2). The app serves a local endpoint on `127.0.0.1` (a random port) and writes `app.json` (port, token, pid; 0600 on Unix) in the client folder; `iosway_core::app_link` holds the file, the JSON-lines messages, the server, the agent's client and a `FakeApp` for tests (docs/protocol.md, "PC-local: the app endpoint"; not host protocol, no bump). `iosway mcp` opens the app at the first tool call that needs it (`iosway-agent start`, waits 15 s, else a clear error; no headless path) and acts on one session: one is used, none starts one (not under `--read-only`), several is an error listing them; a session stopped in the app, or an app closed and reopened, keeps erroring until `attach_session` / `start_session`. New tools `list_sessions`, `attach_session`, `start_session` (27 in all). `--device` applies only to a session the server starts. `run_app` hands its Metro to the session first (no popup) and runs through the app's `start_run`, so the lines land in the output panel; another project's session is refused. The app shows an AI badge on the tab and the row, a banner "<client> is using this session" with Stop, and a dot that fades where the agent taps. Stop returns the call in flight at once (the Mac's run finishes on its own), and the next call gets "The user pressed Stop in iosway at HH:MM … Nothing was done …" once. Also on main: the left panel's selected row is readable, and its Stop asks "Stop <sim>?" then shuts the simulator down on the Mac (skipped when another session shows it; pop-out Close the session and Quit don't). Docs: ai-agents, AGENTS.md, protocol, simulator-window, daily-use, where-things-stand. Next: the real-machine check below, then plan 4 (`pull_file`, "Connect an AI agent").
+
+Plan 2's real-machine check, run on Windows on 2026-12-07: items 1–5 PASS (start and a second start, two sessions, instant tab switch with no host reconnects, a pop-out and its tab both control, two Expo apps on 8081/8082 each with its own Mac port 18081/18082). Items 6–7 (quit and tunnel helpers; latency, input, clipboard, high-DPI) are still being checked.
+
+Left for the maintainer (plan 3 Task 8 Step 2, not run by an agent): the real-machine check. Use a branch host on 7979 (temp `IOSWAY_HOME`) and a temp `IOSWAY_CLIENT_HOME`, with Claude Code running `iosway mcp` in an Expo project.
+- On macOS and on Windows:
+  - [ ] With the app closed, the first tool call opens it, and the call succeeds within 15 s.
+  - [ ] Opening Claude Code alone does not open the app.
+  - [ ] No sessions: `run_app` starts one on the current Mac, hands its Metro to the session (no popup), and the run's lines appear in the session's output panel. The left panel shows "Metro :8081 → Mac :18081".
+  - [ ] The AI badge shows on the tab and the row. The banner names the client, and a dot shows where it taps.
+  - [ ] Stop during `run_app`: the agent's call returns at once, the build finishes in the output panel, the next call gets the Stop text once, and the call after runs normally.
+  - [ ] Two sessions: a tool call before `attach_session` lists both, and `attach_session` works.
+  - [ ] A second agent (Cursor or a second Claude Code) on the same session: the banner reads "… and 1 other agent …".
+  - [ ] Stop session while attached: the next call errors with the list and doesn't re-attach.
+  - [ ] Quit the app: the agent's next call reopens it and says the old session is gone.
+  - [ ] The agent's project differs from the session's Metro: `run_app` refuses with the pinned text.
+- Windows only:
+  - [ ] `app.json` is in `%APPDATA%`'s iosway folder.
+  - [ ] `iosway-agent start` from `iosway mcp` opens no console window.
+  - [ ] The firewall prompt doesn't appear (loopback only).
+  - [ ] High-DPI: the dot lands on the tapped element at 150%.
+- [ ] macOS / Linux: `ls -l app.json` shows `-rw-------`.
+- [ ] No change in video latency, input, clipboard or high-DPI.
+
 2026-12-05: M5 round 2 plan 2 — the iosway app with many sessions (plan `docs/superpowers/plans/2026-12-05-m5r2-plan2-the-app.md`, spec `docs/superpowers/specs/2026-12-05-m5-round2-one-app-many-sessions-design.md`). `iwa start` (also plain `iosway`, `iosway start`, `iosway-agent start`) opens one app per PC and returns; a second start brings it forward, and `iosway view -d <sim>` selects or starts that session on the current Mac. A session is one paired Mac plus one simulator; the main window has a left panel (Mac, simulator, project, Metro state; Stop, Pop out, New session), tabs, and an output panel per session. Background tabs send `/live` `pause` and keep their stream and last frame, so a tab switch is instant (`resume` replays the GOP; protocol 5, `src/agent/live.js`). Pop-outs share the session's stream; closing one asks Back to the app / Close the session / Cancel. Closing the main window always asks "Quit iosway?" and Quit stops every session and removes their Metro ports. The Metro popup connects a new Metro to a session (preselecting the only one without a running Metro) and runs it through `iosway_core::run_ios`, the one run path `iosway run ios`, `iosway mcp` and the app share. One connection per Mac (`desktop/src/gpu/conn.rs`) is shared by its sessions; sessions own the stream (`gpu/session.rs`) and views draw them (`gpu/viewer.rs`). Tunnel files and helpers are per Mac (`tunnel-<agentId>.json`, `iosway tunnel serve --mac <agentId>`), so two Macs each tunnel a Metro; the app starts the helper from the `iosway` exe next to `iosway-agent`. The app no longer follows or changes the current Mac; only pairing and `iosway macs use` do. Deleted: the terminal server and its keys (`cmd/session.rs`, `crossterm`), the server ↔ window link (`--link`, `--action`), the window registry (`windows.json`), `iosway view --new-window/--replace`, the in-window device menu and Macs button, the single `tunnel.json`. Docs updated (daily-use, simulator-window, install-client, protocol, README, architecture, where-things-stand). Known: `cargo clippy -D warnings` flags `Font::IconSmall` in `desktop/src/gpu/render.rs` as unused (font code another session is changing; left alone). Next: the real-machine check below, then plan 3 (agents, MCP, `app.json`).
 
 Left for the maintainer (plan 2 Task 10 Step 2, not run by an agent): the real-machine check. Use a branch host on 7979 (temp `IOSWAY_HOME`) and a temp `IOSWAY_CLIENT_HOME`, on Windows and on macOS:
-- [ ] `iwa start` returns at once, and a second `iwa start` brings the window forward.
-- [ ] Two sessions on two simulators of one Mac, then one on a second Mac if available.
-- [ ] Tab switch is instant, with no "viewer joined" in the host log.
-- [ ] A pop-out plus its tab both control the simulator.
-- [ ] Two Expo apps on 8081 and 8082 each connect through the popup and get their own Mac ports.
+- [x] `iwa start` returns at once, and a second `iwa start` brings the window forward. (Windows, 2026-12-07)
+- [x] Two sessions on two simulators of one Mac, then one on a second Mac if available. (Windows, 2026-12-07)
+- [x] Tab switch is instant, with no "viewer joined" in the host log. (Windows, 2026-12-07)
+- [x] A pop-out plus its tab both control the simulator. (Windows, 2026-12-07)
+- [x] Two Expo apps on 8081 and 8082 each connect through the popup and get their own Mac ports. (Windows, 2026-12-07: 18081 and 18082)
 - [ ] Closing the main window asks, then quits, and the tunnel helpers exit once their ports are gone.
 - [ ] No change in video latency, input, clipboard or high-DPI.
 

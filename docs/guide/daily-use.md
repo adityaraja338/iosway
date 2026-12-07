@@ -18,7 +18,8 @@ The dev server's own output stays in its terminal. What iosway does for a sessio
 
 The app holds sessions. A session is one paired Mac and one of its simulators. You can have several at once, on the same Mac or on different Macs.
 
-- **The left panel** lists the sessions: the Mac, the simulator, the project and its Metro (`No Metro`, `Metro :8081 → Mac :18081`, or `Metro stopped`). The selected one has **Stop** and **Pop out**. **New session** is at the bottom.
+- **The left panel** lists the sessions: the Mac, the simulator, the project and its Metro (`No Metro`, `Metro :8081 → Mac :18081`, or `Metro stopped`). The selected one has **Stop** and **Pop out**. **New session** is at the bottom. A session an AI agent uses has an **AI** badge (see [AI agents](ai-agents.md)).
+- **Stop** asks "Stop <simulator>?" first. Then the session ends and its simulator shuts down on the Mac, unless another session shows the same simulator. Ending a session any other way (Close the session on a pop-out, or Quit) leaves the simulator to the Mac, which shuts down one it booted itself after 30 seconds unused.
 - **The tabs** across the top switch sessions. A tab is named after its simulator, plus the Mac when two sessions use simulators with the same name. Switching is instant: a session in a background tab keeps its connection and its last picture, and the Mac stops sending it video until you come back.
 - **The output panel** at the bottom shows the selected session's run: sync, build, launch, and errors.
 - **Pop out** moves a session into its own window, sized to the phone. Its tab stays, and both control the same simulator. Closing a pop-out asks: **Back to the app** (the session keeps running in its tab), **Close the session**, or **Cancel**.

@@ -748,6 +748,50 @@ Without a running host, `iosway-host pcs` and `unpair` read and edit
 `clients.json` directly (the host loads it at start). `iosway-host pair`
 needs the running host.
 
+## PC-local: the app endpoint (`app.json`)
+
+**Not host protocol**, and no protocol bump: it never leaves the PC. The iosway
+app (`desktop/`) serves it, and `iosway mcp` (`crates/cli/src/mcp/`) uses it.
+Both sides are `iosway_core::app_link` (`crates/core/src/app_link.rs`).
+
+- **The file:** `app.json` in the client's folder (`IOSWAY_CLIENT_HOME`, else
+  `%APPDATA%\iosway`, else `~/.config/iosway`):
+  `{"port": 50123, "token": "…", "pid": 4242}`. `token` is 16 random bytes,
+  base64url, new at every start. On Unix the file is mode 0600, also when it
+  replaces an older file. The app writes it at start and removes it at quit,
+  only when the file still holds its own pid.
+- **Loopback only:** the app listens on `127.0.0.1` on a free port, nothing else.
+- **Framing:** one JSON object per line, `\n`-terminated, tagged by `t`.
+- **Hello:** the agent's first line is
+  `{"t":"hello","token":"…","client":"claude-code"}` (`client` is MCP's
+  `clientInfo.name`). The app answers `{"t":"welcome"}`. A first line that
+  isn't a hello with the right token, or no line within 5 s, closes the
+  connection with nothing written. A bad line, or a second hello, later closes
+  it too.
+- **Requests** carry an `id`; the reply is `{"t":"reply","id":n, …}` with
+  `error`, `sessions`, `session` or `run`. Replies can come in any order.
+- **Stale file:** the agent counts no app when the file is missing or
+  unreadable, its `pid` isn't alive, the port refuses, or no welcome comes
+  within 5 s. Then `iosway mcp` runs `iosway-agent start` once and retries every
+  100 ms for up to 15 s.
+
+A session (`SessionInfo`) is
+`{"id":1,"mac":"<config key>","macName":"Mac mini","udid":"…","simulator":"iPhone 17","project":"/p/app"|null,"metroPort":8081|null,"macPort":18081|null,"agents":["claude-code"]}`.
+
+| Agent sends | App answers |
+| --- | --- |
+| `{"id":1,"t":"list"}` | `sessions`: every session. |
+| `{"id":2,"t":"attach","session":3}` | `session` (the agent is now on it), or `sessions` when 3 is gone. |
+| `{"id":3,"t":"start","mac":null,"device":"iPad Air"}` | `session`: a new session (a new, selected tab) on `mac` (name or key; null: the current Mac) with `device` (null: a free simulator), the agent on it; or `error` (`No simulator matches "iPad Air".`). |
+| `{"id":4,"t":"metro","session":3,"port":8081,"root":"/p/app"}` | `session`. The Metro becomes the session's only when it has none, so the app's Metro popup never asks about it; the agent compares `project` with its own. |
+| `{"id":5,"t":"run","session":3,"rebuild":false,"relaunch":false}` | `run`: `{ok, lost, error, tail, macPort, lines: [{style, text}]}` when the app's run ends. `relaunch` skips the sync. `error` when a run is already going or the session has no project. |
+| `{"t":"action","session":3,"kind":"tap","x":120.5,"y":300.0}` | Nothing. Where the agent acted, in points, for the tap dot; `x`/`y` null for `type_text`, `scroll`, `press_button`. |
+
+The app also sends, unasked, `{"t":"stop","session":3,"at":"14:02"}` to the
+agents on a session when the person presses Stop on its banner. The agent's
+call in flight returns; its next call errors once (see
+[AI agents](guide/ai-agents.md#watching-it-and-stop)).
+
 ## Versioning
 
 - **The range rule:** a host serves clients of protocol
