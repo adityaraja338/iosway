@@ -275,7 +275,7 @@ pub async fn bind() -> std::io::Result<TcpListener> {
 
 /// Accepts agents until the listener fails. A connection must send a Hello with `token` within
 /// HELLO_WAIT, else it's closed with nothing written. A bad line after the hello also closes it.
-/// Joined is sent after the Welcome is written; Left when the connection ends (only after a Joined).
+/// Joined is sent before the agent can read its Welcome; Left when the connection ends (only after a Joined).
 pub async fn serve(
     listener: TcpListener,
     token: String,
@@ -307,7 +307,7 @@ async fn agent_conn(
     wait: Duration,
     on: &(impl Fn(ServerEvent) + ?Sized),
 ) {
-    let (r, mut w) = stream.into_split();
+    let (r, w) = stream.into_split();
     let mut lines = BufReader::new(r).lines();
     let Ok(Ok(Some(first))) = tokio::time::timeout(wait, lines.next_line()).await else {
         return;
@@ -320,13 +320,13 @@ async fn agent_conn(
         }) if t == token => client,
         _ => return,
     };
-    if write_line(&mut w, &ToAgent::Welcome).await.is_err() {
-        return;
-    }
     let (tx, rx) = mpsc::unbounded_channel();
     // Dropped when the reader ends, which stops the writer and closes the socket
     // even while the app still holds a tx.
     let (_done, done_rx) = oneshot::channel::<()>();
+    // The Welcome goes first in the queue, and the app hears Joined before the
+    // agent can see it, so the app always knows an agent that's talking to it.
+    let _ = tx.send(ToAgent::Welcome);
     spawn_writer(w, rx, done_rx);
     on(ServerEvent::Joined { agent, client, tx });
     while let Ok(Some(line)) = lines.next_line().await {
