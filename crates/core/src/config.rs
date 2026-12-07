@@ -192,25 +192,35 @@ impl ConfigStore {
     /// Writes the file as Node does (`JSON.stringify(cfg, null, 2)`, no trailing
     /// newline, mode 0600 on Unix), creating the folder. Returns the file's path.
     fn write(&self, cfg: &ConfigFile) -> Result<PathBuf> {
-        std::fs::create_dir_all(&self.dir)?;
         let file = self.file();
-        let text = serde_json::to_string_pretty(cfg)?;
-        #[cfg(unix)]
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&file)?;
-            f.write_all(text.as_bytes())?;
-        }
-        #[cfg(not(unix))]
-        std::fs::write(&file, text)?;
+        write_private(&file, &serde_json::to_string_pretty(cfg)?)?;
         Ok(file)
     }
+}
+
+/// Writes `text` to `path`, creating its folder, readable only by this user on
+/// Unix (mode 0600). An older file with a looser mode is tightened too, since
+/// `open` only applies the mode to a new file.
+pub(crate) fn write_private(path: &Path, text: &str) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(text.as_bytes())?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, text)?;
+    Ok(())
 }
 
 /// config.json: this PC's id, the current Mac's key and the paired Macs.

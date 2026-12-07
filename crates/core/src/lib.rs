@@ -14,6 +14,7 @@
 //! doctor). M3 (docs/plans/m3-connect.md) adds discovery,
 //! netif and wake (W3), and tunnel and tunnel_files (W4).
 
+pub mod app_link;
 pub mod client;
 pub mod config;
 pub mod devices;

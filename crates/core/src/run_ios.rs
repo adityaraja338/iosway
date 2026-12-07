@@ -6,6 +6,8 @@ use std::future::Future;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::{Config, ConfigStore};
 use crate::doctor::direct_from_env;
 use crate::metro;
@@ -45,7 +47,8 @@ pub struct IosOptions {
 }
 
 /// How a line is coloured. The CLI paints it; the app and `iosway mcp` read it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Style {
     Plain,
     Cyan,
@@ -58,7 +61,7 @@ pub enum Style {
 }
 
 /// One line of `run ios` output and how it's coloured.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunLine {
     pub style: Style,
     pub text: String,
