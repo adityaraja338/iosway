@@ -32,6 +32,7 @@ pub enum MetroState {
 pub struct OwnedMetro {
     tree: platform::Tree,
     lines: Arc<Mutex<Ring>>,
+    port: u16,
 }
 
 impl OwnedMetro {
@@ -70,7 +71,7 @@ impl OwnedMetro {
         if let Some(err) = tree.child.stderr.take() {
             readers.push(keep_lines(err, &lines));
         }
-        let mut m = OwnedMetro { tree, lines };
+        let mut m = OwnedMetro { tree, lines, port };
         let until = Instant::now() + START_WAIT;
         loop {
             if metro::metro_running(port).await {
@@ -102,6 +103,11 @@ impl OwnedMetro {
     /// cursor to pass next time.
     pub fn lines_since(&self, cursor: usize) -> (Vec<String>, usize) {
         self.lines.lock().unwrap().since(cursor)
+    }
+
+    /// The port it answers on.
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     /// Ends Metro's whole process tree (as dropping it does).
@@ -244,6 +250,7 @@ require("http")
         assert_eq!(lines[1], "warming up");
         assert_eq!(cursor, 2);
         assert_eq!(m.lines_since(cursor), (vec![], 2));
+        assert_eq!(m.port(), port);
         m.stop();
     }
 

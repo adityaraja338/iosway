@@ -1419,7 +1419,11 @@ fn start_and_view_open_the_app_off_windows() {
     let opened = |args: &[&str]| {
         let out = w.run_env(&pc, &w.outside(), args, &[("IOSWAY_AGENT_EXE", truth)]);
         assert_eq!(out.code, 0, "{}", out.all());
-        assert!(strip_ansi(&out.stdout).contains("✓ Opened iosway."), "{}", out.all());
+        assert!(
+            strip_ansi(&out.stdout).contains("✓ Opened iosway."),
+            "{}",
+            out.all()
+        );
     };
     opened(&["start"]);
     w.pair(&pc, &[]);
@@ -2640,12 +2644,28 @@ fn m3_two_pcs() {
 // M5: iosway mcp
 // ---------------------------------------------------------------------------
 
+/// No tunnel helpers: the fake app's runs go direct.
+struct NoHelpers;
+impl iosway_core::tunnel_files::HelperProcess for NoHelpers {
+    fn alive(&self, _pid: u32) -> bool {
+        false
+    }
+    fn spawn(&self, _store: &iosway_core::ConfigStore, _agent_id: &str) -> std::io::Result<u32> {
+        Err(std::io::Error::other("no helpers in tests"))
+    }
+}
+
 /// `iosway mcp` as an agent runs it: stdio piped, one JSON-RPC message per
-/// line. Metro is a test listener that already answers on the port, so it's
-/// the user's ("yours") and nothing starts `expo`. The fake tools don't serve
-/// idb_companion's gRPC, so the screen tools fail with an idb_companion error.
+/// line, through a fake iosway app (in this process) with one session whose
+/// runs go through `run_ios`, as the app's do. Metro is a test listener that
+/// already answers on the port, so it's the user's ("yours") and nothing
+/// starts `expo`. The fake tools don't serve idb_companion's gRPC, so the
+/// screen tools fail with an idb_companion error.
 #[test]
 fn mcp_runs_the_app_and_answers_only_json_rpc() {
+    use iosway_core::app_link::{fake, run_reply, SessionInfo};
+    use iosway_core::run_ios::{run_ios, IosOptions, RunLine};
+    use iosway_core::ConfigStore;
     use std::io::{BufRead, BufReader};
     use std::sync::mpsc;
 
@@ -2654,8 +2674,57 @@ fn mcp_runs_the_app_and_answers_only_json_rpc() {
     let pc = w.pc("pc");
     w.pair(&pc, &[]);
     let root = w.project("expo-cng", "agent-app");
-    let metro = live_metro().to_string();
-    let mut cmd = w.command(&pc, &root, &["mcp", "--metro-port", &metro], &[]);
+    let metro_port = live_metro();
+    let metro = metro_port.to_string();
+
+    let store = ConfigStore::at(&pc);
+    let cfg = store.load().unwrap();
+    let session = SessionInfo {
+        id: 1,
+        mac: iosway_core::config::key(&cfg),
+        mac_name: cfg.mac_name.clone().unwrap_or_default(),
+        udid: "AAAAAAAA-0000-4000-8000-000000000001".into(),
+        simulator: "iPhone 17 Pro".into(),
+        ..Default::default()
+    };
+    let (s, r) = (store.clone(), root.clone());
+    let run: fake::RunFn = Arc::new(move |info: SessionInfo, rebuild, relaunch| {
+        let (store, root) = (s.clone(), r.clone());
+        Box::pin(async move {
+            let opts = IosOptions {
+                device: Some(info.udid.clone()),
+                rebuild,
+                skip_sync: relaunch,
+                metro_port: info.metro_port.unwrap_or(metro_port),
+                direct: true,
+                metro_host: Some("127.0.0.1".into()),
+                ..Default::default()
+            };
+            let mut lines = Vec::new();
+            let r = run_ios(
+                &store,
+                Some(&info.mac),
+                &root,
+                opts,
+                &NoHelpers,
+                &mut |l: RunLine| lines.push(l),
+            )
+            .await;
+            let mut reply = run_reply(&r);
+            reply.lines = lines;
+            reply
+        })
+    });
+    let app = fake::FakeApp::start(&store, vec![session], Some(run));
+
+    // Never the real app, should the fake one not answer.
+    let truth = if cfg!(windows) { "cmd.exe" } else { "true" };
+    let mut cmd = w.command(
+        &pc,
+        &root,
+        &["mcp", "--metro-port", &metro],
+        &[("IOSWAY_AGENT_EXE", truth)],
+    );
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -2697,7 +2766,7 @@ fn mcp_runs_the_app_and_answers_only_json_rpc() {
     );
     assert_eq!(init["result"]["serverInfo"]["name"], "iosway");
     let list = ask(2, "tools/list", serde_json::json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 24);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 27);
 
     let (is_err, text) = tool(&ask(
         3,
@@ -2723,6 +2792,14 @@ fn mcp_runs_the_app_and_answers_only_json_rpc() {
         run["steps"].to_string().contains("Launching"),
         "the run's output goes into the result: {run}"
     );
+    assert_eq!(run["session"], 1, "{run}");
+    // The Metro went to the session before the run.
+    let seen = app.seen();
+    assert!(
+        seen.iter().any(|m| matches!(m, iosway_core::app_link::ToApp::Metro { session: 1, port, .. } if *port == metro_port)),
+        "{seen:?}"
+    );
+    assert_eq!(app.sessions()[0].agents, ["e2e"]);
 
     let (is_err, text) = tool(&ask(
         5,

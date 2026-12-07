@@ -13,6 +13,7 @@ pub const APP_WAIT: Duration = Duration::from_secs(15);
 const APP_POLL: Duration = Duration::from_millis(100);
 
 /// `iosway-agent start`, detached, no output (stdout is the MCP channel).
+#[cfg_attr(test, allow(dead_code))] // tests never start the real app
 pub fn start_app() -> Result<()> {
     let exe = crate::cmd::view::agent_exe()?;
     spawn_detached(&exe, &["start"], None)

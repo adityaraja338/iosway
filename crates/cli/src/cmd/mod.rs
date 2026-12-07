@@ -56,7 +56,6 @@ pub(crate) async fn ready_with(store: &ConfigStore, sink: &mut Sink<'_>) -> Resu
 
 /// [`ready_with`] for the saved Mac `mac` (its key), current or not: an app
 /// session's Mac.
-#[allow(dead_code)] // the mcp tools use it from plan 3 Task 3
 pub(crate) async fn ready_for(
     store: &ConfigStore,
     mac: &str,

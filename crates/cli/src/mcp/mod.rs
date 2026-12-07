@@ -5,8 +5,6 @@
 //! nothing this reaches prints to stdout (run output goes into results, notes
 //! to stderr).
 
-// ponytail: unused until the tools act on sessions (plan 3, Task 3), which drops this.
-#[allow(dead_code)]
 mod app;
 pub mod metro;
 mod tools;
@@ -85,6 +83,9 @@ async fn handle(tools: &mut Tools, line: &str) -> Option<Value> {
     let params = &msg["params"];
     let result = match method {
         "initialize" => {
+            if let Some(name) = params["clientInfo"]["name"].as_str() {
+                tools.client_name = name.to_string();
+            }
             let asked = params["protocolVersion"].as_str().unwrap_or_default();
             let version = PROTOCOL_VERSIONS
                 .iter()
@@ -137,7 +138,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_answers_every_request_in_json_lines() {
-        let (_home, mut tools) = paired(mock_agent(two_deletes));
+        let (home, mut tools) = paired(mock_agent(two_deletes));
         let answers = exchange(
             &mut tools,
             &[
@@ -170,6 +171,9 @@ mod tests {
         assert_eq!(
             names,
             [
+                "list_sessions",
+                "attach_session",
+                "start_session",
                 "app_status",
                 "run_app",
                 "reload_app",
@@ -208,6 +212,8 @@ mod tests {
         assert_eq!(answers[3]["error"]["code"], -32601);
         assert_eq!(answers[4]["error"]["code"], -32602);
         assert_eq!(answers[5]["result"], json!({}));
+        // The app knows the agent by its clientInfo name.
+        assert_eq!(home.app.sessions()[0].agents, ["t"]);
     }
 
     fn names(list: &Value) -> Vec<&str> {
@@ -244,6 +250,8 @@ mod tests {
         assert_eq!(
             names(&answers[0]),
             [
+                "list_sessions",
+                "attach_session",
                 "app_status",
                 "screenshot",
                 "describe_ui",

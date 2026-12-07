@@ -1,10 +1,13 @@
-//! The 24 tools of `iosway mcp` and the state they share: the Metro this
-//! server owns, and the native log reader.
+//! The 27 tools of `iosway mcp` and the state they share: the link to the
+//! iosway app and the session it attached, the Metro this server owns, and
+//! the native log reader. Every tool but the session ones, `app_status` and
+//! `list_devices` acts on the attached session's Mac and simulator.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use iosway_core::app_link::{describe, AppLink, Reply, SessionInfo, ToApp, APP_CLOSED};
 use iosway_core::metro::{metro_running, reload};
 use iosway_core::sync::{find_project_root, project_id};
 use iosway_core::types::{
@@ -13,10 +16,16 @@ use iosway_core::types::{
 use iosway_core::{Client, ConfigStore, Error, Result};
 use serde_json::{json, Value};
 
+use super::app::{find_or_start, gone_text, pick, same_project, Attached, Pick, APP_WAIT};
 use super::metro::{MetroState, OwnedMetro, Ring};
-use crate::cmd::ready_with;
-use crate::cmd::tunnel::CliHelpers;
-use iosway_core::run_ios::{run_ios, IosOptions, RunLine, Style};
+use crate::cmd::{ready_for, ready_with};
+use iosway_core::run_ios::{RunLine, Style};
+
+/// How `iosway mcp` opens the app when none answers. Tests never start the real one.
+#[cfg(not(test))]
+const START_APP: fn() -> Result<()> = super::app::start_app;
+#[cfg(test)]
+const START_APP: fn() -> Result<()> = || Err(Error::Other("Tests never start the app.".into()));
 
 /// Lines `logs` returns per call; the rest wait for the next call.
 const MAX_LINES: usize = 200;
@@ -35,7 +44,9 @@ const BUNDLE_WAIT: (Duration, Duration) = (Duration::from_secs(90), Duration::fr
 const BUNDLE_WAIT: (Duration, Duration) = (Duration::from_millis(300), Duration::from_millis(20));
 const THEIR_METRO: &str = "Metro was started outside iosway mcp; its output is in that terminal.";
 /// The tools `--read-only` keeps: none of them changes the app or the simulator.
-const READ_ONLY: [&str; 7] = [
+const READ_ONLY: [&str; 9] = [
+    "list_sessions",
+    "attach_session",
     "app_status",
     "list_devices",
     "screenshot",
@@ -74,9 +85,17 @@ fn all_tools() -> Vec<Value> {
     let n = |d: &str| json!({ "type": "number", "description": d });
     let b = |d: &str| json!({ "type": "boolean", "description": d });
     vec![
+        tool("list_sessions", "The iosway app's sessions (one Mac and one simulator each): id, Mac, simulator, project, Metro port, attached agents, and which one this server uses.", json!({}), &[]),
+        tool("attach_session", "Use session id for every later call (from list_sessions).", json!({
+            "id": n("The session's id."),
+        }), &["id"]),
+        tool("start_session", "Start a new session in the iosway app (a new tab) and use it: on mac (name, default the current Mac) with device (simulator name or UDID, default a free one).", json!({
+            "mac": s("The Mac's name (default: the current Mac)."),
+            "device": s("Simulator name or UDID (default: a free one)."),
+        }), &[]),
         tool("app_status", "Where things stand: is the Mac reachable, does it have the agent tools and idb_companion, is Metro running (and started by this server), which project and simulator. Cheap; call it first.", json!({}), &[]),
         tool("run_app", "Get the app on the simulator: starts Metro if nothing runs on its port, syncs the project to the Mac, builds only if native code changed, installs, launches, then describes the screen. Call it before checking a change, and again after native changes.", json!({
-            "device": s("Simulator name or UDID, e.g. \"iPhone 17 Pro\" (default: the Mac's choice, then whatever was used last)."),
+            "device": s("Simulator name or UDID; it must be the session's (start_session for another)."),
             "rebuild": b("Force a native build."),
         }), &[]),
         tool("reload_app", "Reload the app's JavaScript (relaunches the app if Metro can't). Use it when Fast Refresh didn't pick a change up; returns the screen once it settles.", json!({}), &[]),
@@ -118,9 +137,9 @@ fn all_tools() -> Vec<Value> {
         tool("logs", "New log lines since the last call (up to 200 at a time): metro has JS console output and bundling errors, native has the app's simulator log. Read them when something didn't work.", json!({
             "source": { "type": "string", "enum": ["metro", "native"], "description": "metro (JS) or native (the app process)." },
         }), &["source"]),
-        tool("list_devices", "The Mac's simulators: name, udid, iOS version and whether each is booted. Use a name with boot_device or run_app.", json!({}), &[]),
-        tool("boot_device", "Boot a simulator; later calls use it (as run_app's device does).", json!({
-            "device": s("Simulator name or UDID, from list_devices."),
+        tool("list_devices", "The Mac's simulators: name, udid, iOS version and whether each is booted. Use a name with start_session.", json!({}), &[]),
+        tool("boot_device", "Boot the session's simulator (start_session for another).", json!({
+            "device": s("Simulator name or UDID; it must be the session's."),
         }), &["device"]),
         tool("open_url", "Open a link in the simulator: a deep link (myapp://…) or a universal link, to check the app handles it.", json!({
             "url": s("The link to open."),
@@ -172,7 +191,14 @@ pub(super) struct Tools {
     store: ConfigStore,
     /// Where the project is looked for.
     dir: PathBuf,
+    /// The agent's name (MCP's clientInfo), which the app shows.
+    pub(super) client_name: String,
+    /// The app, connected at the first call that needs it.
+    link: Option<AppLink>,
+    attached: Attached,
+    /// `--device`: only for a session this server starts.
     device: Option<String>,
+    /// `--metro-port`: for a session that has no Metro yet.
     metro_port: u16,
     /// Set by `run_app`; an owned Metro is stopped when this is dropped.
     metro: Option<MetroState>,
@@ -184,6 +210,8 @@ pub(super) struct Tools {
 
 /// The app's native log, read in the background from the first time it's wanted.
 struct NativeLogs {
+    /// The simulator it reads.
+    udid: String,
     lines: Arc<Mutex<Ring>>,
     task: tokio::task::JoinHandle<()>,
     cursor: usize,
@@ -207,6 +235,9 @@ impl Tools {
         Tools {
             store,
             dir,
+            client_name: "An AI agent".into(),
+            link: None,
+            attached: Attached::None,
             device,
             metro_port,
             metro: None,
@@ -219,70 +250,216 @@ impl Tools {
     /// The `tools/call` result for `name`, or None for an unknown tool. A
     /// failure is a result with `isError`, never an `Err`.
     pub(super) async fn call(&mut self, name: &str, args: &Value) -> Option<Value> {
-        if self.read_only
-            && !READ_ONLY.contains(&name)
-            && all_tools().iter().any(|t| t["name"] == name)
-        {
+        if !all_tools().iter().any(|t| t["name"] == name) {
+            return None;
+        }
+        if self.read_only && !READ_ONLY.contains(&name) {
             let why = format!(
                 "iosway mcp runs read-only (--read-only): {name} changes the app or the simulator."
             );
             return Some(result(why, true));
         }
         let r = match name {
+            "list_sessions" => self.list_sessions().await,
+            "attach_session" => self.attach_session(args).await,
+            "start_session" => self.start_session(args).await,
+            // These two never start a session.
             "app_status" => self.app_status().await,
-            "run_app" => self.run_app(args).await,
-            "reload_app" => self.reload_app().await,
-            "screenshot" => self.screenshot(args).await,
-            "describe_ui" => self.describe_ui(args).await,
-            "tap" => self.act("tap", args).await,
-            "type_text" => self.act("type", args).await,
-            "scroll" => self.act("scroll", args).await,
-            "swipe" => self.swipe(args).await,
-            "press_button" => self.press_button(args).await,
-            "wait_for" => self.wait_for(args).await,
-            "logs" => self.logs(args).await,
             "list_devices" => self.list_devices().await,
-            "boot_device" => self.boot_device(args).await,
+            _ => match self.session().await {
+                Ok(s) => self.on_session(&s, name, args).await,
+                Err(e) => Err(e),
+            },
+        };
+        Some(r.unwrap_or_else(|e| result(message(&e), true)))
+    }
+
+    /// The tools that act on session `s`.
+    async fn on_session(&mut self, s: &SessionInfo, name: &str, args: &Value) -> Result<Value> {
+        match name {
+            "run_app" => self.run_app(s, args).await,
+            "reload_app" => self.reload_app(s).await,
+            "screenshot" => self.screenshot(s, args).await,
+            "describe_ui" => self.describe_ui(s, args).await,
+            "tap" => self.act(s, "tap", args).await,
+            "type_text" => self.act(s, "type", args).await,
+            "scroll" => self.act(s, "scroll", args).await,
+            "swipe" => self.swipe(s, args).await,
+            "press_button" => self.press_button(s, args).await,
+            "wait_for" => self.wait_for(s, args).await,
+            "logs" => self.logs(s, args).await,
+            "boot_device" => self.boot_device(s, args).await,
             "open_url" => match str_arg(args, "url") {
-                Some(url) => self.sim("url", Some(json!(url))).await,
+                Some(url) => self.sim(s, "url", Some(json!(url))).await,
                 None => Err(Error::Other("open_url needs url.".into())),
             },
             "set_appearance" => match args["mode"].as_str() {
-                Some(m @ ("dark" | "light")) => self.sim(m, None).await,
+                Some(m @ ("dark" | "light")) => self.sim(s, m, None).await,
                 _ => Err(Error::Other("mode must be \"dark\" or \"light\".".into())),
             },
             "set_location" => match location(args) {
-                Ok(v) => self.sim("location", Some(json!(v))).await,
+                Ok(v) => self.sim(s, "location", Some(json!(v))).await,
                 Err(e) => Err(e),
             },
             "send_push" => match &args["payload"] {
-                p @ Value::Object(_) => self.sim("push", Some(p.clone())).await,
+                p @ Value::Object(_) => self.sim(s, "push", Some(p.clone())).await,
                 _ => Err(Error::Other(
                     "payload must be a JSON object, e.g. {\"aps\":{\"alert\":\"Hi\"}}.".into(),
                 )),
             },
-            "long_press" => self.act("longpress", args).await,
-            "record_start" => self.record_start().await,
-            "record_stop" => self.record_stop(args).await,
-            "crashes" => self.crashes(args).await,
+            "long_press" => self.act(s, "longpress", args).await,
+            "record_start" => self.record_start(s).await,
+            "record_stop" => self.record_stop(s, args).await,
+            "crashes" => self.crashes(s, args).await,
             "grant_permission" => match str_arg(args, "service") {
-                Some(s) => self.sim("grant", Some(json!(s))).await,
+                Some(v) => self.sim(s, "grant", Some(json!(v))).await,
                 None => Err(Error::Other(format!(
                     "grant_permission needs service, one of: {}.",
                     SERVICES.join(", ")
                 ))),
             },
-            "erase_device" => self.sim("erase", None).await,
-            _ => return None,
-        };
-        Some(r.unwrap_or_else(|e| result(message(&e), true)))
+            "erase_device" => self.sim(s, "erase", None).await,
+            _ => unreachable!("{name} is in all_tools()"),
+        }
     }
 
-    /// A client for the paired Mac (woken or re-found if need be), marking
-    /// its calls as an agent's for the host's log.
-    async fn client(&self) -> Result<Client> {
-        let cfg = ready_with(&self.store, &mut to_stderr).await?;
+    /// The link to the app, (re)connected (or the app started) when there's
+    /// none or it closed. A new app has new session ids, so the session this
+    /// server was using is gone.
+    async fn link(&mut self) -> Result<&AppLink> {
+        if self.link.as_ref().is_none_or(AppLink::is_closed) {
+            self.link = None;
+            let link = find_or_start(&self.store, &self.client_name, APP_WAIT, START_APP).await?;
+            if let Attached::To(was) = &self.attached {
+                let now = link.request(ToApp::List).await?.sessions;
+                let text = gone_text(was, "is gone: iosway was closed", &now.unwrap_or_default());
+                self.attached = Attached::Gone(text);
+            }
+            self.link = Some(link);
+        }
+        Ok(self.link.as_ref().expect("just connected"))
+    }
+
+    /// The link as it is, for calls made after `session()` connected it.
+    fn app(&self) -> Result<&AppLink> {
+        self.link
+            .as_ref()
+            .ok_or_else(|| Error::Other(APP_CLOSED.into()))
+    }
+
+    /// Asks the app; its `error` is an Err.
+    async fn ask(&mut self, msg: ToApp) -> Result<Reply> {
+        let r = self.link().await?.request(msg).await?;
+        match r.error {
+            Some(e) => Err(Error::Other(e)),
+            None => Ok(r),
+        }
+    }
+
+    async fn sessions(&mut self) -> Result<Vec<SessionInfo>> {
+        Ok(self.ask(ToApp::List).await?.sessions.unwrap_or_default())
+    }
+
+    /// The attached session, fresh from the app (its Metro and ports
+    /// change), or None when none is attached yet. A stopped or gone
+    /// session errors until attach_session or start_session.
+    async fn attached(&mut self) -> Result<Option<SessionInfo>> {
+        self.link().await?;
+        let was = match &self.attached {
+            Attached::None => return Ok(None),
+            Attached::Gone(text) => return Err(Error::Other(text.clone())),
+            Attached::To(was) => was.clone(),
+        };
+        let r = self.ask(ToApp::Attach { session: was.id }).await?;
+        match r.session {
+            Some(s) => {
+                self.attached = Attached::To(s.clone());
+                Ok(Some(s))
+            }
+            None => {
+                let now = r.sessions.unwrap_or_default();
+                let text = gone_text(&was, "was stopped in iosway", &now);
+                self.attached = Attached::Gone(text.clone());
+                Err(Error::Other(text))
+            }
+        }
+    }
+
+    /// The session for this call: the attached one, else the only one, else
+    /// a new one (never under --read-only); several are an error that lists them.
+    async fn session(&mut self) -> Result<SessionInfo> {
+        if let Some(s) = self.attached().await? {
+            return Ok(s);
+        }
+        let sessions = self.sessions().await?;
+        match pick(&sessions, !self.read_only) {
+            Pick::Use(id) => self.attach(id).await,
+            Pick::Start => self.start(None, self.device.clone()).await,
+            Pick::Error(text) => Err(Error::Other(text)),
+        }
+    }
+
+    async fn attach(&mut self, id: u64) -> Result<SessionInfo> {
+        let r = self.ask(ToApp::Attach { session: id }).await?;
+        let s = r.session.ok_or_else(|| {
+            let now = r.sessions.unwrap_or_default();
+            Error::Other(format!(
+                "iosway has no session {id}. Sessions now:\n{}",
+                describe(&now)
+            ))
+        })?;
+        self.attached = Attached::To(s.clone());
+        Ok(s)
+    }
+
+    async fn start(&mut self, mac: Option<String>, device: Option<String>) -> Result<SessionInfo> {
+        let r = self.ask(ToApp::Start { mac, device }).await?;
+        let s = r
+            .session
+            .ok_or_else(|| Error::Other("iosway didn't start the session.".into()))?;
+        self.attached = Attached::To(s.clone());
+        Ok(s)
+    }
+
+    async fn list_sessions(&mut self) -> Result<Value> {
+        // Refreshed first, so a stopped one shows as not attached.
+        let attached = self.attached().await.ok().flatten().map(|s| s.id);
+        let sessions = self.sessions().await?;
+        Ok(result(
+            json!({ "sessions": sessions, "attached": attached }),
+            false,
+        ))
+    }
+
+    async fn attach_session(&mut self, args: &Value) -> Result<Value> {
+        let Some(id) = args["id"].as_u64() else {
+            return Err(Error::Other(
+                "attach_session needs id (a number from list_sessions).".into(),
+            ));
+        };
+        let s = self.attach(id).await?;
+        Ok(result(serde_json::to_value(s)?, false))
+    }
+
+    async fn start_session(&mut self, args: &Value) -> Result<Value> {
+        let s = self
+            .start(str_arg(args, "mac"), str_arg(args, "device"))
+            .await?;
+        Ok(result(serde_json::to_value(s)?, false))
+    }
+
+    /// A client for the Mac of `s` (else the current Mac), woken or re-found
+    /// if need be, marking its calls as an agent's for the host's log.
+    async fn mac_client(&self, s: Option<&SessionInfo>) -> Result<Client> {
+        let cfg = match s {
+            Some(s) => ready_for(&self.store, &s.mac, &mut to_stderr).await?,
+            None => ready_with(&self.store, &mut to_stderr).await?,
+        };
         Ok(Client::new(cfg).with_caller("mcp"))
+    }
+
+    async fn client_for(&self, s: &SessionInfo) -> Result<Client> {
+        self.mac_client(Some(s)).await
     }
 
     /// The project id, when the server runs inside a project (the host finds
@@ -295,30 +472,44 @@ impl Tools {
         find_project_root(&self.dir)
     }
 
+    /// The session's Metro port, else `--metro-port`.
+    fn metro_port_of(&self, s: &SessionInfo) -> u16 {
+        s.metro_port.unwrap_or(self.metro_port)
+    }
+
     async fn app_status(&mut self) -> Result<Value> {
-        let (mac, idb) = match self.mac_status().await {
+        self.link().await?;
+        let session = self.attached().await.ok().flatten();
+        let count = self.sessions().await?.len();
+        let (mac, idb) = match self.mac_status(session.as_ref()).await {
             Ok(v) => v,
             Err(e) => (
                 json!({ "reachable": false, "error": message(&e) }),
                 Value::Null,
             ),
         };
-        let running = metro_running(self.metro_port).await;
-        let ours = running && matches!(self.metro, Some(MetroState::Ours(_)));
+        let port = match &session {
+            Some(s) => self.metro_port_of(s),
+            None => self.metro_port,
+        };
+        let running = metro_running(port).await;
+        let ours = running && matches!(&self.metro, Some(MetroState::Ours(m)) if m.port() == port);
         let project = self.root().ok().map(|r| r.display().to_string());
         Ok(result(
             json!({
                 "mac": mac,
                 "idbCompanion": idb,
-                "metro": { "running": running, "ours": ours, "port": self.metro_port },
-                "app": { "project": project, "device": self.device },
+                "metro": { "running": running, "ours": ours, "port": port },
+                "app": { "project": project },
+                "session": session,
+                "sessions": count,
             }),
             false,
         ))
     }
 
-    async fn mac_status(&self) -> Result<(Value, Value)> {
-        let client = self.client().await?;
+    async fn mac_status(&self, s: Option<&SessionInfo>) -> Result<(Value, Value)> {
+        let client = self.mac_client(s).await?;
         let health = client.health().await?;
         let idb = client.info().await.ok().and_then(|i| i.idb_companion);
         let mac = json!({
@@ -329,44 +520,53 @@ impl Tools {
         Ok((mac, json!(idb)))
     }
 
-    async fn run_app(&mut self, args: &Value) -> Result<Value> {
-        let root = self.root()?;
+    /// Hands the Metro to the session (before it starts, so the app never
+    /// asks about it), refuses another project's session, then runs through
+    /// the app, so its output panel and Metro state stay right.
+    async fn run_app(&mut self, s: &SessionInfo, args: &Value) -> Result<Value> {
         if let Some(d) = str_arg(args, "device") {
-            self.use_device(d);
+            same_device(s, &d)?;
         }
-        let ours = self.ensure_metro(&root).await?;
-        let opts = IosOptions {
-            device: self.device.clone(),
+        let root = self.root()?;
+        let port = self.metro_port_of(s);
+        let handed = ToApp::Metro {
+            session: s.id,
+            port,
+            root: root.clone(),
+        };
+        let m = self
+            .ask(handed)
+            .await?
+            .session
+            .ok_or_else(|| Error::Other(format!("Session {} is gone.", s.id)))?;
+        let port = m.metro_port.unwrap_or(port);
+        if !m.project.as_deref().is_some_and(|p| same_project(p, &root)) {
+            let theirs = m.project.clone().unwrap_or_default();
+            return Err(Error::Other(format!(
+                "This session runs {} (Metro :{port}), not {}. Use start_session for a new session, \
+                 or attach_session to one with this project; iosway never replaces another project's Metro.",
+                theirs.display(),
+                root.display()
+            )));
+        }
+        let ours = self.ensure_metro(&root, port).await?;
+        let run = ToApp::Run {
+            session: s.id,
             rebuild: args["rebuild"] == true,
-            metro_port: self.metro_port,
-            ..IosOptions::default()
+            relaunch: false,
         };
-        let mut lines = Vec::new();
-        let run = run_ios(
-            &self.store,
-            None,
-            &root,
-            opts,
-            &CliHelpers,
-            &mut |l: RunLine| lines.push(l),
-        )
-        .await;
-        let done = match run {
-            Ok(Some(o)) => o.done,
-            Ok(None) => return Ok(result(texts(&lines), true)), // the Mac was lost; the lines say so
-            Err(e) => {
-                let steps = texts(&lines);
-                return Ok(result(format!("{steps}\n{}", message(&e)).trim(), true));
-            }
-        };
-        self.start_native()?;
-        let errors: Vec<String> = if done.ok {
+        let run = self.ask(run).await?.run.unwrap_or_default();
+        if run.lost {
+            return Ok(result(texts(&run.lines), true)); // the lines say so
+        }
+        self.start_native(&m)?;
+        let errors: Vec<String> = if run.ok {
             vec![]
         } else {
-            done.error.iter().chain(&done.tail).cloned().collect()
+            run.error.iter().chain(&run.tail).cloned().collect()
         };
-        let screen = if done.ok {
-            match self.settled_screen(UiDescribe::default()).await {
+        let screen = if run.ok {
+            match self.settled_screen(&m, UiDescribe::default()).await {
                 Ok(s) => serde_json::to_value(s)?,
                 Err(e) => json!(message(&e)),
             }
@@ -375,24 +575,26 @@ impl Tools {
         };
         Ok(result(
             json!({
-                "ok": done.ok,
-                "steps": steps(&lines),
+                "ok": run.ok,
+                "steps": steps(&run.lines),
                 "errors": errors,
                 "metro": if ours { "ours" } else { "yours" },
                 "screen": screen,
+                "session": s.id,
             }),
-            !done.ok,
+            !run.ok,
         ))
     }
 
-    /// Starts Metro unless one answers on the port (a dead owned one is
-    /// replaced). Whether it's ours.
-    async fn ensure_metro(&mut self, root: &Path) -> Result<bool> {
-        if self.metro.is_none() || !metro_running(self.metro_port).await {
-            if let Some(MetroState::Ours(dead)) = self.metro.take() {
-                dead.stop();
+    /// Starts Metro unless one answers on `port` (a dead owned one, or an
+    /// owned one on another port, is replaced). Whether it's ours.
+    async fn ensure_metro(&mut self, root: &Path, port: u16) -> Result<bool> {
+        let elsewhere = matches!(&self.metro, Some(MetroState::Ours(m)) if m.port() != port);
+        if elsewhere || self.metro.is_none() || !metro_running(port).await {
+            if let Some(MetroState::Ours(old)) = self.metro.take() {
+                old.stop();
             }
-            self.metro = Some(OwnedMetro::ensure(root, self.metro_port).await?);
+            self.metro = Some(OwnedMetro::ensure(root, port).await?);
             self.metro_cursor = 0;
         }
         Ok(matches!(self.metro, Some(MetroState::Ours(_))))
@@ -400,54 +602,46 @@ impl Tools {
 
     /// Reloads, then waits for the screen to settle and returns it: read
     /// straight after a reload, the tree is empty while the app redraws.
-    async fn reload_app(&mut self) -> Result<Value> {
-        let how = if reload(self.metro_port).await.is_ok() {
+    async fn reload_app(&mut self, s: &SessionInfo) -> Result<Value> {
+        let how = if reload(self.metro_port_of(s)).await.is_ok() {
             "Reloaded the JavaScript through Metro."
         } else {
-            self.relaunch().await?;
+            self.relaunch(s).await?;
             "Metro didn't answer the reload; relaunched the app."
         };
-        let screen = match self.settled_screen(UiDescribe::default()).await {
+        let screen = match self.settled_screen(s, UiDescribe::default()).await {
             Ok(s) => serde_json::to_value(s)?,
             Err(e) => json!(message(&e)),
         };
         Ok(result(json!({ "reloaded": how, "screen": screen }), false))
     }
 
-    /// `run ios` without the sync: launches the app again.
-    async fn relaunch(&self) -> Result<()> {
-        let opts = IosOptions {
-            device: self.device.clone(),
-            metro_port: self.metro_port,
-            skip_sync: true,
-            ..IosOptions::default()
+    /// The app's run without the sync: launches the app again.
+    async fn relaunch(&self, s: &SessionInfo) -> Result<()> {
+        let again = ToApp::Run {
+            session: s.id,
+            rebuild: false,
+            relaunch: true,
         };
-        let mut lines = Vec::new();
-        let root = self.root()?;
-        match run_ios(
-            &self.store,
-            None,
-            &root,
-            opts,
-            &CliHelpers,
-            &mut |l: RunLine| lines.push(l),
-        )
-        .await?
-        {
-            Some(o) if o.done.ok => Ok(()),
-            _ => Err(Error::Other(format!(
-                "Relaunching the app failed:\n{}",
-                texts(&lines)
-            ))),
+        let r = self.app()?.request(again).await?;
+        let run = r.run.unwrap_or_default();
+        if r.error.is_none() && run.ok {
+            return Ok(());
         }
+        let why = r.error.into_iter().chain(run.error).chain(run.tail);
+        let all: Vec<String> = run.lines.into_iter().map(|l| l.text).chain(why).collect();
+        Err(Error::Other(format!(
+            "Relaunching the app failed:\n{}",
+            all.join("\n")
+        )))
     }
 
     /// Waits for the UI to settle (up to 10 s) and the JS bundle to load (up
     /// to 90 s: the idle wait sees Expo's "Bundling 99%…" as quiet), then
     /// describes it.
-    async fn settled_screen(&self, req: UiDescribe) -> Result<UiScreen> {
-        let client = self.client().await?;
-        self.settle(&client).await;
+    async fn settled_screen(&self, s: &SessionInfo, req: UiDescribe) -> Result<UiScreen> {
+        let client = self.client_for(s).await?;
+        self.settle(&client, s).await;
         let (wait, every) = BUNDLE_WAIT;
         let end = Instant::now() + wait;
         let all = UiDescribe {
@@ -455,7 +649,7 @@ impl Tools {
             ..UiDescribe::default()
         };
         loop {
-            let mut screen = self.screen(&client, all.clone()).await?;
+            let mut screen = self.screen(&client, s, all.clone()).await?;
             let Some(label) = loading_label(&screen) else {
                 break;
             };
@@ -466,12 +660,12 @@ impl Tools {
             }
             tokio::time::sleep(every).await;
         }
-        self.screen(&client, req).await
+        self.screen(&client, s, req).await
     }
 
-    async fn settle(&self, client: &Client) {
+    async fn settle(&self, client: &Client, s: &SessionInfo) {
         let idle = UiIdle {
-            device: self.device.clone(),
+            device: Some(s.udid.clone()),
             timeout_ms: Some(SETTLE_MS),
             ..UiIdle::default()
         };
@@ -480,16 +674,21 @@ impl Tools {
 
     /// The screen; when the host says the app isn't readable yet (launched
     /// before accessibility was on), relaunches it once and looks again.
-    async fn screen(&self, client: &Client, mut req: UiDescribe) -> Result<UiScreen> {
-        req.device = self.device.clone();
+    async fn screen(
+        &self,
+        client: &Client,
+        s: &SessionInfo,
+        mut req: UiDescribe,
+    ) -> Result<UiScreen> {
+        req.device = Some(s.udid.clone());
         let first = client.ui_describe(&req).await?;
         let Some(why) = first.not_ready else {
             return Ok(first);
         };
-        if let Err(e) = self.relaunch().await {
+        if let Err(e) = self.relaunch(s).await {
             return Err(Error::Other(format!("{why}\n{}", message(&e))));
         }
-        self.settle(client).await;
+        self.settle(client, s).await;
         let again = client.ui_describe(&req).await?;
         match again.not_ready {
             Some(why) => Err(Error::Other(why)),
@@ -497,33 +696,43 @@ impl Tools {
         }
     }
 
-    async fn describe_ui(&self, args: &Value) -> Result<Value> {
-        let client = self.client().await?;
+    async fn describe_ui(&self, s: &SessionInfo, args: &Value) -> Result<Value> {
+        let client = self.client_for(s).await?;
         let req = UiDescribe {
             device: None,
             all: args["all"] == true,
             matching: str_arg(args, "match"),
         };
-        let screen = self.screen(&client, req).await?;
+        let screen = self.screen(&client, s, req).await?;
         Ok(result(serde_json::to_value(screen)?, false))
     }
 
-    async fn screenshot(&self, args: &Value) -> Result<Value> {
-        let client = self.client().await?;
+    async fn screenshot(&self, s: &SessionInfo, args: &Value) -> Result<Value> {
+        let client = self.client_for(s).await?;
         let width = (args["full"] != true).then_some(SCREENSHOT_WIDTH);
-        let png = client
-            .screenshot_scaled(self.device.as_deref(), width)
-            .await?;
+        let png = client.screenshot_scaled(Some(&s.udid), width).await?;
         Ok(
             json!({ "content": [{ "type": "image", "data": base64(&png), "mimeType": "image/png" }] }),
         )
     }
 
+    /// Tells the app what the agent did and where (points), for its tap dot.
+    fn acted(&self, s: &SessionInfo, kind: &str, at: Option<(f64, f64)>) {
+        if let Some(link) = &self.link {
+            link.send(ToApp::Action {
+                session: s.id,
+                kind: kind.into(),
+                x: at.map(|p| p.0),
+                y: at.map(|p| p.1),
+            });
+        }
+    }
+
     /// tap, type, scroll and longpress through `/ui/action`.
-    async fn act(&self, action: &str, args: &Value) -> Result<Value> {
-        let client = self.client().await?;
+    async fn act(&self, s: &SessionInfo, action: &str, args: &Value) -> Result<Value> {
+        let client = self.client_for(s).await?;
         let req = UiAction {
-            device: self.device.clone(),
+            device: Some(s.udid.clone()),
             action: action.into(),
             label: str_arg(args, "label"),
             id: str_arg(args, "id"),
@@ -537,22 +746,37 @@ impl Tools {
             seconds: args["seconds"].as_f64(),
         };
         let done = client.ui_action(&req).await?;
+        // A tap or press lands at the point given, else the element's centre.
+        let at = match (req.x, req.y, &done.element) {
+            _ if !matches!(action, "tap" | "longpress") => None,
+            (Some(x), Some(y), _) => Some((x, y)),
+            (_, _, Some(e)) => Some((
+                e.frame.x + e.frame.width / 2.0,
+                e.frame.y + e.frame.height / 2.0,
+            )),
+            _ => None,
+        };
+        self.acted(s, action, at);
         Ok(result(serde_json::to_value(done)?, false))
     }
 
     /// A swipe between two points, through `/input` (which takes them as
     /// fractions of the screen).
-    async fn swipe(&self, args: &Value) -> Result<Value> {
-        let client = self.client().await?;
+    async fn swipe(&self, s: &SessionInfo, args: &Value) -> Result<Value> {
         let [x, y, x2, y2] = ["x", "y", "x2", "y2"].map(|k| args[k].as_f64());
         let (Some(x), Some(y), Some(x2), Some(y2)) = (x, y, x2, y2) else {
             return Err(Error::Other("swipe needs x, y, x2 and y2 (points).".into()));
         };
-        let dev = self.device.as_deref();
+        let client = self.client_for(s).await?;
+        let dev = Some(s.udid.as_str());
         let mut points = client.screen(dev).await?.points;
         if points.is_none() {
             // The host learns the size once idb_companion runs for the device.
-            let _ = client.ui_describe(&UiDescribe::default()).await;
+            let describe = UiDescribe {
+                device: Some(s.udid.clone()),
+                ..UiDescribe::default()
+            };
+            let _ = client.ui_describe(&describe).await;
             points = client.screen(dev).await?.points;
         }
         let p = points.ok_or_else(|| {
@@ -561,29 +785,27 @@ impl Tools {
         let ev = json!({ "kind": "swipe", "device": dev,
             "nx": x / p.width, "ny": y / p.height, "nx2": x2 / p.width, "ny2": y2 / p.height });
         client.input(&ev).await?;
+        self.acted(s, "swipe", Some((x, y)));
         Ok(result(json!({ "ok": true }), false))
     }
 
-    async fn press_button(&self, args: &Value) -> Result<Value> {
-        let client = self.client().await?;
+    async fn press_button(&self, s: &SessionInfo, args: &Value) -> Result<Value> {
+        let client = self.client_for(s).await?;
         let button = str_arg(args, "button").unwrap_or_default();
-        let ev = json!({ "kind": "button", "button": button, "device": self.device });
+        let ev = json!({ "kind": "button", "button": button, "device": s.udid });
         client.input(&ev).await?;
+        self.acted(s, "button", None);
         Ok(result(json!({ "ok": true }), false))
-    }
-
-    /// Later calls go to `device`; the native log reader of the old one stops.
-    fn use_device(&mut self, device: String) {
-        if self.device.as_ref() != Some(&device) {
-            if let Some(n) = self.native.take() {
-                n.task.abort(); // it reads the old simulator's log
-            }
-        }
-        self.device = Some(device);
     }
 
     async fn list_devices(&self) -> Result<Value> {
-        let devices = self.client().await?.devices(false).await?;
+        // The attached session's Mac as last seen, else the current one:
+        // this never opens the app or starts a session.
+        let s = match &self.attached {
+            Attached::To(s) => Some(s),
+            _ => None,
+        };
+        let devices = self.mac_client(s).await?.devices(false).await?;
         let list: Vec<Value> = devices
             .iter()
             .map(|d| json!({ "name": d.name, "udid": d.udid, "os": d.runtime, "booted": d.state == "Booted" }))
@@ -591,34 +813,34 @@ impl Tools {
         Ok(result(json!(list), false))
     }
 
-    async fn boot_device(&mut self, args: &Value) -> Result<Value> {
+    async fn boot_device(&self, s: &SessionInfo, args: &Value) -> Result<Value> {
         let Some(device) = str_arg(args, "device") else {
             return Err(Error::Other(
                 "boot_device needs device (a name from list_devices).".into(),
             ));
         };
+        same_device(s, &device)?;
         let req = SimRequest {
             action: "boot".into(),
             value: None,
-            device: Some(device.clone()),
+            device: Some(s.udid.clone()),
             bundle_id: None,
             project: None,
         };
-        let r = self.client().await?.sim(&req).await?;
-        self.use_device(device);
+        let r = self.client_for(s).await?.sim(&req).await?;
         Ok(result(
             json!({ "ok": true, "device": r.device.name }),
             false,
         ))
     }
 
-    /// A `POST /sim` action on the server's device, for the app under test.
-    async fn sim(&self, action: &str, value: Option<Value>) -> Result<Value> {
-        let client = self.client().await?;
+    /// A `POST /sim` action on the session's simulator, for the app under test.
+    async fn sim(&self, s: &SessionInfo, action: &str, value: Option<Value>) -> Result<Value> {
+        let client = self.client_for(s).await?;
         let req = SimRequest {
             action: action.into(),
             value,
-            device: self.device.clone(),
+            device: Some(s.udid.clone()),
             bundle_id: None,
             project: self.project(),
         };
@@ -629,20 +851,18 @@ impl Tools {
         ))
     }
 
-    async fn record_start(&self) -> Result<Value> {
-        let device = self.device.as_deref().unwrap_or_default(); // "": the Mac's choice
-        self.client().await?.record(device, true).await?;
+    async fn record_start(&self, s: &SessionInfo) -> Result<Value> {
+        self.client_for(s).await?.record(&s.udid, true).await?;
         Ok(result(json!({ "ok": true, "recording": true }), false))
     }
 
     /// Saves the MP4 at `path` (default: the temp folder). If that can't be
     /// written, the temp folder still gets it rather than losing it.
-    async fn record_stop(&self, args: &Value) -> Result<Value> {
-        let device = self.device.as_deref().unwrap_or_default();
+    async fn record_stop(&self, s: &SessionInfo, args: &Value) -> Result<Value> {
         let mp4 = self
-            .client()
+            .client_for(s)
             .await?
-            .record(device, false)
+            .record(&s.udid, false)
             .await?
             .unwrap_or_default();
         let secs = SystemTime::now()
@@ -670,21 +890,21 @@ impl Tools {
         Ok(result(v, false))
     }
 
-    async fn crashes(&self, args: &Value) -> Result<Value> {
+    async fn crashes(&self, s: &SessionInfo, args: &Value) -> Result<Value> {
         let q = CrashQuery {
-            device: self.device.clone(),
+            device: Some(s.udid.clone()),
             project: self.project(),
             bundle_id: None,
             since: str_arg(args, "since"),
         };
-        let crashes = self.client().await?.crashes(&q).await?;
+        let crashes = self.client_for(s).await?.crashes(&q).await?;
         Ok(result(serde_json::to_value(crashes)?, false))
     }
 
-    async fn wait_for(&self, args: &Value) -> Result<Value> {
-        let client = self.client().await?;
+    async fn wait_for(&self, s: &SessionInfo, args: &Value) -> Result<Value> {
+        let client = self.client_for(s).await?;
         let req = UiIdle {
-            device: self.device.clone(),
+            device: Some(s.udid.clone()),
             timeout_ms: args["timeout_ms"].as_u64(),
             label: str_arg(args, "label"),
             text: str_arg(args, "text"),
@@ -694,11 +914,11 @@ impl Tools {
         Ok(result(serde_json::to_value(&r)?, !r.ok))
     }
 
-    async fn logs(&mut self, args: &Value) -> Result<Value> {
+    async fn logs(&mut self, s: &SessionInfo, args: &Value) -> Result<Value> {
         match args["source"].as_str() {
-            Some("metro") => self.metro_logs().await,
+            Some("metro") => self.metro_logs(s).await,
             Some("native") => {
-                self.start_native()?;
+                self.start_native(s)?;
                 let n = self.native.as_mut().expect("just started");
                 let (lines, next) = n.lines.lock().unwrap().since(n.cursor);
                 let (text, cursor) = capped(lines, next);
@@ -711,41 +931,49 @@ impl Tools {
         }
     }
 
-    async fn metro_logs(&mut self) -> Result<Value> {
+    async fn metro_logs(&mut self, s: &SessionInfo) -> Result<Value> {
+        let port = self.metro_port_of(s);
         let text = match &self.metro {
-            Some(MetroState::Ours(m)) => {
+            Some(MetroState::Ours(m)) if m.port() == port => {
                 let (lines, next) = m.lines_since(self.metro_cursor);
                 let (text, cursor) = capped(lines, next);
                 self.metro_cursor = cursor;
                 text
             }
-            Some(MetroState::Theirs) => THEIR_METRO.into(),
-            None if metro_running(self.metro_port).await => THEIR_METRO.into(),
-            None => "Metro isn't running; run_app starts it.".into(),
+            _ if metro_running(port).await => THEIR_METRO.into(),
+            _ => "Metro isn't running; run_app starts it.".into(),
         };
         Ok(result(text, false))
     }
 
-    /// Starts the native log reader unless it's running. Lines and the
-    /// cursor survive a restart (after the stream ended).
-    fn start_native(&mut self) -> Result<()> {
+    /// Starts the native log reader of `s`'s simulator unless it's running.
+    /// Lines and the cursor survive a restart (after the stream ended), but
+    /// not a change of simulator.
+    fn start_native(&mut self, s: &SessionInfo) -> Result<()> {
+        if self.native.as_ref().is_some_and(|n| n.udid != s.udid) {
+            if let Some(n) = self.native.take() {
+                n.task.abort(); // it reads the old simulator's log
+            }
+        }
         if self.native.as_ref().is_some_and(|n| !n.task.is_finished()) {
             return Ok(());
         }
         let query = LogsQuery {
             project: project_id(&self.root()?),
-            device: self.device.clone(),
+            device: Some(s.udid.clone()),
             all: false,
         };
         let lines = match &self.native {
             Some(n) => Arc::clone(&n.lines),
             None => Arc::default(),
         };
-        let task = tokio::spawn(read_native(self.store.clone(), query, Arc::clone(&lines)));
+        let read = read_native(self.store.clone(), s.mac.clone(), query, Arc::clone(&lines));
+        let task = tokio::spawn(read);
         match &mut self.native {
             Some(n) => n.task = task,
             None => {
                 self.native = Some(NativeLogs {
+                    udid: s.udid.clone(),
                     lines,
                     task,
                     cursor: 0,
@@ -756,10 +984,28 @@ impl Tools {
     }
 }
 
-/// Reads the app's native log into `ring` until the stream ends, then says why there.
-async fn read_native(store: ConfigStore, query: LogsQuery, ring: Arc<Mutex<Ring>>) {
+/// Whether `device` (a UDID or a name, any case) is the session's simulator.
+fn device_is(s: &SessionInfo, device: &str) -> bool {
+    device.eq_ignore_ascii_case(&s.udid) || device.eq_ignore_ascii_case(&s.simulator)
+}
+
+/// A session's simulator never changes: another one is a new session.
+fn same_device(s: &SessionInfo, device: &str) -> Result<()> {
+    if device_is(s, device) {
+        return Ok(());
+    }
+    Err(Error::Other(format!(
+        "This session uses {}. To work on {device}, call start_session {{\"device\": {}}}.",
+        s.simulator,
+        json!(device)
+    )))
+}
+
+/// Reads the app's native log (on Mac `mac`, its key) into `ring` until the
+/// stream ends, then says why there.
+async fn read_native(store: ConfigStore, mac: String, query: LogsQuery, ring: Arc<Mutex<Ring>>) {
     let why = async {
-        let cfg = ready_with(&store, &mut to_stderr).await?;
+        let cfg = ready_for(&store, &mac, &mut to_stderr).await?;
         let mut resp = Client::new(cfg).logs(&query).await?;
         let mut partial = Vec::new();
         while let Ok(Some(chunk)) = resp.chunk().await {
@@ -892,24 +1138,36 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use iosway_core::app_link::fake::FakeApp;
     use iosway_core::client::RUN_APP_FIRST;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{TcpListener, TcpStream};
 
+    /// What a mock agent was asked: method, path and JSON body (Null if none).
+    type Asked = Arc<Mutex<Vec<(String, String, Value)>>>;
+
     /// A mock Mac agent on a free port: `answer(method, path)` gives the
     /// status and JSON body for each request.
     pub(in crate::mcp) fn mock_agent(answer: fn(&str, &str) -> (u16, Value)) -> u16 {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for s in l.incoming().flatten() {
-                std::thread::spawn(move || reply(s, answer));
-            }
-        });
-        port
+        mock_asked(answer).0
     }
 
-    fn reply(mut s: TcpStream, answer: fn(&str, &str) -> (u16, Value)) {
+    /// [`mock_agent`], also keeping what it was asked.
+    fn mock_asked(answer: fn(&str, &str) -> (u16, Value)) -> (u16, Asked) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let asked = Asked::default();
+        let a = asked.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let a = a.clone();
+                std::thread::spawn(move || reply(s, answer, &a));
+            }
+        });
+        (port, asked)
+    }
+
+    fn reply(mut s: TcpStream, answer: fn(&str, &str) -> (u16, Value), asked: &Asked) {
         let mut r = BufReader::new(s.try_clone().unwrap());
         let mut first = String::new();
         r.read_line(&mut first).unwrap();
@@ -934,9 +1192,15 @@ pub(super) mod tests {
             );
             return;
         }
-        r.read_exact(&mut vec![0; len]).unwrap();
+        let mut body = vec![0; len];
+        r.read_exact(&mut body).unwrap();
         let mut words = first.split(' ');
         let (method, path) = (words.next().unwrap(), words.next().unwrap());
+        let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        asked
+            .lock()
+            .unwrap()
+            .push((method.into(), path.into(), body));
         let (status, body) = answer(method, path);
         // A string body goes as is (the MP4 of /record stop).
         let body = match body {
@@ -969,16 +1233,51 @@ pub(super) mod tests {
         }
     }
 
-    /// Tools paired (in a temp home) with the agent on `port`; keep the home.
-    pub(in crate::mcp) fn paired(port: u16) -> (tempfile::TempDir, Tools) {
-        let home = tempfile::tempdir().unwrap();
-        let store = ConfigStore::at(home.path());
+    /// A temp home and the fake iosway app serving from it; keep it for the test.
+    pub(in crate::mcp) struct Home {
+        dir: tempfile::TempDir,
+        pub app: FakeApp,
+    }
+
+    impl Home {
+        pub(in crate::mcp) fn path(&self) -> &Path {
+            self.dir.path()
+        }
+    }
+
+    /// Saves (and makes current) the agent on `port` in `store`.
+    fn pair(store: &ConfigStore, port: u16) {
         let mut cfg = iosway_core::Config::new("127.0.0.1", port, "test-token", "client-id");
         // Fresh, so no token rotation is attempted.
         cfg.token_issued_at = Some(iosway_core::time::iso_string(std::time::SystemTime::now()));
         store.save(&cfg).unwrap();
-        let tools = Tools::new(store, home.path().into(), None, 8081);
-        (home, tools)
+    }
+
+    /// Session `id` on the Mac at `port` (its key, as `pair` saves it).
+    fn on(port: u16, id: u64) -> SessionInfo {
+        SessionInfo {
+            id,
+            mac: format!("127.0.0.1:{port}"),
+            mac_name: "Test Mac".into(),
+            udid: format!("UDID-{id}"),
+            simulator: "iPhone 17".into(),
+            ..Default::default()
+        }
+    }
+
+    /// Tools paired (in a temp home) with the agent on `port`, and the app
+    /// with one session on that Mac.
+    pub(in crate::mcp) fn paired(port: u16) -> (Home, Tools) {
+        paired_with(port, vec![on(port, 1)])
+    }
+
+    fn paired_with(port: u16, sessions: Vec<SessionInfo>) -> (Home, Tools) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::at(dir.path());
+        pair(&store, port);
+        let app = FakeApp::start(&store, sessions, None);
+        let tools = Tools::new(store, dir.path().into(), None, 8081);
+        (Home { dir, app }, tools)
     }
 
     fn text(r: &Value) -> &str {
@@ -1033,8 +1332,12 @@ pub(super) mod tests {
                 }
             })
         }
-        let (_home, tools) = paired(mock_agent(agent));
-        let s = tools.settled_screen(UiDescribe::default()).await.unwrap();
+        let (home, tools) = paired(mock_agent(agent));
+        let session = &home.app.sessions()[0];
+        let s = tools
+            .settled_screen(session, UiDescribe::default())
+            .await
+            .unwrap();
         assert_eq!(s.not_ready, None);
         assert_eq!(s.elements[0].label.as_deref(), Some("Sign in"));
     }
@@ -1044,8 +1347,12 @@ pub(super) mod tests {
         fn agent(method: &str, path: &str) -> (u16, Value) {
             bundling(method, path, 0, |_| loading_screen())
         }
-        let (_home, tools) = paired(mock_agent(agent));
-        let s = tools.settled_screen(UiDescribe::default()).await.unwrap();
+        let (home, tools) = paired(mock_agent(agent));
+        let session = &home.app.sessions()[0];
+        let s = tools
+            .settled_screen(session, UiDescribe::default())
+            .await
+            .unwrap();
         assert_eq!(
             s.not_ready.as_deref(),
             Some("The JavaScript bundle is still loading (Bundling 99%…).")
@@ -1148,7 +1455,8 @@ pub(super) mod tests {
     async fn crashes_and_devices_come_back_as_json() {
         fn agent(method: &str, path: &str) -> (u16, Value) {
             match (method, path) {
-                ("GET", "/crashes") => (
+                // The session's simulator rides in the query.
+                ("GET", p) if p.starts_with("/crashes?") => (
                     200,
                     json!({ "crashes": [{ "file": "a.ips", "time": "2026-12-04T09:10:02.000Z", "exception": "EXC_CRASH (SIGABRT)", "frames": ["abort"] }] }),
                 ),
@@ -1215,5 +1523,313 @@ pub(super) mod tests {
             assert_eq!(base64(raw.as_bytes()), want);
         }
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+    }
+
+    /// A Mac whose screen has one "Go" button, which actions find.
+    fn acts(method: &str, path: &str) -> (u16, Value) {
+        match (method, path) {
+            ("POST", "/ui/action") => (
+                200,
+                json!({ "ok": true, "element": { "role": "button", "label": "Go", "frame": { "x": 10, "y": 20, "width": 100, "height": 40 }, "enabled": true } }),
+            ),
+            ("POST", "/ui/idle") => (200, json!({ "ok": true })),
+            ("POST", "/ui/describe") => (
+                200,
+                json!({ "device": "iPhone", "elements": [{ "role": "button", "label": "Go" }] }),
+            ),
+            _ => four(method, path),
+        }
+    }
+
+    /// The `device` of each request to `path` the mock was asked.
+    fn devices_at(asked: &Asked, path: &str) -> Vec<Value> {
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, p, _)| p == path)
+            .map(|(_, _, b)| b["device"].clone())
+            .collect()
+    }
+
+    /// Something answering as Metro on a free port.
+    fn fake_metro() -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut buf = [0; 4096];
+                let _ = s.read(&mut buf);
+                let body = "packager-status:running";
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn the_first_call_attaches_the_only_session() {
+        let (home, mut tools) = paired(mock_agent(four));
+        tools.call("describe_ui", &json!({})).await;
+        assert_eq!(
+            home.app.seen()[..2],
+            [ToApp::List, ToApp::Attach { session: 1 }]
+        );
+    }
+
+    #[tokio::test]
+    async fn several_sessions_need_attach_session() {
+        let (port, asked) = mock_asked(acts);
+        let (_home, mut tools) = paired_with(port, vec![on(port, 1), on(port, 2)]);
+        let r = tools.call("tap", &json!({ "x": 1, "y": 2 })).await.unwrap();
+        assert_eq!(r["isError"], true);
+        assert!(
+            text(&r).contains("attach_session")
+                && text(&r).contains("\n1: iPhone 17 on Test Mac")
+                && text(&r).contains("\n2: iPhone 17 on Test Mac"),
+            "{r}"
+        );
+        assert!(asked.lock().unwrap().is_empty());
+        let r = tools
+            .call("attach_session", &json!({ "id": 2 }))
+            .await
+            .unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+        let r = tools.call("tap", &json!({ "x": 1, "y": 2 })).await.unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+        assert_eq!(devices_at(&asked, "/ui/action"), [json!("UDID-2")]);
+
+        let r = tools.call("list_sessions", &json!({})).await.unwrap();
+        let v: Value = serde_json::from_str(text(&r)).unwrap();
+        assert_eq!(v["attached"], 2, "{v}");
+        assert_eq!(v["sessions"].as_array().unwrap().len(), 2, "{v}");
+    }
+
+    #[tokio::test]
+    async fn no_sessions_starts_one_on_the_current_mac() {
+        let (port, asked) = mock_asked(acts);
+        let (home, mut tools) = paired_with(port, vec![]);
+        tools.device = Some("iPad Air".into());
+        let r = tools.call("describe_ui", &json!({})).await.unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+        assert!(home.app.seen().contains(&ToApp::Start {
+            mac: None,
+            device: Some("iPad Air".into())
+        }));
+        assert_eq!(devices_at(&asked, "/ui/describe"), [json!("UDID-1")]);
+    }
+
+    #[tokio::test]
+    async fn read_only_never_starts_a_session() {
+        let (home, mut tools) = paired_with(mock_agent(acts), vec![]);
+        tools.read_only = true;
+        let r = tools.call("describe_ui", &json!({})).await.unwrap();
+        assert_eq!(r["isError"], true);
+        assert!(text(&r).contains("--read-only"), "{r}");
+        assert!(!home
+            .app
+            .seen()
+            .iter()
+            .any(|m| matches!(m, ToApp::Start { .. })));
+    }
+
+    #[tokio::test]
+    async fn a_stopped_session_is_never_silently_replaced() {
+        let port = mock_agent(acts);
+        let (home, mut tools) = paired_with(port, vec![on(port, 1), on(port, 2)]);
+        let r = tools
+            .call("attach_session", &json!({ "id": 1 }))
+            .await
+            .unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+        home.app.remove_session(1);
+        for _ in 0..2 {
+            let r = tools.call("describe_ui", &json!({})).await.unwrap();
+            assert_eq!(r["isError"], true);
+            assert_eq!(
+                text(&r),
+                "The session you were using (iPhone 17 on Test Mac) was stopped in iosway. Sessions now:\n\
+                 2: iPhone 17 on Test Mac\n\
+                 Call attach_session {id} or start_session."
+            );
+        }
+        assert!(!home.app.seen().contains(&ToApp::Attach { session: 2 }));
+        tools
+            .call("attach_session", &json!({ "id": 2 }))
+            .await
+            .unwrap();
+        let r = tools.call("describe_ui", &json!({})).await.unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+    }
+
+    #[tokio::test]
+    async fn a_closed_app_makes_the_session_gone() {
+        let port = mock_agent(acts);
+        let (mut home, mut tools) = paired(port);
+        tools.call("describe_ui", &json!({})).await.unwrap();
+        // Quit and opened again: session ids start over.
+        home.app = FakeApp::start(&tools.store, vec![on(port, 1)], None);
+        let link = tools.link.as_ref().unwrap();
+        while !link.is_closed() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for _ in 0..2 {
+            let r = tools.call("describe_ui", &json!({})).await.unwrap();
+            assert_eq!(r["isError"], true);
+            assert!(
+                text(&r).contains("is gone: iosway was closed. Sessions now:\n1: "),
+                "{r}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn tools_use_the_sessions_mac_and_simulator() {
+        let (b, asked) = mock_asked(acts);
+        let a = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let (home, mut tools) = paired_with(b, vec![on(b, 1)]);
+        pair(&tools.store, a); // current, and down
+        let r = tools.call("describe_ui", &json!({})).await.unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+        assert_eq!(devices_at(&asked, "/ui/describe"), [json!("UDID-1")]);
+        drop(home);
+    }
+
+    #[tokio::test]
+    async fn run_app_hands_the_metro_then_runs_through_the_app() {
+        let (home, mut tools) = paired(mock_agent(acts));
+        std::fs::write(home.path().join("package.json"), "{}").unwrap();
+        let metro = fake_metro();
+        tools.metro_port = metro;
+        let r = tools.call("run_app", &json!({})).await.unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+        let v: Value = serde_json::from_str(text(&r)).unwrap();
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v["metro"], "yours", "{v}");
+        assert_eq!(v["session"], 1, "{v}");
+        assert!(v["steps"].to_string().contains("Launching"), "{v}");
+        let seen = home.app.seen();
+        let tail = &seen[seen.len() - 2..];
+        assert_eq!(
+            tail,
+            [
+                ToApp::Metro {
+                    session: 1,
+                    port: metro,
+                    root: tools.root().unwrap()
+                },
+                ToApp::Run {
+                    session: 1,
+                    rebuild: false,
+                    relaunch: false
+                }
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn run_app_refuses_another_projects_session() {
+        let port = mock_agent(acts);
+        let mut s = on(port, 1);
+        s.project = Some("/other".into());
+        s.metro_port = Some(8090);
+        let (home, mut tools) = paired_with(port, vec![s]);
+        std::fs::write(home.path().join("package.json"), "{}").unwrap();
+        let r = tools.call("run_app", &json!({})).await.unwrap();
+        assert_eq!(r["isError"], true);
+        assert_eq!(
+            text(&r),
+            format!(
+                "This session runs /other (Metro :8090), not {}. Use start_session for a new session, \
+                 or attach_session to one with this project; iosway never replaces another project's Metro.",
+                tools.root().unwrap().display()
+            )
+        );
+        assert!(!home
+            .app
+            .seen()
+            .iter()
+            .any(|m| matches!(m, ToApp::Run { .. })));
+        assert!(tools.metro.is_none());
+    }
+
+    #[tokio::test]
+    async fn taps_tell_the_app_where() {
+        let (home, mut tools) = paired(mock_agent(acts));
+        let action = |kind: &str, x: Option<f64>, y: Option<f64>| ToApp::Action {
+            session: 1,
+            kind: kind.into(),
+            x,
+            y,
+        };
+        for (tool, args) in [
+            ("tap", json!({ "x": 10, "y": 20 })),
+            ("tap", json!({ "label": "Go" })),
+            ("long_press", json!({ "label": "Go" })),
+            ("type_text", json!({ "text": "hi" })),
+        ] {
+            let r = tools.call(tool, &args).await.unwrap();
+            assert_eq!(r.get("isError"), None, "{tool}: {r}");
+        }
+        // A round trip, so the app has read every action before it.
+        tools.call("list_sessions", &json!({})).await.unwrap();
+        let acted: Vec<ToApp> = home
+            .app
+            .seen()
+            .into_iter()
+            .filter(|m| matches!(m, ToApp::Action { .. }))
+            .collect();
+        assert_eq!(
+            acted,
+            [
+                action("tap", Some(10.), Some(20.)),
+                action("tap", Some(60.), Some(40.)),
+                action("longpress", Some(60.), Some(40.)),
+                action("type", None, None),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_device_other_than_the_sessions_points_to_start_session() {
+        let (_home, mut tools) = paired(mock_agent(acts));
+        let r = tools
+            .call("boot_device", &json!({ "device": "iPad" }))
+            .await
+            .unwrap();
+        assert_eq!(r["isError"], true);
+        assert_eq!(
+            text(&r),
+            "This session uses iPhone 17. To work on iPad, call start_session {\"device\": \"iPad\"}."
+        );
+        assert!(device_is(&on(1, 1), "iphone 17") && device_is(&on(1, 1), "UDID-1"));
+    }
+
+    #[tokio::test]
+    async fn start_session_starts_and_attaches() {
+        let (home, mut tools) = paired(mock_agent(acts));
+        let r = tools
+            .call("start_session", &json!({ "device": "iPad Air" }))
+            .await
+            .unwrap();
+        assert_eq!(r.get("isError"), None, "{r}");
+        let v: Value = serde_json::from_str(text(&r)).unwrap();
+        assert_eq!(
+            (v["id"].clone(), v["simulator"].clone()),
+            (json!(2), json!("iPad Air"))
+        );
+        assert!(home.app.seen().contains(&ToApp::Start {
+            mac: None,
+            device: Some("iPad Air".into())
+        }));
+        assert_eq!(home.app.sessions()[1].agents, ["An AI agent"]);
     }
 }
