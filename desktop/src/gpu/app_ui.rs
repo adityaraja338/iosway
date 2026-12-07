@@ -7,7 +7,7 @@ use egui::text::LayoutJob;
 use egui::{pos2, vec2, Align, Align2, Button, Color32, Context, FontId, Frame, Id, Key, Layout, Margin, Rect, RichText, Stroke, TextFormat, Ui, WidgetText};
 use iosway_core::run_ios::{RunLine, Style};
 
-use super::ui::{dialog, MenuItem};
+use super::ui::{dialog, modal, MenuItem};
 use crate::core::layout::{Rgb, Theme};
 use crate::core::SessionId;
 
@@ -248,17 +248,6 @@ pub fn tab_labels(rows: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-// A modal in the window's style; `close` is what Escape or a click outside means.
-fn modal<T>(ctx: &Context, id: &str, close: T, add: impl FnOnce(&mut Ui) -> Option<T>) -> Option<T> {
-    let width = (420.0f32).min(ctx.content_rect().width() - 32.0);
-    let r = egui::Modal::new(Id::unique(id)).frame(Frame::window(&ctx.global_style()).inner_margin(Margin::same(20))).show(ctx, |ui| {
-        ui.set_width(width - 40.0);
-        add(ui)
-    });
-    let closed = r.should_close();
-    r.inner.or_else(|| closed.then_some(close))
-}
-
 fn outlined(b: Button<'static>, on: bool, ui: &Ui) -> Button<'static> {
     if on { b.stroke(Stroke::new(1.5, ui.visuals().selection.bg_fill)) } else { b }
 }
@@ -379,11 +368,18 @@ mod tests {
 
     type Shapes = Vec<egui::epaint::ClippedShape>;
 
-    fn frame(ctx: &Context, events: Vec<Event>, ui: impl FnMut(&Context)) -> Shapes {
-        let input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(W, H))), events, ..Default::default() };
+    // A frame `dt` seconds after the last one.
+    fn frame_after(ctx: &Context, dt: f64, events: Vec<Event>, ui: impl FnMut(&Context)) -> Shapes {
+        let time = Some(ctx.input(|i| i.time) + dt);
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(W, H))), time, events, ..Default::default() };
         let mut out = ctx.run_pass(input, ui);
         out.textures_delta.clear();
         out.shapes
+    }
+
+    // Frames a second apart: a person's pace.
+    fn frame(ctx: &Context, events: Vec<Event>, ui: impl FnMut(&Context)) -> Shapes {
+        frame_after(ctx, 1.0, events, ui)
     }
 
     fn texts(shapes: &Shapes) -> Vec<String> {
@@ -423,7 +419,7 @@ mod tests {
         let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         let mut got = None;
         for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)]] {
-            frame(&ctx, events, |ctx| got = got.take().or(f(ctx)));
+            frame_after(&ctx, 0.05, events, |ctx| got = got.take().or(f(ctx)));
         }
         got
     }
@@ -533,6 +529,34 @@ mod tests {
         assert_eq!(click("New session", popup), Some(MetroAnswer::New));
         assert_eq!(click("iPhone 16e", popup), Some(MetroAnswer::Connect(SessionId(3))));
         assert!(texts(&shown(&Context::default(), &mut { popup })).iter().any(|t| t.contains("Metro started for my-app on :8081.")));
+    }
+
+    #[test]
+    fn metro_popup_takes_no_answer_before_the_person_has_seen_it() {
+        let rows = rows();
+        let popup = |ctx: &Context| metro_popup(ctx, "my-app", 8081, &rows, Some(S2));
+        let ctx = Context::default();
+        let mut got = |dt, events| {
+            let mut a = None;
+            frame_after(&ctx, dt, events, |ctx| a = a.or(popup(ctx)));
+            a
+        };
+        // Typing in the simulator as it opens: Enter in its first pass (not drawn yet) and just after.
+        assert_eq!(got(1.0, vec![key(Key::Enter)]), None);
+        assert_eq!(got(0.016, vec![key(Key::Enter)]), None);
+        assert_eq!(got(0.1, vec![key(Key::Escape)]), None);
+        // Up a while: Enter is the person's.
+        assert_eq!(got(1.0, vec![key(Key::Enter)]), Some(MetroAnswer::Connect(S2)));
+        // Gone a frame, then back (the next Metro): egui knows its size, so it's
+        // live in its first pass; that pass's keys and clicks still aren't answers.
+        frame(&ctx, vec![], |_| {});
+        let new = at(&frame_after(&ctx, 0.016, vec![key(Key::Enter)], |ctx| assert_eq!(popup(ctx), None)), "New session");
+        let press = |pressed| Event::PointerButton { pos: new, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut clicked = None;
+        for events in [vec![Event::PointerMoved(new), press(true)], vec![press(false)]] {
+            frame_after(&ctx, 0.05, events, |ctx| clicked = clicked.or(popup(ctx)));
+        }
+        assert_eq!(clicked, None);
     }
 
     #[test]

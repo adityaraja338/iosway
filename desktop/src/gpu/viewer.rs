@@ -52,6 +52,13 @@ pub struct MainUi<'a> {
     pub metro: Option<iosway_core::metro::FoundMetro>,
 }
 
+impl MainUi<'_> {
+    // A question is open over the main window.
+    fn asks(&self) -> bool {
+        self.quitting || self.stop.is_some() || self.pick.is_some() || self.metro.is_some()
+    }
+}
+
 pub struct Pick {
     pub mac: String,
     pub items: Vec<MenuItem>,
@@ -410,7 +417,7 @@ impl View {
     fn run_egui(&mut self, sh: &Shared, device: &str, output: &[iosway_core::run_ios::RunLine], mac_banner: bool, mut main: Option<&mut MainUi>) -> (EguiFrame, Option<RectF>) {
         let ctx = self.egui.egui_ctx().clone();
         if let Some(m) = &main {
-            self.modal = m.quitting || m.stop.is_some() || m.pick.is_some() || m.metro.is_some();
+            self.modal = m.asks();
         }
         let was_open = self.popup();
         let input = self.egui.take_egui_input(&self.window);
@@ -553,6 +560,11 @@ impl View {
 
     // Returns true when the window should close.
     pub fn on_event(&mut self, sh: &Shared, gpu: &mut Gpu, mut sess: Option<&mut Session>, main: Option<&mut MainUi>, ev: WindowEvent) -> bool {
+        // Whether a question is open is the app's state now, not as of the last
+        // frame: a Metro popup queued since then already has the keys and pointer.
+        if let Some(m) = &main {
+            self.set_modal(sh, sess.as_deref_mut(), m.asks());
+        }
         let r = self.egui.on_window_event(&self.window, &ev);
         // A pop-out with nothing open has no egui, so nothing to redraw for it.
         // egui says "repaint" for a redraw too: that one is being drawn now (redrawing again would never stop).
@@ -606,6 +618,18 @@ impl View {
             _ => {}
         }
         false
+    }
+
+    // A question opening lets go of a touch or button press in progress on the session.
+    fn set_modal(&mut self, sh: &Shared, sess: Option<&mut Session>, open: bool) {
+        if open && !self.modal {
+            if let Some(s) = sess {
+                let calls = self.input.cancel();
+                self.run_calls(sh, s, calls);
+            }
+            (self.hover, self.pressed, self.on_video) = (None, None, false);
+        }
+        self.modal = open;
     }
 
     // The home screen or a question is up: pointer and keys are egui's.

@@ -1206,13 +1206,14 @@ impl App {
         let connected: HashSet<MetroKey> = self.sessions.iter().filter_map(|s| s.metro.as_ref()).map(|m| (m.port, m.root.clone())).collect();
         let ask = to_ask(&self.metros_seen, &self.dismissed, &found, &connected);
         let seen: HashSet<MetroKey> = found.iter().map(metro_key).collect();
+        let asked = self.metro_asks.clone();
         let changed = seen != self.metros_seen;
         self.metros_seen = seen;
         self.dismissed.retain(|k| self.metros_seen.contains(k));
         // A Metro a session got since it was queued (an agent's handoff) isn't asked about.
         self.metro_asks.retain(|m| self.metros_seen.contains(&metro_key(m)) && !connected.contains(&metro_key(m)));
         self.metro_asks.extend(ask);
-        if changed {
+        if changed || self.metro_asks != asked {
             self.redraw_main();
         }
     }

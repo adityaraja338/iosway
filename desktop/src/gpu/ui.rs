@@ -51,14 +51,35 @@ pub fn theme(ctx: &Context, dark: bool) {
     ctx.set_theme(which);
 }
 
+// Seconds a question is on screen before it takes an answer. Until then keys
+// and clicks were meant for what was there (typing in the simulator as a Metro
+// popup opens), and a new question's first pass isn't even drawn (egui sizes it).
+const SETTLE: f64 = 0.5;
+
+// A modal in the window's style; `close` is what Escape or a click outside
+// means. Every question goes through here, so none is answered unseen.
+pub fn modal<T>(ctx: &Context, id: &str, close: T, add: impl FnOnce(&mut egui::Ui) -> Option<T>) -> Option<T> {
+    let id = Id::unique(id);
+    let width = (420.0f32).min(ctx.content_rect().width() - 32.0);
+    let r = egui::Modal::new(id).frame(Frame::window(&ctx.global_style()).inner_margin(Margin::same(20))).show(ctx, |ui| {
+        ui.set_width(width - 40.0);
+        add(ui)
+    });
+    // When it last came on screen (this pass if it wasn't up in the last one).
+    let since = egui::AreaState::load(ctx, id).and_then(|a| a.last_became_visible_at);
+    if !since.is_some_and(|t| ctx.input(|i| i.time) - t >= SETTLE) {
+        return None;
+    }
+    let closed = r.should_close();
+    r.inner.or_else(|| closed.then_some(close))
+}
+
 // A small dialog: a bold title, a line under it, and buttons right to left
 // (the first is the default, outlined); the index of the button clicked.
 // Escape or a click outside picks `dismiss`.
 pub fn dialog(ctx: &Context, id: &str, title: &str, detail: &str, buttons: &[&str], dismiss: usize) -> Option<usize> {
-    let width = (420.0f32).min(ctx.content_rect().width() - 32.0);
-    let mut picked = None;
-    let r = egui::Modal::new(Id::unique(id)).frame(Frame::window(&ctx.global_style()).inner_margin(Margin::same(20))).show(ctx, |ui| {
-        ui.set_width(width - 40.0);
+    modal(ctx, id, dismiss, |ui| {
+        let mut picked = None;
         ui.label(RichText::new(title).size(15.0).strong());
         ui.label(RichText::new(detail).weak());
         ui.add_space(14.0);
@@ -74,8 +95,8 @@ pub fn dialog(ctx: &Context, id: &str, title: &str, detail: &str, buttons: &[&st
                 }
             }
         });
-    });
-    picked.or_else(|| r.should_close().then_some(dismiss))
+        picked
+    })
 }
 
 #[cfg(test)]
